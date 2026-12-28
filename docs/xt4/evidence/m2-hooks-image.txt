@@ -1,8 +1,8 @@
-M2 offline full image build (2026-12-28) — no camera involved
+M2 offline default (logging-free) image build (2026-12-28) — no camera involved
 Base pair: Kailujiang/X-T4-SDboot v1.0 release assets (not redistributed in repo)
   base ffinit.bin: 43112 bytes, sha256 437e7555362a4493adbad21f1d87ecbe6a0cdb11b556f755d0c0392f6a08989b
   base ffboot.bin: 70504448 bytes, sha256 9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163
-Modules: build/af3.elf, build/eye_flow.elf, build/eye_window36.elf
+Modules: build/af3.elf, build/eye_flow.elf, build/eye_window36.elf (no logger)
 Builder: python3 tools/build_xt4_image.py --ffboot /tmp/xt4-sdboot/normal/ffboot.bin --ffinit /tmp/xt4-sdboot/normal/ffinit.bin --elf build/af3.elf --output /tmp/xt4-image-hooks
 --- builder output ---
 wrote module segments: 0x890000+0x3e30, 0x899000+0x65c, 0x898000+0x1aa
@@ -63,6 +63,10 @@ PASS direct BL timer_cancel_c
 PASS direct BL eye_resample 
 PASS direct BL eye_select 
 PASS fixed patch eye_window_count 
+PASS all ffboot changes confined to declared module/hook/stub ranges 32 allowed ranges
+changed ffboot bytes: 16113
+modules: [('af', [('0x890000', '0x3e30', '0x3e30'), ('0xb00000', '0x0', '0x18f195')]), ('eye_flow', [('0x899000', '0x65c', '0x65c'), ('0xc90000', '0x0', '0x898')]), ('eye_window36', [('0x898000', '0x1aa', '0x1aa')])]
+allowed write ranges: 0x890000..0x893e30, 0x894c00..0x894c34, 0x894c40..0x894c74, 0x894c80..0x894cb4, 0x894cc0..0x894cf0, 0x894d00..0x894d30, 0x894d40..0x894d74, 0x894d80..0x894db0, 0x894dc0..0x894df0, 0x894e00..0x894e34, 0x898000..0x8981aa, 0x898400..0x898454, 0x899000..0x89965c, 0x24c8864..0x24c8868, 0x24c8920..0x24c8924, 0x24c8a34..0x24c8a38, 0x24c8ad8..0x24c8ae0, 0x24cae1c..0x24cae24, 0x24d19bc..0x24d19c0, 0x24d467c..0x24d4684, 0x24d485c..0x24d4864, 0x24d48c4..0x24d48cc, 0x24d4a7c..0x24d4a84, 0x24d53b0..0x24d53b4, 0x24d540c..0x24d5414, 0x24d5470..0x24d5474, 0x24d5774..0x24d577c, 0x24d57e8..0x24d57ec, 0x24d5814..0x24d5818, 0x24d58c4..0x24d58c8, 0x24d5ab0..0x24d5ab8, 0x24d5b30..0x24d5b38
 ffboot sha256 41191c55a174913a21f1aa5024d6a23ce6a86aadc766d1cf9b9f3135666a694b
 ffinit sha256 af563ce54619d82c1c53e32b2fd856d7e044c9882bd4231d0167433678ed5b85
 RESULT PASS

@@ -167,7 +167,7 @@
 |---|---:|---:|---|
 | eye_window_count | 0x025A796C | 0x024C8A34 | `mov r3,#0x28` → `mov r3,#0x24`（40→36 窗） |
 
-`eye.json` 中其余事件/诊断包装器（0x896xxx/0x897xxx + 事件分发器 0x88AFE0）以及日志路径缓冲 `0x04905000` 未移植；本实验版关闭 `GFX_AF3_LOG_EMIT`。
+`eye.json` 中其余事件/诊断包装器（0x896xxx/0x897xxx + 事件分发器 0x88AFE0）未移植；日志路径缓冲不再使用 `0x04905000`。默认 `af3.elf` 仍关闭 `GFX_AF3_LOG_EMIT`，另有可选 `af3-log.elf` 日志变体。
 
 ## 7. 尚未确定 / 下一步验证项
 
@@ -233,13 +233,15 @@ M2 补充：`ffboot.bin`（70,504,448 B）是从地址 0 开始的原始 RAM 镜
 
 仍需注意：`GFX_LOG_TASK=201` 在 X-T4 上是否空闲、盘符/卷号返回值、文件句柄与写卡返回码、tick 来源、任务栈/事件环放在哪块 X-T4 RAM，都需要模拟器或真机验证。日志路径缓冲不再是固定的 `0x04905000`，而是我们注入模块自己的数据段地址。
 
+**M2 后续（可选日志变体）：** `build_arm.sh` 已额外生成 `af3-log.elf` + `logger.elf`：`af3-log.elf` 在 `gfx_af3_native_init` 末尾调用 `gfx_sd_log_init()`，`trace()` 通过 `gfx_sd_log_emit` 写 RAM 事件环；`logger.elf` 放在 `0x895000`（text）、`0x00C91000..0x00C99890`（BSS）、`0x00C9A000`（data）。默认 `af3.elf` 仍无日志。Unicorn 已通过事件环发布测试，且日志镜像与 base 的差异仅限声明范围；但任务 ID 201 创建、`sd-aflog` 写卡任务、文件/卷 API、`gfx_sd_log_heap()` 和实际写卡行为均尚未验证。未映射的 `GFX_AF3_REQUEST_ID` 在日志中记录为 0。
+
 X-T4 原厂固件自身也含有日志设施线索：ThreadX 内核段带 `syslog Ver 2.3`，sec0/sec1 里有 `XLOG_LOG_WRITE_START/COMPLETE`、`BLOG_WRITE_CARD`、`BLOG_SMALL_WRITE_CARD`、`TSK_LOG`、`UI_LOG_RECORD_*`、`UILIB_SUB_SCR_CAMERA_LOG_TRANSFER` 等相机日志/传输相关字符串。但这些属于原厂内部日志系统，没有公开的接口和格式；要把我们的 AF 事件接进去需要额外逆向其 ABI 与落盘/传输流程，成本高于直接移植已开源的 SD 日志器。现有第三方 X-T4 固件也没有利用它们。
 
 ## 8. 下一步（先离线/模拟器，仍不碰机内闪存）
 
 1. 用 X-T4 模拟器或可用的运行环境验证构建器产物的启动、代码/BSS 区不被原厂堆/DMA 覆盖，以及所有钩子在真实调度路径中的行为；验证前不要上真机。
 2. 标定 X-T4 的检测模型/阈值/YYUV 布局，并训练/嵌入 `gfx_eye_rank_model`；当前眼排序模型为空，`gfx_eye_select` 只走原厂选择逻辑。
-3. 再考虑打开 `GFX_AF3_FOURTH`、接入 SD 日志器和诊断包装器；相关高地址和日志接口仍需验证。
+3. 可选 SD 日志变体已接入离线构建，但还需在模拟器/可恢复环境验证任务创建和写卡；`GFX_AF3_FOURTH` 与 `eye.json` 诊断包装器仍未启用。
 4. 在模拟器通过后，才用可牺牲 SD 卡做冷启动测试（`Fn1 + 后拨轮`），只走 SD cold boot，不写机内 flash；做 AF-S/AF-C、人脸/人眼、低光、连拍、录像、误检、发热等对比。
 
 ## 9. 风险与许可提醒
@@ -274,13 +276,13 @@ X-T4 原厂固件自身也含有日志设施线索：ThreadX 内核段带 `syslo
 - `tools/verify_elf.py`：编译产物中没有残留任何 GFX100S 映射地址，新映射函数/数据地址存在 → PASS。
 - `tools/emulate_geometry.py`：用 Unicorn 构造 X-T4 输入结构（`0x01AF2808`）、默认表（`0x024D6A8C`）和几何 helper 桩，执行编译后的 `gfx_af3_native_area()`；捕获的 28 字节描述符与 X-T4 字段偏移（`0x59C/0x70/0x6A/0x9F/0xAD/0x9B/0x9C/0x9D/0x9E`）逐字节一致，结果回传也正确 → PASS。日志在 `docs/xt4/evidence/m1-checks.log`。
 - 眼搜索模块 `native_eye_flow.c` / `native_eye_window36.c` 已按映射编译并链接（`build/eye_flow.elf @ 0x899000`、`build/eye_window36.elf @ 0x898000`），M2 已安装对应钩子。
-- SD 日志器 `native_sd_diagnostic.c` 已按第 7.5 节的 X-T4 文件 API / 任务 API 映射并单独编译成 `build/native_sd_diagnostic.o`（`.text` 2,769 B、`.bss` 34,960 B）。`gfx_sd_log_heap()` 暂为空实现（X-T4 堆头与锁号未映射）。日志器尚未链接、尚未接入初始化/写卡流程。
+- SD 日志器 `native_sd_diagnostic.c` 已按第 7.5 节的 X-T4 文件 API / 任务 API 映射，并链接为可选 `build/logger.elf`（`.text` 0xa91、`.bss` 0x8890、`.data` 0x10）+ `build/af3-log.elf`；默认 `af3.elf` 仍无日志。`gfx_sd_log_heap()` 暂为空实现（X-T4 堆头与锁号未映射）。Unicorn 事件环发布测试通过；任务创建、写卡任务和文件/卷 API 运行期未验证。
 - 一键复现：`tools/run_checks.sh`（构建 + ELF 地址检查 + 几何模拟器测试）。
 
 M2 之后仍未完成的关键项：
 
 1. X-T4 的 `.text`/`.bss` 运行时安全性（`0x890000` 代码、`0x00B00000` AF BSS 和 `0x00C90000` 眼模块 BSS 为候选，需用模拟器或真机内存图确认不被堆/DMA 覆盖）。
-2. 钩子运行期验证：10 个 trampoline、8 个必需直接 `BL`、1 个固定补丁已由 `tools/build_xt4_image.py` 生成并通过 Unicorn 包装器自检，但尚未在真实调度路径验证；可选 `fourth`、诊断包装器和 SD 日志器尚未接入。
+2. 钩子运行期验证：10 个 trampoline、8 个必需直接 `BL`、1 个固定补丁已由 `tools/build_xt4_image.py` 生成并通过 Unicorn 包装器自检，但尚未在真实调度路径验证；可选 `fourth`、诊断包装器尚未接入；可选 SD 日志变体已链接并通过事件环烟测，任务创建和写卡仍未运行验证。
 3. 运行期高地址（EYE_RING/CURSOR/BEGIN/END、REQUEST_ID）——决定第四窗能否启用。
 4. 检测模型/阈值/YYUV 输入平面按 X-T4 重新标定（当前算法参数仍继承 GFX100S 适配；`gfx100s-2.13.json` 等配置不能直接用于 X-T4）。
 5. SD 日志器运行时验证：任务 ID 201 是否空闲、X-T4 的 SD 卷号/盘符、文件写/seek 返回码、写卡任务栈和事件环的 RAM 落点，以及 `gfx_sd_log_init()` 的调用点。

@@ -49,10 +49,35 @@ LINK_COMMON="--target=armv7-none-eabi -mcpu=cortex-a7 -marm -mfloat-abi=soft -no
   -Wl,-e,gfx_eye_resample \
   "$OUT/native_eye_flow.o" -o "$OUT/eye_flow.elf"
 
-# Optional SD diagnostic logger. It is compiled separately until its RAM placement
-# and the logging init hook are finalized.
+# Optional SD diagnostic logger, linked at its candidate placement. The default
+# af3.elf stays logging-free; af3-log.elf calls this logger at init and routes
+# trace() events through gfx_sd_log_emit.
 # shellcheck disable=SC2086
 "$CLANG" $COMMON $DEFINES -DGFX_SD_DIAGNOSTIC -Os -c \
   "$ROOT/firmware/native_sd_diagnostic.c" -o "$OUT/native_sd_diagnostic.o"
+"$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-logger.ld" \
+  -Wl,-e,gfx_sd_log_init \
+  "$OUT/native_sd_diagnostic.o" -o "$OUT/logger.elf"
+LOGGER_EMIT=$(llvm-nm -n "$OUT/logger.elf" | awk '$2=="T" && $3=="gfx_sd_log_emit"{print "0x"$1}')
+LOGGER_INIT=$(llvm-nm -n "$OUT/logger.elf" | awk '$2=="T" && $3=="gfx_sd_log_init"{print "0x"$1}')
+if [ -z "$LOGGER_EMIT" ] || [ -z "$LOGGER_INIT" ]; then
+  echo "logger symbol lookup failed" >&2
+  exit 1
+fi
+# X-T4 AF BSS base is 0x00B00000 (configs/xt4-2.12.ld); it is only logged as
+# a field here. GFX_AF3_REQUEST_ID is intentionally left undefined: the X-T4
+# equivalent address has not been mapped, so trace_request_id() logs 0.
+LOG_DEFINES="$DEFINES -DGFX_AF3_SD_LOG=1 -DGFX_AF3_LOG_EMIT=$LOGGER_EMIT -DGFX_AF3_LOG_INIT=$LOGGER_INIT -DGFX_AF3_DATA_ADDRESS=0x00B00000u"
+# shellcheck disable=SC2086
+"$CLANG" $COMMON $LOG_DEFINES -Os -c \
+  "$ROOT/firmware/native_xp4_af3_runtime.c" -o "$OUT/af3-runtime-log.o"
+# shellcheck disable=SC2086
+"$CLANG" $COMMON $LOG_DEFINES -O2 -nostdlib -fuse-ld=lld \
+  -Wl,-T,"$ROOT/configs/xt4-2.12.ld" -Wl,-e,gfx_af3_native_init \
+  "$ROOT/strategies/native_xp4_af3.c" \
+  "$ROOT/strategies/native_xp4_170.c" \
+  "$ROOT/strategies/native_xp4_af3_live.c" \
+  "$ROOT/firmware/native_xp4_af3_geometry.c" \
+  "$OUT/af3-runtime-log.o" -o "$OUT/af3-log.elf"
 
-echo "build OK -> $OUT/af3.elf"
+echo "build OK -> $OUT/af3.elf, $OUT/af3-log.elf (SD logging variant)"

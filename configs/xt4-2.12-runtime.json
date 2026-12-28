@@ -1,5 +1,5 @@
 {
-  "description": "X-T4 2.12 mapped runtime defines. First offline build: fourth-window (eye-ring runtime addresses) and SD diagnostic logging are disabled; GFX_AF3_REARM is retained.",
+  "description": "X-T4 2.12 mapped runtime defines. The default af3.elf keeps fourth-window and SD diagnostic logging disabled; build_arm.sh also emits an optional af3-log.elf that defines GFX_AF3_SD_LOG, routes trace() to logger.elf, and calls gfx_sd_log_init() at native init.",
   "defines": [
     "GFX_AF3_REARM"
   ]

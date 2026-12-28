@@ -7,7 +7,7 @@
 ## 进度
 
 - **M1 已完成（离线）**：X-T4 2.12 地址映射与模块适配；ARM 模块构建通过；ELF 地址检查与 Unicorn 几何模拟通过。见 [README-XT4.md](README-XT4.md)。
-- **M2 进行中（离线）**：已实现 X-T4 SD 镜像构建器、10 个 AF/眼搜索 trampoline、8 个必需直接 `BL` 和 1 个眼工作窗补丁；Unicorn 钩子包装器自检通过；BSS 候选已移入 ffboot 镜像零区。运行时/模拟器验证、眼排序模型与 X-T4 检测参数标定尚未完成。见 [docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)。
+- **M2 进行中（离线）**：已实现 X-T4 SD 镜像构建器、10 个 AF/眼搜索 trampoline、8 个必需直接 `BL` 和 1 个眼工作窗补丁；Unicorn 钩子包装器自检通过；BSS 候选已移入 ffboot 镜像零区；另提供可选 SD 日志构建变体（任务/写卡未运行时验证）。运行时/模拟器验证、眼排序模型与 X-T4 检测参数标定尚未完成。见 [docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)。
 
 ## 快速入口
 

@@ -6,7 +6,7 @@ from capstone import *
 from capstone.arm import ARM_OP_MEM, ARM_OP_IMM, ARM_REG_PC
 
 ROOT = Path(__file__).resolve().parent.parent
-ELF_PATH = ROOT / 'build' / 'af3.elf'
+ELF_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / 'build' / 'af3.elf'
 MAPPING_PATH = ROOT / 'docs' / 'xt4' / 'mappings.json'
 
 def tool(name):
@@ -55,7 +55,7 @@ for ins in md.disasm(code, text_addr):
 vals = set(consts) | set(lits)
 old_found = sorted(vals & old_all)
 addr_like = sorted(v for v in vals if (0x01000000 <= v < 0x04A00000) or (0xFFF7C000 <= v <= 0xFFF7CFFF))
-print('ELF .text:', hex(text_addr), hex(text_size))
+print(f'ELF {ELF_PATH.name} .text:', hex(text_addr), hex(text_size))
 print('old GFX100S addresses found:', [hex(v) for v in old_found] or 'none')
 print('address-like constants:')
 for v in addr_like:

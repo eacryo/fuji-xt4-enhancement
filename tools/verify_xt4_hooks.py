@@ -8,6 +8,7 @@ and the return to the displaced-instruction boundary.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import struct
 import sys
@@ -70,14 +71,21 @@ def fail(message: str) -> None:
     raise SystemExit(f"verify_xt4_hooks: FAIL: {message}")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--elf", type=Path, default=ROOT / "build" / "af3.elf")
+    parser.add_argument("--logger-elf", type=Path, default=None)
+    args = parser.parse_args(argv)
     manifest_path = ROOT / "configs" / "xt4-2.12-hooks.json"
     manifest = json.loads(manifest_path.read_text("utf-8"))
-    symbols, _segments, _modules = load_modules([
-        ("af", ROOT / "build" / "af3.elf"),
+    module_items = [
+        ("af", args.elf),
         ("eye_flow", ROOT / "build" / "eye_flow.elf"),
         ("eye_window36", ROOT / "build" / "eye_window36.elf"),
-    ])
+    ]
+    if args.logger_elf is not None:
+        module_items.append(("logger", args.logger_elf))
+    symbols, _segments, _modules = load_modules(module_items)
     if manifest.get("schema") != 1:
         fail("unsupported manifest schema")
 
@@ -247,12 +255,14 @@ def main() -> int:
         if (uc.reg_read(UC_ARM_REG_CPSR) & 0xF80F0000) != (initial_cpsr & 0xF80F0000):
             fail(f"{applied['name']}: APSR flags were not restored")
 
-    print(f"verify_xt4_hooks: {len(report['trampoline_hooks'])} trampoline hooks, "
+    label = args.elf.name
+    print(f"verify_xt4_hooks [{label}]: {len(report['trampoline_hooks'])} trampoline hooks, "
           f"{len(report['direct_bl_hooks'])} direct BL hooks, "
           f"{len(report['fixed_patches'])} fixed patches, "
           f"{len(report['skipped_hooks'])} optional hooks skipped")
-    print(f"verify_xt4_hooks: unicorn wrapper test PASS ({len(report['trampoline_hooks'])})")
-    print("verify_xt4_hooks: PASS")
+    print(f"verify_xt4_hooks [{label}]: unicorn wrapper test PASS "
+          f"({len(report['trampoline_hooks'])})")
+    print(f"verify_xt4_hooks [{label}]: PASS")
     return 0
 
 

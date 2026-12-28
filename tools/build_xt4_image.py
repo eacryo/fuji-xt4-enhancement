@@ -4,6 +4,7 @@
 Inputs:
   * a Kailujiang/X-T4-SDboot-v1.0-compatible ffinit.bin/ffboot.bin pair,
   * build/af3.elf, build/eye_flow.elf and build/eye_window36.elf,
+  * optionally build/af3-log.elf and build/logger.elf for the logging variant,
   * configs/xt4-2.12-hooks.json (verified stock site bytes, stub slots and targets).
 
 The builder checks every stock site and stub slot before changing it, writes the
@@ -368,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eye-flow-elf", type=Path, default=root / "build" / "eye_flow.elf")
     parser.add_argument("--eye-window36-elf", type=Path,
                         default=root / "build" / "eye_window36.elf")
+    parser.add_argument("--logger-elf", type=Path, default=None,
+                        help="optional SD diagnostic logger ELF (logging build only)")
     parser.add_argument("--hooks", type=Path, default=root / "configs" / "xt4-2.12-hooks.json")
     parser.add_argument("--output", type=Path, required=True, help="output directory")
     parser.add_argument("--force", action="store_true",
@@ -397,6 +400,8 @@ def main(argv: list[str] | None = None) -> int:
         ("eye_flow", args.eye_flow_elf),
         ("eye_window36", args.eye_window36_elf),
     ]
+    if args.logger_elf is not None:
+        module_items.append(("logger", args.logger_elf))
     symbols, segments, modules = load_modules(module_items)
     slots = []
     for hook in manifest.get("trampoline_hooks", []):

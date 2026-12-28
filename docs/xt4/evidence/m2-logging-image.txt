@@ -1,0 +1,90 @@
+M2 offline logging-variant image build (2026-12-28) — no camera involved
+Base pair: Kailujiang/X-T4-SDboot v1.0 release assets (not redistributed in repo)
+  base ffinit.bin: 43112 bytes, sha256 437e7555362a4493adbad21f1d87ecbe6a0cdb11b556f755d0c0392f6a08989b
+  base ffboot.bin: 70504448 bytes, sha256 9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163
+Modules: build/af3-log.elf + build/logger.elf + build/eye_flow.elf + build/eye_window36.elf
+Builder: python3 tools/build_xt4_image.py --ffboot /tmp/xt4-sdboot/normal/ffboot.bin --ffinit /tmp/xt4-sdboot/normal/ffinit.bin --elf build/af3-log.elf --logger-elf build/logger.elf --output /tmp/xt4-image-hooks-log
+--- builder output ---
+wrote module segments: 0x890000+0x3f3c, 0x899000+0x65c, 0x898000+0x1aa, 0x895000+0xa91, 0xc9a000+0x10
+installed trampoline hooks: 10
+installed direct BL hooks: 8
+installed fixed patches: 1
+skipped optional hooks: fourth (symbol gfx_af3_native_fourth not present (optional))
+ffboot.bin: 70504448 bytes crc32=0x02509202 sha256=7f14575175a0ba05c1887e473987f5b9f92ea5624cc796e963ae746147486ad3
+ffinit.bin: 43112 bytes sha256=362809eaffa657062bc29db9dd47c83192a63c00ab6ea4211b3a262746293512
+EXPERIMENTAL OUTPUT ONLY: BSS placement and hook behaviour are unvalidated on X-T4. Do not place this card in a camera.
+--- logger placement from llvm-readelf/llvm-nm ---
+  logger.elf .text @ 0x895000 size 0xa91; .bss @ 0xc91000 size 0x8890; .data @ 0xc9a000 size 0x10
+  gfx_sd_log_init @ 0x895010; gfx_sd_log_emit @ 0x8957ec; gfx_af3_native_init @ 0x891928 (af3-log.elf)
+  af3-log.elf init tail calls 0x895010 (logger init); trace references 0x8957ec (logger emit)
+--- independent output checks (including all-changed-bytes-in-declared-ranges) ---
+PASS base ffinit length/CRC/span match base ffboot 
+PASS output ffboot length unchanged 70504448 bytes
+PASS output ffinit size/span unchanged 
+PASS output ffinit CRC matches ffboot crc32=0x02509202
+PASS output ffinit differs only at CRC field ['0x4788', '0x4789', '0x478a', '0x478b']
+PASS af payload at 0x890000 matches ELF 0x3f3c bytes
+PASS eye_flow payload at 0x899000 matches ELF 0x65c bytes
+PASS eye_window36 payload at 0x898000 matches ELF 0x1aa bytes
+PASS logger payload at 0x895000 matches ELF 0xa91 bytes
+PASS logger payload at 0xc9a000 matches ELF 0x10 bytes
+PASS af BSS 0xb00000..0xc8f195 inside ffboot and zero 
+PASS eye_flow BSS 0xc90000..0xc90898 inside ffboot and zero 
+PASS logger BSS 0xc91000..0xc99890 inside ffboot and zero 
+PASS trampoline site phase 
+PASS trampoline stub phase 
+PASS trampoline literal phase 
+PASS trampoline site observe 
+PASS trampoline stub observe 
+PASS trampoline literal observe 
+PASS trampoline site filter 
+PASS trampoline stub filter 
+PASS trampoline literal filter 
+PASS trampoline site map_eye_descriptor 
+PASS trampoline stub map_eye_descriptor 
+PASS trampoline literal map_eye_descriptor 
+PASS trampoline site map_face 
+PASS trampoline stub map_face 
+PASS trampoline literal map_face 
+PASS trampoline site cancelled 
+PASS trampoline stub cancelled 
+PASS trampoline literal cancelled 
+PASS trampoline site complete 
+PASS trampoline stub complete 
+PASS trampoline literal complete 
+PASS trampoline site accept 
+PASS trampoline stub accept 
+PASS trampoline literal accept 
+PASS trampoline site prepare 
+PASS trampoline stub prepare 
+PASS trampoline literal prepare 
+PASS trampoline site eye_missing_retry 
+PASS trampoline stub eye_missing_retry 
+PASS trampoline literal eye_missing_retry 
+PASS direct BL init 
+PASS direct BL box 
+PASS direct BL timer_create 
+PASS direct BL timer_cancel_a 
+PASS direct BL timer_cancel_b 
+PASS direct BL timer_cancel_c 
+PASS direct BL eye_resample 
+PASS direct BL eye_select 
+PASS fixed patch eye_window_count 
+PASS all ffboot changes confined to declared module/hook/stub ranges 34 allowed ranges
+changed ffboot bytes: 18605
+modules: [('af', [('0x890000', '0x3f3c', '0x3f3c'), ('0xb00000', '0x0', '0x18f195')]), ('eye_flow', [('0x899000', '0x65c', '0x65c'), ('0xc90000', '0x0', '0x898')]), ('eye_window36', [('0x898000', '0x1aa', '0x1aa')]), ('logger', [('0x895000', '0xa91', '0xa91'), ('0xc91000', '0x0', '0x8890'), ('0xc9a000', '0x10', '0x10')])]
+allowed write ranges: 0x890000..0x893f3c, 0x894c00..0x894c34, 0x894c40..0x894c74, 0x894c80..0x894cb4, 0x894cc0..0x894cf0, 0x894d00..0x894d30, 0x894d40..0x894d74, 0x894d80..0x894db0, 0x894dc0..0x894df0, 0x894e00..0x894e34, 0x895000..0x895a91, 0x898000..0x8981aa, 0x898400..0x898454, 0x899000..0x89965c, 0xc9a000..0xc9a010, 0x24c8864..0x24c8868, 0x24c8920..0x24c8924, 0x24c8a34..0x24c8a38, 0x24c8ad8..0x24c8ae0, 0x24cae1c..0x24cae24, 0x24d19bc..0x24d19c0, 0x24d467c..0x24d4684, 0x24d485c..0x24d4864, 0x24d48c4..0x24d48cc, 0x24d4a7c..0x24d4a84, 0x24d53b0..0x24d53b4, 0x24d540c..0x24d5414, 0x24d5470..0x24d5474, 0x24d5774..0x24d577c, 0x24d57e8..0x24d57ec, 0x24d5814..0x24d5818, 0x24d58c4..0x24d58c8, 0x24d5ab0..0x24d5ab8, 0x24d5b30..0x24d5b38
+ffboot sha256 7f14575175a0ba05c1887e473987f5b9f92ea5624cc796e963ae746147486ad3
+ffinit sha256 362809eaffa657062bc29db9dd47c83192a63c00ab6ea4211b3a262746293512
+RESULT PASS
+--- applied summary from build-report.json ---
+modules: [('af', [{'address': '0x890000', 'filesz': '0x3f3c', 'memsz': '0x3f3c', 'flags': 5}, {'address': '0xb00000', 'filesz': '0x0', 'memsz': '0x18f195', 'flags': 6}]), ('eye_flow', [{'address': '0x899000', 'filesz': '0x65c', 'memsz': '0x65c', 'flags': 5}, {'address': '0xc90000', 'filesz': '0x0', 'memsz': '0x898', 'flags': 6}]), ('eye_window36', [{'address': '0x898000', 'filesz': '0x1aa', 'memsz': '0x1aa', 'flags': 5}]), ('logger', [{'address': '0x895000', 'filesz': '0xa91', 'memsz': '0xa91', 'flags': 5}, {'address': '0xc91000', 'filesz': '0x0', 'memsz': '0x8890', 'flags': 6}, {'address': '0xc9a000', 'filesz': '0x10', 'memsz': '0x10', 'flags': 6}])]
+trampolines: 10 ['phase', 'observe', 'filter', 'map_eye_descriptor', 'map_face', 'cancelled', 'complete', 'accept', 'prepare', 'eye_missing_retry']
+direct BLs: 8 ['init', 'box', 'timer_create', 'timer_cancel_a', 'timer_cancel_b', 'timer_cancel_c', 'eye_resample', 'eye_select']
+fixed patches: ['eye_window_count']
+skipped: [{'name': 'fourth', 'reason': 'symbol gfx_af3_native_fourth not present (optional)'}]
+bss notes: ['BSS 0xb00000..0xc8f195 (0x18f195 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified', 'BSS 0xc90000..0xc90898 (0x898 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified', 'BSS 0xc91000..0xc99890 (0x8890 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified']
+output identity: {'ffboot.bin': {'bytes': 70504448, 'crc32': '0x02509202', 'sha256': '7f14575175a0ba05c1887e473987f5b9f92ea5624cc796e963ae746147486ad3'}, 'ffinit.bin': {'bytes': 43112, 'sha256': '362809eaffa657062bc29db9dd47c83192a63c00ab6ea4211b3a262746293512'}}
+OFFLINE VERIFIED ONLY: logger ring publication is tested in Unicorn; task creation, sd-aflog, file/volume APIs, gfx_sd_log_heap(), and real SD-card I/O are NOT verified.
+GFX_AF3_REQUEST_ID is unmapped on X-T4 and logged as 0; GFX_AF3_DATA_ADDRESS logs 0x00B00000.
+NOT FOR CAMERA until runtime/emulator validation.

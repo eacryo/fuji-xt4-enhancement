@@ -11,15 +11,15 @@
 - 用 X-T4 2.12 地址替换 GFX100S 的函数/数据引用：timer、mutex、fdet init、眼 sin/cos/select/search、任务、内存池、SDK 转换/读取、几何辅助等。
 - 14 处几何字段偏移改为 X-T4 的 `0x59C / 0x70 / 0x6A / 0x9F / 0xAD / 0x9B / 0x9C / 0x9D / 0x9E`；默认表改为 X-T4 `0x024D6A8C`，几何辅助改为 `0x012AA320`。
 - 互斥量 ID 改为 X-T4 的 `0x8C / 0x8F`。
-- 未定义 `GFX_AF3_LOG_EMIT` 时 `trace()` 是空操作，避免读取未验证的 GFX 高地址日志区。
-- 加入 X-T4 SD 日志器源码（`firmware/native_sd_diagnostic.c/.h`）；当前只单独编译，未链接/初始化。
-- `configs/xt4-2.12-runtime.json` 当前只开启 `GFX_AF3_REARM`；`GFX_AF3_FOURTH` 与日志关闭。
+- 默认 `af3.elf` 未定义 `GFX_AF3_LOG_EMIT` 时 `trace()` 是空操作，避免读取未验证的 GFX 高地址日志区。
+- X-T4 SD 日志器源码（`firmware/native_sd_diagnostic.c/.h`）已可构建；默认 `af3.elf` 仍不含日志，另提供可选的 `af3-log.elf` + `logger.elf` 离线变体（见下文）。
+- `configs/xt4-2.12-runtime.json` 默认只开启 `GFX_AF3_REARM`；`GFX_AF3_FOURTH` 关闭，日志由构建脚本的可选变体开启。
 
 ### M2：SD 启动镜像与功能钩子
 
 - 已确认 Kailujiang/X-T4-SDboot v1.0 的 `ffinit.bin`/`ffboot.bin` 格式：ffboot 是从地址 0 开始的 70,504,448 字节原始 RAM 镜像；ffinit 的 `+0x4784/+0x4788/+0x478C` 分别存 ffboot 长度、CRC32、64 KiB 对齐跨度；normal 版校验 CRC，fastboot 版跳过。
 - `tools/patch_ffboot.py`：低层离线 patcher，写入 ELF PT_LOAD 段并更新 ffinit CRC32；不解决钩子或运行时落点。
-- `tools/build_xt4_image.py`：当前构建器，加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，校验原厂站点字节/stub 空槽/BSS 零区，安装功能钩子并写出 `ffboot.bin`、`ffinit.bin`、`build-report.json`。
+- `tools/build_xt4_image.py`：当前构建器，加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，可选加载日志变体 `build/af3-log.elf` + `build/logger.elf`，校验原厂站点字节/stub 空槽/BSS 零区，安装功能钩子并写出 `ffboot.bin`、`ffinit.bin`、`build-report.json`。
 - `configs/xt4-2.12-hooks.json`：GFX100S 2.12 stock → X-T4 的功能钩子字节级清单（构建器唯一数据源）。
 - 已安装：
   - **10 个 trampoline**：AF3 phase / observe / filter / map_eye_descriptor / map_face / cancelled / complete / accept / prepare，以及眼缺失重试（`gfx_native_eye_missing_retry`，6 参数自定义模板）。
@@ -29,10 +29,29 @@
 - 眼搜索模块：
   - `build/eye_flow.elf` 放在 `0x899000`（`gfx_eye_resample`、`gfx_eye_select` 等）；当前 `gfx_eye_rank_model` 是零初始化空模型，`gfx_eye_select` 因此只执行原厂选择逻辑。
   - `build/eye_window36.elf` 放在 `0x898000`，stub 在 `0x898400`。
-- 钩子站点从 **GFX100S 2.12 stock**（`GXUP0004-212.DAT`）重新映射，而不是此前误用的 GFX2.13 应用层；旧 GFX2.13 `eye.json` 诊断站点表和对应 X-T4 地址已从映射文件中删除。诊断/事件包装器与 SD 日志路径缓冲未移植。
+- 钩子站点从 **GFX100S 2.12 stock**（`GXUP0004-212.DAT`）重新映射，而不是此前误用的 GFX2.13 应用层；旧 GFX2.13 `eye.json` 诊断站点表和对应 X-T4 地址已从映射文件中删除。诊断/事件包装器未移植；SD 日志器作为可选离线变体接入，日志路径在模块自己的数据段。
 - 落点候选：
   - 代码：AF `.text @ 0x890000`，stub 槽位 `0x894C00..0x894E80`；眼缺失重试 `0x898000`；眼 flow `0x899000`。
   - BSS：AF `.bss @ 0x00B00000..0x00C8F195`，眼模块 `.bss @ 0x00C90000..0x00C90898`。两段都在 ffboot 镜像内，base 字节全 0，且避开 FujiMod/openfugaku-tools 的 X-T4 固定预留（语言/字体资源 `0x008A0000..0x00B00000`）。运行期是否会被原厂堆/DMA 动态占用仍未验证。
+  - 可选日志器：`.text @ 0x895000`，`.data @ 0x00C9A000`（路径模板 0x10 字节），`.bss @ 0x00C91000..0x00C99890`（0x8890 字节）；`gfx_sd_log_init @ 0x895010`，`gfx_sd_log_emit @ 0x8957EC`。均位于 ffboot 镜像内、基础字节为 0 或未使用空区。
+
+### 可选 SD 日志变体（离线）
+
+- 默认构建保持无日志；`sh build_arm.sh` 同时生成：
+  - `build/af3-log.elf`：`gfx_af3_native_init` 末尾调用 `gfx_sd_log_init()`，`trace()` 通过 `gfx_sd_log_emit` 写 RAM 事件环；
+  - `build/logger.elf`：独立的低优先级写卡任务 + 事件环（不依赖 AF 模块的代码区/BSS）。
+- 未映射的 `GFX_AF3_REQUEST_ID` 在日志中固定记录为 `0`，避免读取未验证的 X-T4 高地址；`GFX_AF3_DATA_ADDRESS` 记录当前 AF BSS 基址 `0x00B00000`。
+- 生成本地日志实验镜像：
+
+  ```sh
+  python3 tools/build_xt4_image.py \
+    --ffboot /path/to/base/ffboot.bin --ffinit /path/to/base/ffinit.bin \
+    --elf build/af3-log.elf --logger-elf build/logger.elf \
+    --output /tmp/xt4-image-log
+  ```
+
+- 已验证：日志 ELF 无残留 GFX 地址；日志器事件环在 Unicorn 中能发布记录；日志镜像与 base 的差异全部落在声明的模块/钩子/stub/日志范围内；`ffinit` 仅 CRC 字段变化。
+- **未验证**：`GFX_LOG_TASK=201` 是否空闲、`gfx_sd_log_init()` 的任务创建、`sd-aflog` 写卡任务、文件 API 返回值、日志路径/卷号、`gfx_sd_log_heap()` 堆统计。不要把带日志镜像当作已在 X-T4 上安全的运行时版本。
 
 ## 构建与检查（离线）
 
@@ -46,11 +65,14 @@ sh tools/run_checks.sh
 当前（LLVM 23.1.8，Apple Silicon host）检查结果：
 
 - `build/af3.elf`：`.text @ 0x890000` 大小 `0x3e30`，entry `gfx_af3_native_init @ 0x891928`；`.bss @ 0x00B00000` 大小 `0x18f195`；无未定义符号。
+- `build/af3-log.elf`：`.text @ 0x890000` 大小 `0x3f3c`（含日志调用）；`.bss @ 0x00B00000` 仍为 `0x18f195`。
+- `build/logger.elf`：`.text @ 0x895000` 大小 `0xa91`；`.data @ 0x00C9A000` 大小 `0x10`；`.bss @ 0x00C91000` 大小 `0x8890`。
 - `build/eye_flow.elf`：`.text @ 0x899000` 大小 `0x65c`，`.bss @ 0x00C90000` 大小 `0x898`。
 - `build/eye_window36.elf`：`.text @ 0x898000` 大小 `0x1aa`。
-- `verify_elf.py`：PASS（无残留 GFX100S 地址）。
+- `verify_elf.py`：对 `af3.elf`、`af3-log.elf`、`eye_flow.elf`、`eye_window36.elf`、`logger.elf` 均 PASS（无残留 GFX100S 地址）。
 - `emulate_geometry.py`：PASS（几何描述符/area 输出一致）。
-- `verify_xt4_hooks.py`：10 个 trampoline、8 个必需直接 `BL`、1 个固定补丁安装通过；可选 `fourth` 跳过；10 个 trampoline 包装器的 Unicorn 参数/寄存器/APSR 恢复测试 PASS。
+- `verify_xt4_hooks.py`：对 `af3.elf` 和 `af3-log.elf` 两个变体均 PASS（10 个 trampoline、8 个必需直接 `BL`、1 个固定补丁；可选 `fourth` 跳过；10 个 trampoline 包装器的 Unicorn 参数/寄存器/APSR 恢复测试 PASS）。
+- `verify_sd_logger.py`：PASS（RAM 事件环单事件发布测试；任务创建和 SD 文件 I/O 明确标记为 NOT RUN）。
 - 完整日志见 [docs/xt4/evidence/m2-checks.log](docs/xt4/evidence/m2-checks.log)。
 
 ## 生成实验镜像（需要自备 base 对）
@@ -67,13 +89,15 @@ python3 tools/build_xt4_image.py \
 
 输出目录包含 `ffboot.bin`、`ffinit.bin` 和 `build-report.json`。当前构建的离线测试记录见 [docs/xt4/evidence/m2-hooks-image.txt](docs/xt4/evidence/m2-hooks-image.txt)。输出仍明确标记为 experimental。
 
+日志变体的离线构建记录见 [docs/xt4/evidence/m2-logging-image.txt](docs/xt4/evidence/m2-logging-image.txt)；请先确认其“未验证”项，再考虑模拟器/真机测试。
+
 ## 尚未完成 / 不能声称可用
 
 - **运行时验证**：代码区、BSS 候选区、所有钩子在真实 X-T4 调度/取消/超时/连拍路径中的行为未验证；BSS 区有被原厂堆或 DMA 占用的可能。需要先在模拟器或可恢复测试环境验证。
 - **参数标定**：检测模型、阈值、640×480 YYUV 输入布局与几何仍来自 GFX100S 适配，需要按 X-T4 固件提取/重新标定。
 - **眼排序模型**：`gfx_eye_rank_model` 目前为空（`gfx_eye_select` 退化为原厂选择逻辑）；重采样/36 窗/缺眼重试已移植。
-- **第四窗与日志**：`GFX_AF3_FOURTH` 关闭；需要验证的 `0x0490xxxx` 高地址未确认；SD 日志器和诊断包装器未链接/初始化。
-- **SD 日志器**：`gfx_sd_log_heap()` 仍是桩；文件/卷/任务 API 语义、任务 ID 201 是否空闲、栈/事件环位置均未验证。
+- **第四窗与诊断包装器**：`GFX_AF3_FOURTH` 关闭；需要验证的 `0x0490xxxx` 高地址未确认；`eye.json` 诊断/事件包装器未移植。
+- **SD 日志器运行时**：可选日志变体已链接并在 init 中启动日志器，但 `GFX_LOG_TASK=201` 是否空闲、任务创建、`sd-aflog` 写卡任务、文件/卷 API 返回值、`gfx_sd_log_heap()` 堆统计以及 X-T4 实际写卡行为都未验证；`GFX_AF3_REQUEST_ID` 目前记录为 0。运行时可能崩溃/冻屏（RAM-only，重启可恢复），在模拟器或可恢复测试前不要上机。
 - **没有真机测试**。如果后续上真机，只走 SD 卡冷启动，绝不写机内闪存；失败先拔电池/拔卡恢复原厂。
 
 ## 许可与来源

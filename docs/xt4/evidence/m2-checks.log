@@ -1,5 +1,5 @@
-build OK -> /Users/ceres/Downloads/fuji-xp4-face/build/af3.elf
-ELF .text: 0x890000 0x3e30
+build OK -> /Users/ceres/Downloads/fuji-xp4-face/build/af3.elf, /Users/ceres/Downloads/fuji-xp4-face/build/af3-log.elf (SD logging variant)
+ELF af3.elf .text: 0x890000 0x3e30
 old GFX100S addresses found: none
 address-like constants:
   0x011C83A8 NEW_FUNC
@@ -25,10 +25,64 @@ address-like constants:
   0x038651D7 NEW_DATA
   0xFFF7C338 OTHER
 verify_elf: PASS
+ELF af3-log.elf .text: 0x890000 0x3f3c
+old GFX100S addresses found: none
+address-like constants:
+  0x011C83A8 NEW_FUNC
+  0x0125C690 NEW_FUNC
+  0x0125C900 NEW_FUNC
+  0x0127E350 NEW_FUNC
+  0x012AA320 NEW_FUNC
+  0x01AF2872 OTHER
+  0x01AF2C13 NEW_DATA
+  0x01AF2DA4 OTHER
+  0x02100003 OTHER
+  0x024C4C0C NEW_FUNC
+  0x024CB33C NEW_FUNC
+  0x024D16FC NEW_FUNC
+  0x024D467C NEW_FUNC
+  0x024D539C NEW_FUNC
+  0x024D6A8C NEW_DATA
+  0x0277365C OTHER
+  0x03840A6C NEW_DATA
+  0x0385D2C0 NEW_DATA
+  0x0385E06C NEW_DATA
+  0x03864590 NEW_DATA
+  0x038645A0 OTHER
+  0x038651D7 NEW_DATA
+  0xFFF7C338 OTHER
+verify_elf: PASS
+ELF eye_flow.elf .text: 0x899000 0x65c
+old GFX100S addresses found: none
+address-like constants:
+  0x024C221C NEW_FUNC
+  0x024C6E94 NEW_FUNC
+  0x03861F70 NEW_DATA
+verify_elf: PASS
+ELF eye_window36.elf .text: 0x898000 0x1aa
+old GFX100S addresses found: none
+address-like constants:
+  0x024C4C0C NEW_FUNC
+  0x024C87E4 NEW_FUNC
+  0x0270E59C NEW_DATA
+  0x028F5C29 OTHER
+verify_elf: PASS
+ELF logger.elf .text: 0x895000 0xa91
+old GFX100S addresses found: none
+address-like constants:
+  0x01279C00 OTHER
+  0x0127A55C OTHER
+verify_elf: PASS
 descriptor: 80020000e00100000111223344550000660000007700000000000000
 expected  : 80020000e00100000111223344550000660000007700000000000000
 area out  : (11, 22, 33, 44, 55, 66)
 emulate_geometry: PASS
-verify_xt4_hooks: 10 trampoline hooks, 8 direct BL hooks, 1 fixed patches, 1 optional hooks skipped
-verify_xt4_hooks: unicorn wrapper test PASS (10)
-verify_xt4_hooks: PASS
+verify_xt4_hooks [af3.elf]: 10 trampoline hooks, 8 direct BL hooks, 1 fixed patches, 1 optional hooks skipped
+verify_xt4_hooks [af3.elf]: unicorn wrapper test PASS (10)
+verify_xt4_hooks [af3.elf]: PASS
+verify_xt4_hooks [af3-log.elf]: 10 trampoline hooks, 8 direct BL hooks, 1 fixed patches, 1 optional hooks skipped
+verify_xt4_hooks [af3-log.elf]: unicorn wrapper test PASS (10)
+verify_xt4_hooks [af3-log.elf]: PASS
+verify_sd_logger: RAM event ring smoke test PASS
+verify_sd_logger: task creation and SD file I/O NOT RUN (needs runtime validation)
+verify_sd_logger: PASS

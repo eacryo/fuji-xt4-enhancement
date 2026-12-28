@@ -32,8 +32,9 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 ### 1.1 离线镜像工具
 
 - `tools/patch_ffboot.py`：低层工具，只把 ELF 的 PT_LOAD 文件段写入调用者提供的 base ffboot，并更新 `ffinit+0x4788`；会拒绝 base 头不匹配、非 ELF 和覆盖非零字节。
-- `tools/build_xt4_image.py`：当前构建器。加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，校验 base 头、每个原厂站点字节、stub 空槽和 BSS 零字节，然后安装功能钩子、更新 CRC，并写出 `build-report.json`。
-- `tools/verify_xt4_hooks.py`：合成 stock 镜像自检：验证每个 trampoline/直接 `BL`/固定补丁的编码和原指令；用 Unicorn 执行每个 trampoline 包装器，检查参数、寄存器/APSR 恢复和返回边界。
+- `tools/build_xt4_image.py`：当前构建器。加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，日志变体再加载 `build/af3-log.elf` + `build/logger.elf`；校验 base 头、每个原厂站点字节、stub 空槽和 BSS 零字节，然后安装功能钩子、更新 CRC，并写出 `build-report.json`。
+- `tools/verify_xt4_hooks.py`：合成 stock 镜像自检：验证每个 trampoline/直接 `BL`/固定补丁的编码和原指令；用 Unicorn 执行每个 trampoline 包装器，检查参数、寄存器/APSR 恢复和返回边界。对无日志和日志变体都运行。
+- `tools/verify_sd_logger.py`：Unicorn 日志事件环烟测（设置 active，强制单事件发布并检查 ring 记录）；不运行任务创建或 SD 文件 I/O。
 
 ### 1.2 模块落点与 BSS（候选，仍待运行时验证）
 
@@ -41,6 +42,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 - 眼缺失重试函数 `gfx_native_eye_missing_retry @ 0x898000`（大小 `0x1aa`），其 hook stub 在 `0x898400`（0x80 槽位）。
 - 眼重采样/选择模块 `gfx_eye_resample @ 0x899000`（大小 `0x65c`，`gfx_eye_select` 实际地址 `0x899364`）。
 - AF `.bss @ 0x00B00000`（`0x18f195` 字节），眼模块 `.bss @ 0x00C90000`（`0x898` 字节）。
+- 可选日志器：`gfx_sd_log_init @ 0x895010`、`gfx_sd_log_emit @ 0x8957EC`，`.text @ 0x895000`；`.bss @ 0x00C91000..0x00C99890`（`0x8890` 字节），`.data @ 0x00C9A000`（`0x10` 字节，日志路径模板）。
 
 旧的 GFX100S 候选 `.bss @ 0x4930000` 在 X-T4 ffboot（`0x0000000..0x433D000`）之外，loader 不会清零，因此已放弃。新候选位于 ffboot 镜像内部，构建器确认基镜像这两段全为 0；它们也避开了 FujiMod/openfugaku-tools 列出的 X-T4 固定预留：
 
@@ -54,7 +56,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 
 最终 GFX100S v34 发行镜像使用 **GFX100S 2.12 应用层**（配合 2.13 启动区）。因此功能钩子站点必须从 GFX100S 2.12 stock（`GXUP0004-212.DAT`，SHA-256 `d3919849a5615fb349715c4f0570673eaa8b502d270cb24eabdaf1d9155da58b`）重新映射，不能使用此前基于 2.13 的地址。
 
-此前的 `eye.json` 诊断钩子表和部分功能钩子表基于 GFX2.13，已从 `docs/xt4/mappings.json` 移除；旧的 GFX2.13 站点和 X-T4 目标地址作废。实际 v34 中 3 个眼搜索逻辑补丁位于 GFX2.12 的 `0x025A779C`、`0x025A7858`、`0x025A796C`（不是 2.13 的 `0x025A78C0/...`）。`eye.json` 中其余事件/日志包装器属于诊断层，本实验版未安装；`GFX_AF3_LOG_EMIT` 仍关闭。
+此前的 `eye.json` 诊断钩子表和部分功能钩子表基于 GFX2.13，已从 `docs/xt4/mappings.json` 移除；旧的 GFX2.13 站点和 X-T4 目标地址作废。实际 v34 中 3 个眼搜索逻辑补丁位于 GFX2.12 的 `0x025A779C`、`0x025A7858`、`0x025A796C`（不是 2.13 的 `0x025A78C0/...`）。`eye.json` 中其余事件/日志包装器属于诊断层，本实验版未安装；默认 `af3.elf` 的 `GFX_AF3_LOG_EMIT` 仍关闭，但新增了可选 `af3-log.elf` 日志变体。
 
 ### 2.1 Trampoline 钩子（GFX2.12 stock → X-T4）
 
@@ -99,6 +101,14 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 
 眼搜索相关状态：`gfx_eye_resample`、`gfx_eye_select`、36 窗 + 缺眼重试已安装；`gfx_eye_rank_model` 当前是零初始化的空模型（`gfx_eye_select` 因此退化为调用原厂选择逻辑），X-T4 的模型/阈值尚未标定。
 
+### 2.4 可选 SD 日志变体
+
+- `build_arm.sh` 默认仍生成无日志 `af3.elf`；另生成 `af3-log.elf`（`GFX_AF3_SD_LOG`，init 末尾调用 `gfx_sd_log_init`，`trace()` 指向 `gfx_sd_log_emit`）和独立 `logger.elf`。
+- 日志器放置：`.text @ 0x895000`（`0xa91`）、`.data @ 0x00C9A000`（`0x10`，路径字符串）、`.bss @ 0x00C91000..0x00C99890`（`0x8890`）。三段均在 ffboot 镜像内、基础字节为 0 的零区；BSS 构建器检查全零。
+- 日志事件环发布已用 Unicorn 验证：写入 `sequence/event/a/b/c/d` 正确，`next` 递增，`wake_pending` 保持。任务创建（ID 201）和 SD 文件写入未运行。
+- 未映射的 `GFX_AF3_REQUEST_ID` 不读取任何高地址，日志中记录为 `0`；`GFX_AF3_DATA_ADDRESS` 记录 `0x00B00000`。
+- 日志镜像独立校验：所有 ffboot 改动都在声明的模块/钩子/stub/日志范围内，`ffinit` 只有 CRC 字段变化；详见 `docs/xt4/evidence/m2-logging-image.txt`。
+
 ## 3. 当前离线验证
 
 `sh tools/run_checks.sh`（LLVM ARM 链接 + Capstone/Unicorn）当前结果：
@@ -106,15 +116,17 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 - module 构建通过；
 - `verify_elf.py`：PASS（无残留 GFX100S 地址）；
 - `emulate_geometry.py`：PASS（几何描述符与 `area` 输出一致）；
-- `verify_xt4_hooks.py`：10 个 trampoline、8 个直接 `BL`、1 个固定补丁安装通过；可选 `fourth` 因符号不存在被跳过；10 个 trampoline 包装器的 Unicorn 参数/寄存器/APSR 恢复测试全部 PASS。
+- `verify_xt4_hooks.py`：`af3.elf` 和 `af3-log.elf` 两个变体均安装 10 个 trampoline、8 个直接 `BL`、1 个固定补丁；可选 `fourth` 因符号不存在被跳过；10 个 trampoline 包装器的 Unicorn 参数/寄存器/APSR 恢复测试全部 PASS。
+- `verify_elf.py` 还检查 `eye_flow.elf`、`eye_window36.elf`、`logger.elf`，均无旧 GFX 地址。
+- `verify_sd_logger.py`：RAM 事件环烟测 PASS；任务创建和 SD 文件 I/O 标记为 NOT RUN。
 
-用 Kailujiang v1.0 base 生成的实验镜像（仅离线）在最新构建中的身份记录在 `docs/xt4/evidence/m2-hooks-image.txt`；构建器同时写出 `build-report.json`。产物仍明确标记为 experimental，不能放进相机。
+用 Kailujiang v1.0 base 生成的无日志和日志实验镜像（仅离线）在最新构建中的身份分别记录在 `docs/xt4/evidence/m2-hooks-image.txt` 和 `docs/xt4/evidence/m2-logging-image.txt`；构建器同时写出 `build-report.json`。产物仍明确标记为 experimental，不能放进相机。
 
 ## 4. 距离“可用固件包”还缺什么
 
 1. **运行时验证**：在 X-T4 模拟器或真机上验证 `0x890000`/`0x898000`/`0x899000` 代码区和 `0x00B00000`/`0x00C90000` BSS 区不会被原厂堆、DMA、缓存或帧缓冲覆盖；验证所有钩子在真实调度、取消、超时和连拍路径下正确。
 2. **检测模型/阈值/YYUV 标定**：fuji-xp4-face 的检测复刻和阈值来自 GFX100S；X-T4 需要用自己的固件提取模型、标定输入尺寸/YYUV 布局/阈值；`gfx_eye_rank_model` 当前为空。
-3. **第四窗与日志**：`GFX_AF3_FOURTH` 关闭（依赖的高地址环/请求状态未验证）；SD 日志器和诊断包装器未接入。`gfx_af3_native_init` 的 BSS 清零依赖 ffboot 镜像中的零字节。
+3. **第四窗与诊断包装器**：`GFX_AF3_FOURTH` 关闭（依赖的高地址环/请求状态未验证）；`eye.json` 诊断/事件包装器未接入。可选 SD 日志变体已链接并在 init 中启动，但任务 ID 201、任务创建、写卡任务、文件/卷 API 和 `gfx_sd_log_heap()` 仍未运行时验证。
 4. **硬件测试边界**：只允许 SD 卡冷启动（`Fn1 + 后拨轮`）测试；绝不刷机内闪存。任何失败先拔电池、拔卡恢复原厂；在完成模拟器验证之前不要上真机。
 
 ## 5. 证据与机器可读文件
@@ -123,5 +135,6 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 - `configs/xt4-2.12-hooks.json`：构建器使用的完整钩子清单、原厂字节和参数。
 - `docs/xt4/evidence/m2-ffboot-patch.txt`：早期 `patch_ffboot.py` 离线测试。
 - `docs/xt4/evidence/m2-hooks-image.txt`：当前构建器 + 三个模块 + 全部钩子的离线测试记录和输出身份。
+- `docs/xt4/evidence/m2-logging-image.txt`：可选日志变体构建、日志器放置、差异范围核对和输出身份。
 - `docs/xt4/evidence/m2-checks.log`：`run_checks.sh` 的当前输出。
 - `docs/xt4/evidence/m2-bss-placement.txt`：BSS 候选区、X-T4 固定预留和静态扫描摘要。

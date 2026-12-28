@@ -55,6 +55,17 @@ static void trace(af3_u32 event,af3_u32 a,af3_u32 b,af3_u32 c,af3_u32 d) {
 #else
 #define trace(event,a,b,c,d) ((void)0)
 #endif
+#ifdef GFX_AF3_REQUEST_ID
+#define trace_request_id() WORD(GFX_AF3_REQUEST_ID)
+#else
+/* X-T4 request-ID high address is not mapped yet; keep the trace field safe. */
+#define trace_request_id() 0u
+#endif
+#ifdef GFX_AF3_SD_LOG
+#if !defined(GFX_AF3_LOG_EMIT) || !defined(GFX_AF3_LOG_INIT) || !defined(GFX_AF3_DATA_ADDRESS)
+#error "GFX_AF3_SD_LOG requires GFX_AF3_LOG_EMIT, GFX_AF3_LOG_INIT and GFX_AF3_DATA_ADDRESS"
+#endif
+#endif
 
 /* 方法说明：复制已声明原厂数据范围，原厂传输状态和完成回调保留在公共驱动中。 */
 static void context_copy(af3_u8 *storage,af3_u32 restore) {
@@ -117,6 +128,10 @@ af3_u32 gfx_af3_native_init(void) {
         *(u16 *)(s->full_request+20+i*8)=dimensions[i][0];
         *(u16 *)(s->full_request+22+i*8)=dimensions[i][1];
     }
+#ifdef GFX_AF3_SD_LOG
+    /* Optional diagnostic build: start the separate low-priority SD logger task. */
+    ((void (*)(void))GFX_AF3_LOG_INIT)();
+#endif
     return result;
 }
 
@@ -181,7 +196,7 @@ void gfx_af3_native_accept(const af3_u8 *descriptor) {
     switch_context(s->plan.local,s->plan.local && !was_open);
     s->base_scalar=*(const u16 *)(descriptor+0x16);
     s->pending=0;
-    trace(160,WORD(GFX_AF3_REQUEST_ID),s->plan.local|(s->plan.index<<8),
+    trace(160,trace_request_id(),s->plan.local|(s->plan.index<<8),
           s->plan.x|(s->plan.y<<16),s->plan.width|(s->plan.height<<16));
 }
 
@@ -269,7 +284,7 @@ void gfx_af3_native_prepare(af3_u8 *request) {
     }
     ((af3_u32 (*)(const u16 *))0x011C83A8)(&scalar);
     s->budget=route_budget(request);s->pending=1;++s->requests;
-    trace(162,WORD(GFX_AF3_REQUEST_ID),scalar|(s->plan.local ? 0 : s->main_policy.last_tone<<16),
+    trace(162,trace_request_id(),scalar|(s->plan.local ? 0 : s->main_policy.last_tone<<16),
           *(af3_u32 *)(request+136),s->budget);
 }
 
@@ -349,7 +364,7 @@ void gfx_af3_native_complete(void) {
     if(!gfx_af3_disabled_seen)scene_result(s);
     fourth_feedback(s);
 #endif
-    trace(161,WORD(GFX_AF3_REQUEST_ID),s->raw|(s->sdk<<8)|(s->active_lane<<16),
+    trace(161,trace_request_id(),s->raw|(s->sdk<<8)|(s->active_lane<<16),
           s->budget,s->live.main_misses|(s->live.local_misses<<16));
 }
 

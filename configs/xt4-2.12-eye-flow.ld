@@ -1,11 +1,12 @@
-/* X-T4 2.12 eye resample/select module (candidate placement).
- * Text sits at 0x899000; the ranker state is deliberately zero-initialized in
- * BSS at 0x00C90000 until an X-T4-calibrated model is embedded. */
+/* X-T4 2.12 eye resample/select module.
+ * Text sits at 0x899000. The zero-initialized ranker state stays in the
+ * ffboot image at 0x0089B000, in the gap the stock emulator did not touch for
+ * 40 guest seconds; 0x00C90000 was inside stock module3/4 runtime BSS. */
 PHDRS { code PT_LOAD FLAGS(5); data PT_LOAD FLAGS(6); }
 SECTIONS {
  .text 0x899000 : { *(.text*) *(.rodata*) } :code
- .bss 0x00C90000 (NOLOAD) : { *(.bss*) *(COMMON) } :data
+ .bss 0x0089B000 (NOLOAD) : { *(.bss*) *(COMMON) } :data
  /DISCARD/ : { *(.ARM.exidx*) *(.comment*) *(.note*) *(.ARM.attributes*) }
  ASSERT(SIZEOF(.text)<=0x1000,"eye flow module exceeds its 0x1000-byte slot")
- ASSERT(SIZEOF(.bss)<=0x10000,"eye flow module exceeds its 0x10000-byte BSS capacity")
+ ASSERT(SIZEOF(.bss)<=0x5000,"eye flow module exceeds its 0x5000-byte BSS capacity")
 }

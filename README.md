@@ -2,16 +2,17 @@
 
 本项目基于 [fuji-xp4-face](https://github.com/xlxsui/fuji-xp4-face) 的 XP4 人脸/人眼识别与搜索优化，面向富士 X-T4 2.12 增强人脸/人眼对焦，最终目标是产出可通过 SD 卡冷启动使用的固件包（不写机内闪存）。
 
-> **当前状态：实验性、离线开发阶段。** 还没有可直接使用的固件包；请不要把中间产物刷入相机或放进相机。
+> **当前状态：实验性、模拟器验证阶段。** 无日志/日志版已在 FujiMod 的 X-T4 2.12 模拟器应用启动路径运行到拍摄界面，日志任务与虚拟 SD 写卡已实际执行；完整 ROM SD 冷启动、AF 搜索调度和真机仍未验证。还没有可直接使用的固件包；请不要把中间产物刷入相机或放进相机。
 
 ## 进度
 
 - **M1 已完成（离线）**：X-T4 2.12 地址映射与模块适配；ARM 模块构建通过；ELF 地址检查与 Unicorn 几何模拟通过。见 [README-XT4.md](README-XT4.md)。
-- **M2 进行中（离线）**：已实现 X-T4 SD 镜像构建器、10 个 AF/眼搜索 trampoline、8 个必需直接 `BL` 和 1 个眼工作窗补丁；Unicorn 钩子包装器自检通过；BSS 候选已移入 ffboot 镜像零区；另提供可选 SD 日志构建变体（任务/写卡未运行时验证）。运行时/模拟器验证、眼排序模型与 X-T4 检测参数标定尚未完成。见 [docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)。
+- **M2 进行中（模拟器验证）**：已实现 X-T4 SD 镜像构建器、10 个 AF/眼搜索 trampoline、8 个必需直接 `BL` 和 1 个眼工作窗补丁；Unicorn 钩子包装器自检通过。模拟器发现并修正了 BSS 落点冲突：AF/日志大块 BSS 移到 ffboot 之外的未占用 RAM，由模块初始化时显式清零；眼 BSS 留在镜像内空闲区。无日志版已运行到拍摄界面并确认 AF 初始化状态在 40 秒内保持；可选日志版已确认任务创建和虚拟 SD 文件写入。完整 ROM SD 冷启动、AF 搜索调度、眼排序模型与 X-T4 检测参数标定尚未完成。见 [docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md) 和 [docs/xt4/evidence/m2-emulator.txt](docs/xt4/evidence/m2-emulator.txt)。
 
 ## 快速入口
 
 - [README-XT4.md](README-XT4.md)：移植改动、构建命令、当前验证结果
+- [docs/xt4/EMULATOR.md](docs/xt4/EMULATOR.md)：FujiMod X-T4 2.12 模拟器复现步骤与限制
 - [docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)：SD 启动镜像格式、钩子层分析、下一步
 - [docs/xt4/PORTING-CHECKLIST.md](docs/xt4/PORTING-CHECKLIST.md)：地址/钩子/数据映射清单
 - [docs/xt4/mappings.json](docs/xt4/mappings.json)：机器可读映射

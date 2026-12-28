@@ -18,14 +18,25 @@ static unsigned char gfx_sdlog_stack[8192] __attribute__((aligned(16)));
 static char gfx_sdlog_text[18432] __attribute__((aligned(64)));
 static char gfx_sdlog_path[16];
 static const char gfx_sdlog_path_template[16] = "C:\\AF000001.LOG";
-static volatile unsigned int gfx_sdlog_next, gfx_sdlog_wake_pending, gfx_sdlog_active;
+static volatile unsigned int gfx_sdlog_next, gfx_sdlog_wake_pending;
+/* The image zeroes these guard words before the external BSS is cleared. */
+static volatile unsigned int gfx_sdlog_active __attribute__((section(".bss.guard")));
 static volatile unsigned int gfx_sdlog_force;
 static volatile unsigned int gfx_sdlog_emitting;
-static unsigned int gfx_sdlog_started, gfx_sdlog_written_sequence, gfx_sdlog_file_created;
+static unsigned int gfx_sdlog_started __attribute__((section(".bss.guard")));
+static unsigned int gfx_sdlog_written_sequence, gfx_sdlog_file_created;
 static unsigned int gfx_sdlog_frequency, gfx_sdlog_poll_count;
 static unsigned int gfx_sdlog_file_index, gfx_sdlog_session, gfx_sdlog_volume, gfx_sdlog_volume_bytes;
 static unsigned long long gfx_sdlog_last_poll;
 static unsigned long long gfx_sdlog_last_flush;
+extern unsigned char __logger_bss_start[];
+extern unsigned char __logger_bss_end[];
+__attribute__((used, section(".zerobss")))
+static const unsigned int gfx_sdlog_zero_bss[4] = {
+    0x5A45524Fu, 1u,
+    (unsigned int)(unsigned long)__logger_bss_start,
+    (unsigned int)(unsigned long)__logger_bss_end,
+};
 
 enum { GFX_LOG_VOLUME_BYTES = 64u * 1024u * 1024u, GFX_LOG_BATCH_EVENTS = 240 };
 
@@ -247,6 +258,9 @@ static void gfx_sdlog_writer(unsigned int unused) {
 void gfx_sd_log_init(void) {
     if (gfx_sdlog_started) return;
     gfx_sdlog_started = 1;
+    for (volatile unsigned char *p = (volatile unsigned char *)(unsigned long)__logger_bss_start;
+         p < (volatile unsigned char *)(unsigned long)__logger_bss_end; ++p)
+        *p = 0;
 #ifdef GFX_SD_LOG_RTOS_CLOCK
     /* 中文说明：原厂012B712C返回每tick为10，012B710C将tick差乘10；此版本按100Hz记录，不改硬件定时器。 */
     gfx_sdlog_frequency = 100u;

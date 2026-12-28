@@ -74,14 +74,14 @@ def main(argv: list[str] | None = None) -> int:
     stop = 0x0089FF00
     uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     uc.mem_map(0x00890000, 0x10000)
-    uc.mem_map(0x00C90000, 0x10000)
+    uc.mem_map(0x044D0000, 0x10000)
     uc.mem_map(0x00100000, 0x10000)
     for seg in load_segments(elf):
         if seg["filesz"] == 0:
             continue
         a, n = seg["address"], seg["filesz"]
         if a < 0x00890000 or a + n > 0x008A0000:
-            if a < 0x00C90000 or a + n > 0x00CA0000:
+            if a < 0x044D0000 or a + n > 0x044E0000:
                 fail(f"segment {a:#x}+{n:#x} outside test mappings")
         uc.mem_write(a, seg["payload"])
     uc.mem_write(active, struct.pack("<I", 1))

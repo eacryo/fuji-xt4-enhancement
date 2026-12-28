@@ -1,21 +1,63 @@
-M2 BSS placement check (offline, 2026-12-28) — no camera involved
-Chosen ranges:
-  AF BSS:       0x00B00000..0x00C8F195 (0x18f195 bytes)
-  eye-flow BSS: 0x00C90000..0x00C90898 (0x898 bytes)
-  logger BSS:   0x00C91000..0x00C99890 (0x8890 bytes)
-  logger text:  0x00895000..0x00895B80 (0xb80 bytes)
-  AF modulemeta:0x00893E30..0x00893E40 (0x10 bytes; default af3.elf)
-  AF log meta:  0x00893F3C..0x00893F4C (0x10 bytes; af3-log.elf .modulemeta)
-  AF log logdeps:0x00893F4C..0x00893F5C (0x10 bytes; af3-log.elf .logdeps)
-No writable initialized module segment is permitted; logger path buffer is in BSS.
-Base ffboot bytes in all BSS ranges: all zero (checked by tools/build_xt4_image.py and independent verifier).
-Openfugaku/FujiMod X-T4 fixed reservations (catalog/firmware/xt4/2.12/memory-reservations.generated.json):
-  language_data  : 0x008A0000..0x008E0000 (0x40000)
-  language_fonts : 0x008E0000..0x00A40000 (0x160000)
-  font_resources : 0x009A0000..0x00B00000 (0x160000)
-Static scan of stock X-T4 sec0..sec3 (Capstone, skipdata; PC-relative literal reads and movw/movt pairs):
-  - no movw/movt address construction targeting 0x00B00000..0x00C90000 found;
-  - only a handful of non-address-looking data words fall numerically in the range (e.g. 0x00c032de, 0x00c200c1).
-Logger placements are in zero gaps of the base ffboot; no static stock references were checked against the logger-specific 0x895000/0xC91000 ranges, so runtime freedom remains unverified.
-Builder policy: any BSS/zero-init tail outside the ffboot image, non-zero base bytes, writable initialized data, or overlap with modules/hooks/stub slots is rejected; output directories must be new and are published by atomic rename.
-Unresolved: runtime stock heap/DMA/framebuffer use of any candidate range, page permissions/map API and possible X-T4 store/checksum region are not verified; emulator/hardware validation is required.
+M2 BSS placement after FujiMod X-T4 2.12 emulator validation (2026-12-28) — no camera involved
+================================================================================================
+
+Current ranges
+--------------
+  AF code:          0x00890000..0x00893E7C (includes .text/.modulemeta/.zerobss; .text size 0x3e5c)
+  AF BSS:           0x004340000..0x044CF195 (0x18f195 bytes; outside ffboot)
+  eye-flow BSS:     0x0089B000..0x0089B898 (0x898 bytes; inside ffboot zero gap)
+  logger code:      0x00895000..0x00895BB0 (.text size 0xbb0); .zerobss
+                    0x00895BB0..0x00895BC0; PT_LOAD ends at 0x00895BC0
+  logger BSS:       0x0044D0000..0x044D8890 (0x8890 bytes; outside ffboot)
+  logger guard:     0x0089C000..0x0089C008 (started/active; inside ffboot zero gap)
+  logger text data: no writable .data; path template in .rodata and path copy in BSS
+
+Builder policy
+--------------
+- BSS/zero-init tails inside ffboot must be zero in the base image.
+- A zero-init range outside ffboot is allowed only when the module ELF has a
+  16-byte .zerobss section (magic 0x5A45524F, version 1, start, end) that
+  exactly matches the segment's [address, address+memsz) range.
+- AF and logger modules clear their external BSS in their initialization
+  functions (AF before calling stock init; logger before task creation).
+- Writable initialized segments are rejected; output directories must be new
+  and are published by atomic rename.
+
+Why the previous 0x00B00000 placement failed
+--------------------------------------------
+Stock baseline and old patched image dumps at 0x00B00000..0x00C8F195:
+  - 1,602,631 of 1,634,709 bytes nonzero in both;
+  - the two dumps were byte-for-byte identical;
+  - old eye BSS 0x00C90000 and logger BSS 0x00C91000 were 0xFF-filled.
+The stock runtime uses that zero gap; it is not free RAM. openfugaku's
+catalog/recovery/recipes.generated.json for xt4-212 lists stock plan.bss:
+  kernel0  0x005B0C0..0x00834C0
+  module3  0x0E44460..0x0E82DA0
+  module4  0x0F44460..0x0F82DA0
+  section5 0x17349F8..0x1E0E3F8
+  section6 0x270F000..0x3979000
+The 0xB00000 gap is not in that list yet still contains runtime data; a
+zero gap inside ffboot therefore cannot be treated as free.
+
+Evidence for the new ranges (stock emulator runs)
+-------------------------------------------------
+Full-RAM dump comparison against base ffboot:
+  - 0x0433D000..0x045E0000: zero at 8, 20 and 40 guest seconds.
+  - 0x045E0000..0x0465A000: becomes used after 8 s; stable at 20/40 s.
+  - 0x0465A000..0x0493D000: zero at 20/40 s (8 s dump stopped earlier).
+  - 0x0089A000..0x008A0000: zero at 8 and 40 s; 0x008A0000..0x008E0000
+    is populated by the stock runtime.
+After the move, the patched default image kept the AF initialization state
+(39 nonzero bytes, 0x18f195-byte dump) byte-for-byte identical at 12 and 40
+guest seconds; the eye BSS stayed all zero. The screenshot stayed at the
+shooting screen (sha256 838c46d7fd7779a7cdd7db5f13d86574cac67b77b9887635d24d941c5970ada3).
+
+Limitations
+-----------
+- These are simulator observations (FujiMod release build-8d76ec91...,
+  Unicorn backend), not hardware memory-map proof.
+- The run used the application-start path, not ROM reset/SD cold boot.
+- X-T4 control input and focus actions are not implemented in this emulator
+  build, so actual AF search/eye hooks were not exercised in this run.
+- Real permission/map API needs, store/checksum regions, DMA and longer modes
+  still require hardware or a more complete emulator.

@@ -62,6 +62,15 @@ __attribute__((section(".bss.af3"))) Af3Runtime gfx_af3_runtime;
 af3_u32 gfx_af3_source_address;
 /* 中文说明：公开读取接口观察关闭状态，下一次接受任务时再重建调度。 */
 af3_u32 gfx_af3_disabled_seen;
+/* 中文说明：BSS 位于 ffboot 之外，loader 不会自动清零；初始化入口先清整段。 */
+extern af3_u8 __af3_bss_start[];
+extern af3_u8 __af3_bss_end[];
+__attribute__((used, section(".zerobss")))
+static const unsigned int gfx_af3_zero_bss[4] = {
+    0x5A45524Fu, 1u,
+    (unsigned int)(unsigned long)__af3_bss_start,
+    (unsigned int)(unsigned long)__af3_bss_end,
+};
 /* 方法说明：复用原有后台环形日志，每请求只追加三个32字节短事件；未启用日志时完全编译掉参数求值。 */
 #ifdef GFX_AF3_LOG_EMIT
 static void trace(af3_u32 event,af3_u32 a,af3_u32 b,af3_u32 c,af3_u32 d) {
@@ -120,6 +129,9 @@ static void fourth_publish(const af3_u8 *out);
 #endif
 /* 方法说明：在原厂fdet初始化结束后建立本模块状态，输入和历史缓冲随后按首次使用填充。 */
 af3_u32 gfx_af3_native_init(void) {
+    for (volatile af3_u8 *p = (volatile af3_u8 *)(unsigned long)__af3_bss_start;
+         p < (volatile af3_u8 *)(unsigned long)__af3_bss_end; ++p)
+        *p = 0;
     af3_u32 result=((af3_u32 (*)(void))0x024CB33C)();
     Af3Runtime *s=&gfx_af3_runtime;
     gfx_af3_live_reset(&s->live);gfx_170_reset(&s->main_policy);trust_reset();

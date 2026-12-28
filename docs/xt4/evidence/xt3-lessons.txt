@@ -38,3 +38,25 @@ NOT VERIFIED / NOT RUN:
   full dataflow argument audit and indirect reentrancy graph;
   logger task creation, GFX_LOG_TASK=201, SD file I/O, gfx_sd_log_heap();
   X-T4 detection model/YYUV/threshold calibration and eye rank model.
+
+2026-12-28 FujiMod X-T4 2.12 emulator update (application start, not ROM SD boot)
+--------------------------------------------------------------------------------
+  The old 0x00B00000..0x00C8F195 BSS was overwritten by stock runtime data
+  (1,602,631/1,634,709 bytes nonzero; stock and patched dumps identical).
+  It is no longer used.
+  New BSS:
+    AF      0x004340000..0x044CF195 (cleared by gfx_af3_native_init)
+    logger  0x0044D0000..0x044D8890 (cleared by gfx_sd_log_init)
+    eye     0x0089B000..0x0089B898 (inside ffboot zero gap)
+  Stock run left 0x0433D000..0x045E0000 and 0x0089A000..0x008A0000 zero
+  for 40 guest seconds. Default patched run kept AF init state (39 nonzero
+  bytes) byte-for-byte identical at 12 and 40 seconds.
+  Logging run: task creation 0, active 1, file AF000001.LOG created on the
+  virtual SD card, size 1024 bytes, #AFLOG header and one event; open/seek/
+  write/close returned success. Real hardware and ROM/SD cold boot NOT RUN.
+  New default ffboot/ffinit sha256:
+    20cc2ca410c0187bd026692b47528af1d2f0b2bcc9aef12af77bb27c17b3c4ba
+    6530d4220113c4a0ac359fa81d789fb588e77e1f37e5084dfa420e56d042bad3
+  New logging ffboot/ffinit sha256:
+    1810f4e13cbbcdd88f7d839d3696644a19c65854bf0ae4317600c502a23b24af
+    874876f1b201616e41131816a144d40777f56ba7dd104ffdee1fc11b8068ec0d

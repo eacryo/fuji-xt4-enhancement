@@ -64,10 +64,10 @@ if [ -z "$LOGGER_EMIT" ] || [ -z "$LOGGER_INIT" ]; then
   echo "logger symbol lookup failed" >&2
   exit 1
 fi
-# X-T4 AF BSS base is 0x00B00000 (configs/xt4-2.12.ld); it is only logged as
+# X-T4 AF BSS base is 0x004340000 (configs/xt4-2.12.ld); it is only logged as
 # a field here. GFX_AF3_REQUEST_ID is intentionally left undefined: the X-T4
 # equivalent address has not been mapped, so trace_request_id() logs 0.
-LOG_DEFINES="$DEFINES -DGFX_AF3_SD_LOG=1 -DGFX_AF3_LOG_EMIT=$LOGGER_EMIT -DGFX_AF3_LOG_INIT=$LOGGER_INIT -DGFX_AF3_DATA_ADDRESS=0x00B00000u"
+LOG_DEFINES="$DEFINES -DGFX_AF3_SD_LOG=1 -DGFX_AF3_LOG_EMIT=$LOGGER_EMIT -DGFX_AF3_LOG_INIT=$LOGGER_INIT -DGFX_AF3_DATA_ADDRESS=0x04340000u"
 # shellcheck disable=SC2086
 "$CLANG" $COMMON $LOG_DEFINES -Os -c \
   "$ROOT/firmware/native_xp4_af3_runtime.c" -o "$OUT/af3-runtime-log.o"

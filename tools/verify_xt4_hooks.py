@@ -49,7 +49,9 @@ from build_xt4_image import (  # noqa: E402
     as_int,
     install_hooks,
     load_modules,
+    parse_zerobss,
     relocate_displaced_instruction,
+    segment_is_selfzeroed,
     validate_log_dependencies,
     validate_manifest,
     validate_symbol_targets,
@@ -135,6 +137,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.logger_elf is not None:
         module_items.append(("logger", args.logger_elf))
     symbols, _segments, modules = load_modules(module_items)
+    af_module = next(module for module in modules if module["role"] == "af")
+    if not any(segment_is_selfzeroed(af_module, segment)
+               for segment in af_module["segments"]):
+        fail("AF BSS outside ffboot lacks matching .zerobss metadata")
+    logger_module = next((module for module in modules if module["role"] == "logger"), None)
+    if logger_module is not None and not any(
+        segment_is_selfzeroed(logger_module, segment)
+        for segment in logger_module["segments"]
+    ):
+        fail("logger BSS outside ffboot lacks matching .zerobss metadata")
     validate_symbol_targets(modules, manifest)
     start_deps = validate_log_dependencies(modules)
     if args.logger_elf is not None and start_deps is None:
@@ -291,6 +303,22 @@ def main(argv: list[str] | None = None) -> int:
             False,
         ),
         "BSS tail outside image",
+    )
+    zero_meta = parse_zerobss(struct.pack("<4I", 0x5A45524F, 1, 0x4340000, 0x4340100))
+    zero_module = {
+        "role": "af",
+        "zerobss": zero_meta,
+        "segments": [{"address": 0x4340000, "filesz": 0, "memsz": 0x100, "flags": 6}],
+    }
+    if not segment_is_selfzeroed(zero_module, zero_module["segments"][0]):
+        fail("matching .zerobss metadata was not accepted")
+    wrong_zero_module = copy.deepcopy(zero_module)
+    wrong_zero_module["segments"][0]["memsz"] = 0x200
+    if segment_is_selfzeroed(wrong_zero_module, wrong_zero_module["segments"][0]):
+        fail("mismatched .zerobss metadata was accepted")
+    expect_error(
+        lambda: parse_zerobss(struct.pack("<4I", 0, 1, 0x4340000, 0x4340100)),
+        ".zerobss bad magic",
     )
     fake_modules = [{
         "role": "af", "symbols": {"fake_target": 0x00B00000},

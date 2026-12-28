@@ -1,99 +1,70 @@
-M2 offline logging-variant image build (2026-12-28) — no camera involved
+M2 offline logging-variant image build after BSS relocation (2026-12-28) — no camera involved
+=============================================================================================
+
 Base pair: Kailujiang/X-T4-SDboot v1.0 release assets (not redistributed in repo)
   base ffinit.bin: 43112 bytes, sha256 437e7555362a4493adbad21f1d87ecbe6a0cdb11b556f755d0c0392f6a08989b
   base ffboot.bin: 70504448 bytes, sha256 9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163
 Modules: build/af3-log.elf + build/logger.elf + build/eye_flow.elf + build/eye_window36.elf
 Builder: python3 tools/build_xt4_image.py --ffboot /tmp/xt4-sdboot/normal/ffboot.bin --ffinit /tmp/xt4-sdboot/normal/ffinit.bin --elf build/af3-log.elf --logger-elf build/logger.elf --output /tmp/xt4-image-final-log
+
 --- builder output ---
-wrote module segments: 0x890000+0x3f5c, 0x899000+0x65c, 0x898000+0x1aa, 0x895000+0xb80
+wrote module segments: 0x890000+0x3f9c, 0x899000+0x65c, 0x898000+0x1aa, 0x895000+0xbc0
 installed trampoline hooks: 10
 installed direct BL hooks: 8
 installed fixed patches: 1
 skipped optional hooks: fourth (symbol gfx_af3_native_fourth not present (optional))
-ffboot.bin: 70504448 bytes crc32=0xd9c062db sha256=b4a4ef15110268115f04c8f4a8e7ca18aa6ff4d1b424e9420317a59e8a963d09
-ffinit.bin: 43112 bytes sha256=3dd1f7116dba21c465bd9e08c00e1e2d81a97d40c92341953fac6fa69a70878b
+ffboot.bin: 70504448 bytes crc32=0x8a53d737 sha256=1810f4e13cbbcdd88f7d839d3696644a19c65854bf0ae4317600c502a23b24af
+ffinit.bin: 43112 bytes sha256=874876f1b201616e41131816a144d40777f56ba7dd104ffdee1fc11b8068ec0d
 EXPERIMENTAL OUTPUT ONLY: BSS placement and hook behaviour are unvalidated on X-T4. Do not place this card in a camera.
---- logger/layout from llvm-readelf/llvm-nm ---
-  logger.elf .text @ 0x895000 size 0xb80; .bss @ 0xc91000 size 0x8890; no .data
-  gfx_sd_log_init @ 0x895010; gfx_sd_log_emit @ 0x89587c
-  af3-log.elf .text @ 0x890000 size 0x3f3c; .modulemeta @ 0x893f3c size 0x10; .logdeps @ 0x893f4c size 0x10
-  af3-log.elf init tail calls 0x895010 (logger init); trace references 0x89587c (logger emit)
---- independent output checks (including all-changed-bytes-in-declared-ranges) ---
-PASS base ffinit length/CRC/span match base ffboot 
+
+--- ELF sections ---
+[af3-log.elf]
+  [ 1] .text             PROGBITS        00890000 010000 003f6c 00  AX  0   0  4
+  [ 2] .modulemeta       PROGBITS        00893f6c 013f6c 000010 00   A  0   0  4
+  [ 3] .logdeps          PROGBITS        00893f7c 013f7c 000010 00   A  0   0  4
+  [ 4] .zerobss          PROGBITS        00893f8c 013f8c 000010 00   A  0   0  4
+  [ 5] .bss              NOBITS          04340000 020000 18f195 00  WA  0   0  4
+
+[logger.elf]
+  [ 1] .text             PROGBITS        00895000 005000 000bb0 00 AXMS  0   0  8
+  [ 2] .zerobss          PROGBITS        00895bb0 005bb0 000010 00   A  0   0  4
+  [ 3] .bss.guard        NOBITS          0089c000 00c000 000008 00  WA  0   0  4
+  [ 4] .bss              NOBITS          044d0000 010000 008890 00  WA  0   0 64
+
+[eye_flow.elf]
+  [ 1] .text             PROGBITS        00899000 009000 00065c 00  AX  0   0  4
+  [ 2] .bss              NOBITS          0089b000 00b000 000898 00  WA  0   0  4
+
+[eye_window36.elf]
+  [ 1] .text             PROGBITS        00898000 008000 0001aa 00  AX  0   0  8
+
+--- independent output checks ---
+PASS base ffinit length/CRC/span match base ffboot
 PASS output ffboot length unchanged 70504448 bytes
-PASS output ffinit size/span unchanged 
-PASS output ffinit CRC matches ffboot crc32=0xd9c062db
+PASS output ffinit CRC matches ffboot crc32=0x8a53d737
+PASS output ffinit size/span unchanged
 PASS output ffinit differs only at CRC field ['0x4788', '0x4789', '0x478a', '0x478b']
-PASS af payload at 0x890000 matches ELF 0x3f5c bytes
+PASS af payload at 0x890000 matches ELF 0x3f9c bytes
 PASS eye_flow payload at 0x899000 matches ELF 0x65c bytes
 PASS eye_window36 payload at 0x898000 matches ELF 0x1aa bytes
-PASS logger payload at 0x895000 matches ELF 0xb80 bytes
-PASS af BSS 0xb00000..0xc8f195 inside ffboot and zero 
-PASS eye_flow BSS 0xc90000..0xc90898 inside ffboot and zero 
-PASS logger BSS 0xc91000..0xc99890 inside ffboot and zero 
-PASS trampoline site phase 
-PASS trampoline stub phase 
-PASS trampoline literal phase 
-PASS trampoline site observe 
-PASS trampoline stub observe 
-PASS trampoline literal observe 
-PASS trampoline site filter 
-PASS trampoline stub filter 
-PASS trampoline literal filter 
-PASS trampoline site map_eye_descriptor 
-PASS trampoline stub map_eye_descriptor 
-PASS trampoline literal map_eye_descriptor 
-PASS trampoline site map_face 
-PASS trampoline stub map_face 
-PASS trampoline literal map_face 
-PASS trampoline site cancelled 
-PASS trampoline stub cancelled 
-PASS trampoline literal cancelled 
-PASS trampoline site complete 
-PASS trampoline stub complete 
-PASS trampoline literal complete 
-PASS trampoline site accept 
-PASS trampoline stub accept 
-PASS trampoline literal accept 
-PASS trampoline site prepare 
-PASS trampoline stub prepare 
-PASS trampoline literal prepare 
-PASS trampoline site eye_missing_retry 
-PASS trampoline stub eye_missing_retry 
-PASS trampoline literal eye_missing_retry 
-PASS direct BL init 
-PASS direct BL box 
-PASS direct BL timer_create 
-PASS direct BL timer_cancel_a 
-PASS direct BL timer_cancel_b 
-PASS direct BL timer_cancel_c 
-PASS direct BL eye_resample 
-PASS direct BL eye_select 
-PASS fixed patch eye_window_count 
-PASS all ffboot changes confined to declared module/hook/stub ranges 33 allowed ranges
-changed ffboot bytes: 18826
-modules: [('af', [('0x890000', '0x3f5c', '0x3f5c'), ('0xb00000', '0x0', '0x18f195')]), ('eye_flow', [('0x899000', '0x65c', '0x65c'), ('0xc90000', '0x0', '0x898')]), ('eye_window36', [('0x898000', '0x1aa', '0x1aa')]), ('logger', [('0x895000', '0xb80', '0xb80'), ('0xc91000', '0x0', '0x8890')])]
-allowed write ranges: 0x890000..0x893f5c, 0x894c00..0x894c34, 0x894c40..0x894c74, 0x894c80..0x894cb4, 0x894cc0..0x894cf0, 0x894d00..0x894d30, 0x894d40..0x894d74, 0x894d80..0x894db0, 0x894dc0..0x894df0, 0x894e00..0x894e34, 0x895000..0x895b80, 0x898000..0x8981aa, 0x898400..0x898454, 0x899000..0x89965c, 0x24c8864..0x24c8868, 0x24c8920..0x24c8924, 0x24c8a34..0x24c8a38, 0x24c8ad8..0x24c8ae0, 0x24cae1c..0x24cae24, 0x24d19bc..0x24d19c0, 0x24d467c..0x24d4684, 0x24d485c..0x24d4864, 0x24d48c4..0x24d48cc, 0x24d4a7c..0x24d4a84, 0x24d53b0..0x24d53b4, 0x24d540c..0x24d5414, 0x24d5470..0x24d5474, 0x24d5774..0x24d577c, 0x24d57e8..0x24d57ec, 0x24d5814..0x24d5818, 0x24d58c4..0x24d58c8, 0x24d5ab0..0x24d5ab8, 0x24d5b30..0x24d5b38
-ffboot sha256 b4a4ef15110268115f04c8f4a8e7ca18aa6ff4d1b424e9420317a59e8a963d09
-ffinit sha256 3dd1f7116dba21c465bd9e08c00e1e2d81a97d40c92341953fac6fa69a70878b
-RESULT PASS
---- rollback restore check ---
-/tmp/xt4-image-final-default ffboot restore base: True ffinit restore base: True regions: 1867 1
-/tmp/xt4-image-final-log ffboot restore base: True ffinit restore base: True regions: 2232 1
---- applied summary from build-report.json ---
-modules: [('af', [{'address': '0x890000', 'filesz': '0x3f5c', 'memsz': '0x3f5c', 'flags': 5}, {'address': '0xb00000', 'filesz': '0x0', 'memsz': '0x18f195', 'flags': 6}], {'init': 8998928, 'emit': 9001084}, None), ('eye_flow', [{'address': '0x899000', 'filesz': '0x65c', 'memsz': '0x65c', 'flags': 5}, {'address': '0xc90000', 'filesz': '0x0', 'memsz': '0x898', 'flags': 6}], None, None), ('eye_window36', [{'address': '0x898000', 'filesz': '0x1aa', 'memsz': '0x1aa', 'flags': 5}], None, None), ('logger', [{'address': '0x895000', 'filesz': '0xb80', 'memsz': '0xb80', 'flags': 5}, {'address': '0xc91000', 'filesz': '0x0', 'memsz': '0x8890', 'flags': 6}], None, None)]
-logdeps: {'init': 8998928, 'emit': 9001084}
-trampolines: 10 ['phase', 'observe', 'filter', 'map_eye_descriptor', 'map_face', 'cancelled', 'complete', 'accept', 'prepare', 'eye_missing_retry']
-displaced relocated tail bytes:
-  filter 8c00a0e3dca527eb
-  accept 0500a0e1d3d970eb
-  prepare 0400a0e152d870eb
-direct BLs: 8 ['init', 'box', 'timer_create', 'timer_cancel_a', 'timer_cancel_b', 'timer_cancel_c', 'eye_resample', 'eye_select']
-fixed patches: ['eye_window_count']
-skipped: [{'name': 'fourth', 'reason': 'symbol gfx_af3_native_fourth not present (optional)'}]
-bss notes: ['BSS 0xb00000..0xc8f195 (0x18f195 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified', 'BSS 0xc90000..0xc90898 (0x898 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified', 'BSS 0xc91000..0xc99890 (0x8890 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified']
-output identity: {'ffboot.bin': {'bytes': 70504448, 'crc32': '0xd9c062db', 'sha256': 'b4a4ef15110268115f04c8f4a8e7ca18aa6ff4d1b424e9420317a59e8a963d09'}, 'ffinit.bin': {'bytes': 43112, 'sha256': '3dd1f7116dba21c465bd9e08c00e1e2d81a97d40c92341953fac6fa69a70878b'}, 'rollback.json': {'bytes': 288281, 'sha256': 'b808f7c42c88876407520d0965a5715200469112fb0dd0d6885836e953b0f988'}}
-Negative CLI checks: stale AF ELF without .modulemeta rejected; log AF without logger rejected; default AF with logger rejected; output/base alias rejected; existing output dir rejected; corrupted hook site with --force rejected; writable initialized module segments rejected.
-OFFLINE VERIFIED ONLY: logger ring publication and busy-drop pass in Unicorn; task creation, sd-aflog, file/volume APIs, gfx_sd_log_heap(), and real SD-card I/O are NOT verified.
-GFX_AF3_REQUEST_ID is unmapped on X-T4 and logged as 0; GFX_AF3_DATA_ADDRESS logs 0x00B00000.
-NOT FOR CAMERA until runtime/emulator validation.
+PASS logger payload at 0x895000 matches ELF 0xbc0 bytes
+BSS: BSS 0x89b000..0x89b898 (0x898 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified
+BSS: BSS 0x89c000..0x89c008 (0x8 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified
+BSS: BSS 0x4340000..0x44cf195 (0x18f195 bytes) is outside the ffboot image; af clears it at initialization and its .zerobss metadata matches this range; runtime freedom is still unverified
+BSS: BSS 0x44d0000..0x44d8890 (0x8890 bytes) is outside the ffboot image; logger clears it at initialization and its .zerobss metadata matches this range; runtime freedom is still unverified
+PASS rollback restores base ffboot/ffinit byte-for-byte; regions 2203/1
+
+--- applied summary ---
+modules: [["af", [{"address": "0x890000", "filesz": "0x3f9c", "memsz": "0x3f9c", "flags": 5}, {"address": "0x4340000", "filesz": "0x0", "memsz": "0x18f195", "flags": 6}], {"start": 70516736, "end": 72151445}, {"init": 8998928, "emit": 9001128}, null], ["eye_flow", [{"address": "0x899000", "filesz": "0x65c", "memsz": "0x65c", "flags": 5}, {"address": "0x89b000", "filesz": "0x0", "memsz": "0x898", "flags": 6}], null, null, null], ["eye_window36", [{"address": "0x898000", "filesz": "0x1aa", "memsz": "0x1aa", "flags": 5}], null, null, null], ["logger", [{"address": "0x895000", "filesz": "0xbc0", "memsz": "0xbc0", "flags": 5}, {"address": "0x44d0000", "filesz": "0x0", "memsz": "0x8890", "flags": 6}, {"address": "0x89c000", "filesz": "0x0", "memsz": "0x8", "flags": 6}], {"start": 72155136, "end": 72190096}, null, null]]
+hooks: {"trampoline_hooks": 10, "direct_bl_hooks": 8, "fixed_patches": 1, "skipped_hooks": 1}
+skipped: []
+output identity: {"ffboot.bin": {"bytes": 70504448, "crc32": "0x8a53d737", "sha256": "1810f4e13cbbcdd88f7d839d3696644a19c65854bf0ae4317600c502a23b24af"}, "ffinit.bin": {"bytes": 43112, "sha256": "874876f1b201616e41131816a144d40777f56ba7dd104ffdee1fc11b8068ec0d"}, "rollback.json": {"bytes": 286112, "sha256": "6650c7a50ae38eb90ab9ddd3612c27fa1a8ba5d7c4d59cdc7d881fbf1fb2e5f1"}}
+
+--- simulator (application start, not ROM SD boot) ---
+FujiMod X-T4 2.12 emulator reached shooting screen; logging image ffboot sha256
+1810f4e13cbbcdd88f7d839d3696644a19c65854bf0ae4317600c502a23b24af.
+Logger task creation returned 0; A:\AF000001.LOG was created on the virtual SD card, size 1024 bytes,
+with #AFLOG session header and one event. Written bytes 1024, close/seek 0, no drops.
+See docs/xt4/evidence/m2-emulator.txt. Real hardware and full ROM/SD cold boot are NOT RUN.
+
+EXPERIMENTAL: hardware BSS safety, full ROM/SD cold-boot and AF search scheduling remain unverified.

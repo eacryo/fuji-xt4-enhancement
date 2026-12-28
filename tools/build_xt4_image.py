@@ -13,10 +13,12 @@ It writes the module PT_LOAD segments, installs the functional AF/eye hook
 trampolines, direct BL hooks and fixed patches, and updates the loader's
 ffinit CRC32 field.
 
-The current BSS candidates are inside the ffboot image and the builder verifies
-their base bytes are zero. Runtime freedom and hook behaviour are still
-unvalidated on X-T4; output is for offline experiments only. Never put an image
-from this tool in a camera.
+BSS inside the ffboot image is checked to be zero in the base bytes. BSS above
+the image is allowed only for a module whose .zerobss metadata exactly names
+that range, because the loader does not zero it and the module must clear it at
+initialization. Runtime freedom and hook behaviour are still unvalidated on
+X-T4; output is for offline experiments only. Never put an image from this tool
+in a camera.
 """
 from __future__ import annotations
 
@@ -53,6 +55,8 @@ LOG_DEPS_MAGIC = 0x53444C47
 LOG_DEPS_VERSION = 1
 MODULE_META_MAGIC = 0x4D4F444D
 MODULE_META_VERSION = 1
+SELFZERO_MAGIC = 0x5A45524F
+SELFZERO_VERSION = 1
 
 REQUIRED_TRAMPOLINE_HOOKS = {
     "phase", "observe", "filter", "map_eye_descriptor", "map_face",
@@ -220,6 +224,30 @@ def parse_logdeps(raw: bytes | None) -> dict | None:
     return {"init": init_addr, "emit": emit_addr}
 
 
+def parse_zerobss(raw: bytes | None) -> dict | None:
+    if raw is None:
+        return None
+    if len(raw) != 16:
+        raise BuildError("ELF .zerobss section must be 16 bytes")
+    magic, version, start, end = struct.unpack("<4I", raw)
+    if magic != SELFZERO_MAGIC or version != SELFZERO_VERSION:
+        raise BuildError("ELF .zerobss section has an unsupported magic/version")
+    if not start or end <= start or end > 0x100000000:
+        raise BuildError("ELF .zerobss section has an invalid range")
+    return {"start": start, "end": end}
+
+
+def segment_is_selfzeroed(module: dict, segment: dict) -> bool:
+    meta = module.get("zerobss")
+    return (
+        meta is not None
+        and segment["filesz"] == 0
+        and segment["memsz"] > 0
+        and segment["address"] == meta["start"]
+        and segment["address"] + segment["memsz"] == meta["end"]
+    )
+
+
 def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[dict], list[dict]]:
     """Load several module ELFs, merging symbols and keeping per-module metadata."""
     symbols: dict[str, int] = {}
@@ -260,6 +288,8 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
         logdeps = parse_logdeps(raw_logdeps) if raw_logdeps is not None else None
         raw_meta = read_section(path, ".modulemeta")
         modulemeta = parse_modulemeta(raw_meta) if raw_meta is not None else None
+        raw_zerobss = read_section(path, ".zerobss")
+        zerobss = parse_zerobss(raw_zerobss) if raw_zerobss is not None else None
         segments.extend(segs)
         modules.append({
             "role": role,
@@ -269,6 +299,7 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
             "symbols": syms,
             "logdeps": logdeps,
             "modulemeta": modulemeta,
+            "zerobss": zerobss,
         })
     return symbols, segments, modules
 
@@ -881,7 +912,7 @@ def main(argv: list[str] | None = None) -> int:
 
     all_ranges = []
     file_ranges = []
-    zero_ranges = []
+    outside_bss = []
     for module in modules:
         for segment in module["segments"]:
             address = segment["address"]
@@ -889,17 +920,29 @@ def main(argv: list[str] | None = None) -> int:
             memsz = segment["memsz"]
             if filesz > memsz:
                 raise BuildError(f"{module['role']}: filesz exceeds memsz")
-            if address < 0 or address + memsz > len(base_boot):
+            outside = address + memsz > len(base_boot)
+            if address < 0 or outside:
+                if outside and segment_is_selfzeroed(module, segment):
+                    pass
+                else:
+                    raise BuildError(
+                        f"{module['role']} segment {address:#x}..{address + memsz:#x} "
+                        f"lies outside base ffboot (0..{len(base_boot):#x}) and has no "
+                        "matching .zerobss declaration"
+                    )
+            if outside and filesz:
                 raise BuildError(
-                    f"{module['role']} segment {address:#x}..{address + memsz:#x} "
-                    f"lies outside base ffboot (0..{len(base_boot):#x})"
+                    f"{module['role']} file bytes at {address:#x} lie outside "
+                    "the ffboot image"
                 )
             if memsz:
                 all_ranges.append((address, address + memsz, module["role"]))
             if filesz:
                 file_ranges.append((address, address + filesz, module["role"]))
             if memsz > filesz:
-                zero_ranges.append((address + filesz, memsz - filesz, module["role"]))
+                zero_start = address + filesz
+                if zero_start >= len(base_boot):
+                    outside_bss.append((zero_start, memsz - filesz, module["role"]))
     for index, (start, end, role) in enumerate(all_ranges):
         for other_start, other_end, other_role in all_ranges[index + 1:]:
             if start < other_end and other_start < end:
@@ -915,7 +958,11 @@ def main(argv: list[str] | None = None) -> int:
                 )
 
     image = bytearray(base_boot)
-    wrote, zero_from_apply = apply_elf_segments(image, segments, args.force)
+    inside_segments = [
+        segment for segment in segments
+        if segment["address"] + segment["memsz"] <= len(image)
+    ]
+    wrote, zero_from_apply = apply_elf_segments(image, inside_segments, args.force)
     bss_notes = []
     for start, length in zero_from_apply:
         end = start + length
@@ -926,6 +973,12 @@ def main(argv: list[str] | None = None) -> int:
         bss_notes.append(
             f"BSS {start:#x}..{end:#x} ({length:#x} bytes) is inside ffboot image "
             "and the base bytes are zero; runtime freedom is still unverified"
+        )
+    for start, length, role in outside_bss:
+        bss_notes.append(
+            f"BSS {start:#x}..{start + length:#x} ({length:#x} bytes) is outside "
+            f"the ffboot image; {role} clears it at initialization and its "
+            ".zerobss metadata matches this range; runtime freedom is still unverified"
         )
     if len(image) != len(base_boot):
         raise SystemExit("internal error: image size changed")
@@ -959,10 +1012,12 @@ def main(argv: list[str] | None = None) -> int:
                 ],
                 "bss": [
                     {"address": f"{s['address'] + s['filesz']:#x}",
-                     "size": f"{s['memsz'] - s['filesz']:#x}"}
+                     "size": f"{s['memsz'] - s['filesz']:#x}",
+                     "runtime_zeroed": s["address"] + s["memsz"] > len(base_boot)}
                     for s in module["segments"] if s["memsz"] > s["filesz"]
                 ],
                 "logdeps": module["logdeps"],
+                "zerobss": module["zerobss"],
             }
             for module in modules
         ],

@@ -1,88 +1,59 @@
-M2 offline default (logging-free) image build (2026-12-28) — no camera involved
+M2 offline default (logging-free) image build after BSS relocation (2026-12-28) — no camera involved
+====================================================================================================
+
 Base pair: Kailujiang/X-T4-SDboot v1.0 release assets (not redistributed in repo)
   base ffinit.bin: 43112 bytes, sha256 437e7555362a4493adbad21f1d87ecbe6a0cdb11b556f755d0c0392f6a08989b
   base ffboot.bin: 70504448 bytes, sha256 9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163
 Modules: build/af3.elf, build/eye_flow.elf, build/eye_window36.elf (no logger)
 Builder: python3 tools/build_xt4_image.py --ffboot /tmp/xt4-sdboot/normal/ffboot.bin --ffinit /tmp/xt4-sdboot/normal/ffinit.bin --elf build/af3.elf --output /tmp/xt4-image-final-default
+
 --- builder output ---
-wrote module segments: 0x890000+0x3e40, 0x899000+0x65c, 0x898000+0x1aa
+wrote module segments: 0x890000+0x3e7c, 0x899000+0x65c, 0x898000+0x1aa
 installed trampoline hooks: 10
 installed direct BL hooks: 8
 installed fixed patches: 1
 skipped optional hooks: fourth (symbol gfx_af3_native_fourth not present (optional))
-ffboot.bin: 70504448 bytes crc32=0x9a8a6043 sha256=820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760
-ffinit.bin: 43112 bytes sha256=12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276
+ffboot.bin: 70504448 bytes crc32=0xbd92257f sha256=20cc2ca410c0187bd026692b47528af1d2f0b2bcc9aef12af77bb27c17b3c4ba
+ffinit.bin: 43112 bytes sha256=6530d4220113c4a0ac359fa81d789fb588e77e1f37e5084dfa420e56d042bad3
 EXPERIMENTAL OUTPUT ONLY: BSS placement and hook behaviour are unvalidated on X-T4. Do not place this card in a camera.
+
+--- ELF sections ---
+[af3.elf]
+  [ 1] .text             PROGBITS        00890000 010000 003e5c 00  AX  0   0  4
+  [ 2] .modulemeta       PROGBITS        00893e5c 013e5c 000010 00   A  0   0  4
+  [ 3] .zerobss          PROGBITS        00893e6c 013e6c 000010 00   A  0   0  4
+  [ 4] .bss              NOBITS          04340000 020000 18f195 00  WA  0   0  4
+
+[eye_flow.elf]
+  [ 1] .text             PROGBITS        00899000 009000 00065c 00  AX  0   0  4
+  [ 2] .bss              NOBITS          0089b000 00b000 000898 00  WA  0   0  4
+
+[eye_window36.elf]
+  [ 1] .text             PROGBITS        00898000 008000 0001aa 00  AX  0   0  8
+
 --- independent output checks ---
-PASS base ffinit length/CRC/span match base ffboot 
+PASS base ffinit length/CRC/span match base ffboot
 PASS output ffboot length unchanged 70504448 bytes
-PASS output ffinit size/span unchanged 
-PASS output ffinit CRC matches ffboot crc32=0x9a8a6043
+PASS output ffinit CRC matches ffboot crc32=0xbd92257f
+PASS output ffinit size/span unchanged
 PASS output ffinit differs only at CRC field ['0x4788', '0x4789', '0x478a', '0x478b']
-PASS af payload at 0x890000 matches ELF 0x3e40 bytes
+PASS af payload at 0x890000 matches ELF 0x3e7c bytes
 PASS eye_flow payload at 0x899000 matches ELF 0x65c bytes
 PASS eye_window36 payload at 0x898000 matches ELF 0x1aa bytes
-PASS af BSS 0xb00000..0xc8f195 inside ffboot and zero 
-PASS eye_flow BSS 0xc90000..0xc90898 inside ffboot and zero 
-PASS trampoline site phase 
-PASS trampoline stub phase 
-PASS trampoline literal phase 
-PASS trampoline site observe 
-PASS trampoline stub observe 
-PASS trampoline literal observe 
-PASS trampoline site filter 
-PASS trampoline stub filter 
-PASS trampoline literal filter 
-PASS trampoline site map_eye_descriptor 
-PASS trampoline stub map_eye_descriptor 
-PASS trampoline literal map_eye_descriptor 
-PASS trampoline site map_face 
-PASS trampoline stub map_face 
-PASS trampoline literal map_face 
-PASS trampoline site cancelled 
-PASS trampoline stub cancelled 
-PASS trampoline literal cancelled 
-PASS trampoline site complete 
-PASS trampoline stub complete 
-PASS trampoline literal complete 
-PASS trampoline site accept 
-PASS trampoline stub accept 
-PASS trampoline literal accept 
-PASS trampoline site prepare 
-PASS trampoline stub prepare 
-PASS trampoline literal prepare 
-PASS trampoline site eye_missing_retry 
-PASS trampoline stub eye_missing_retry 
-PASS trampoline literal eye_missing_retry 
-PASS direct BL init 
-PASS direct BL box 
-PASS direct BL timer_create 
-PASS direct BL timer_cancel_a 
-PASS direct BL timer_cancel_b 
-PASS direct BL timer_cancel_c 
-PASS direct BL eye_resample 
-PASS direct BL eye_select 
-PASS fixed patch eye_window_count 
-PASS all ffboot changes confined to declared module/hook/stub ranges 32 allowed ranges
-changed ffboot bytes: 16118
-modules: [('af', [('0x890000', '0x3e40', '0x3e40'), ('0xb00000', '0x0', '0x18f195')]), ('eye_flow', [('0x899000', '0x65c', '0x65c'), ('0xc90000', '0x0', '0x898')]), ('eye_window36', [('0x898000', '0x1aa', '0x1aa')])]
-allowed write ranges: 0x890000..0x893e40, 0x894c00..0x894c34, 0x894c40..0x894c74, 0x894c80..0x894cb4, 0x894cc0..0x894cf0, 0x894d00..0x894d30, 0x894d40..0x894d74, 0x894d80..0x894db0, 0x894dc0..0x894df0, 0x894e00..0x894e34, 0x898000..0x8981aa, 0x898400..0x898454, 0x899000..0x89965c, 0x24c8864..0x24c8868, 0x24c8920..0x24c8924, 0x24c8a34..0x24c8a38, 0x24c8ad8..0x24c8ae0, 0x24cae1c..0x24cae24, 0x24d19bc..0x24d19c0, 0x24d467c..0x24d4684, 0x24d485c..0x24d4864, 0x24d48c4..0x24d48cc, 0x24d4a7c..0x24d4a84, 0x24d53b0..0x24d53b4, 0x24d540c..0x24d5414, 0x24d5470..0x24d5474, 0x24d5774..0x24d577c, 0x24d57e8..0x24d57ec, 0x24d5814..0x24d5818, 0x24d58c4..0x24d58c8, 0x24d5ab0..0x24d5ab8, 0x24d5b30..0x24d5b38
-ffboot sha256 820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760
-ffinit sha256 12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276
-RESULT PASS
---- rollback restore check ---
-/tmp/xt4-image-final-default ffboot restore base: True ffinit restore base: True regions: 1867 1
-/tmp/xt4-image-final-log ffboot restore base: True ffinit restore base: True regions: 2232 1
---- applied summary from build-report.json ---
-modules: [('af', [{'address': '0x890000', 'filesz': '0x3e40', 'memsz': '0x3e40', 'flags': 5}, {'address': '0xb00000', 'filesz': '0x0', 'memsz': '0x18f195', 'flags': 6}], None, None), ('eye_flow', [{'address': '0x899000', 'filesz': '0x65c', 'memsz': '0x65c', 'flags': 5}, {'address': '0xc90000', 'filesz': '0x0', 'memsz': '0x898', 'flags': 6}], None, None), ('eye_window36', [{'address': '0x898000', 'filesz': '0x1aa', 'memsz': '0x1aa', 'flags': 5}], None, None)]
-trampolines: 10 ['phase', 'observe', 'filter', 'map_eye_descriptor', 'map_face', 'cancelled', 'complete', 'accept', 'prepare', 'eye_missing_retry']
-displaced relocated tail bytes:
-  filter 8c00a0e3dca527eb
-  accept 0500a0e1d3d970eb
-  prepare 0400a0e152d870eb
-direct BLs: 8 ['init', 'box', 'timer_create', 'timer_cancel_a', 'timer_cancel_b', 'timer_cancel_c', 'eye_resample', 'eye_select']
-fixed patches: ['eye_window_count']
-skipped: [{'name': 'fourth', 'reason': 'symbol gfx_af3_native_fourth not present (optional)'}]
-bss notes: ['BSS 0xb00000..0xc8f195 (0x18f195 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified', 'BSS 0xc90000..0xc90898 (0x898 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified']
-output identity: {'ffboot.bin': {'bytes': 70504448, 'crc32': '0x9a8a6043', 'sha256': '820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760'}, 'ffinit.bin': {'bytes': 43112, 'sha256': '12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276'}, 'rollback.json': {'bytes': 242687, 'sha256': '3cf7c10f697b3ea39ec4d45c76f0029ee7ec97512e99101403e9b441cb798d3e'}}
-NOT FOR CAMERA: BSS/runtime freedom and hook behaviour are still unverified on X-T4.
+BSS: BSS 0x89b000..0x89b898 (0x898 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified
+BSS: BSS 0x4340000..0x44cf195 (0x18f195 bytes) is outside the ffboot image; af clears it at initialization and its .zerobss metadata matches this range; runtime freedom is still unverified
+PASS rollback restores base ffboot/ffinit byte-for-byte; regions 1849/1
+
+--- applied summary ---
+modules: [["af", [{"address": "0x890000", "filesz": "0x3e7c", "memsz": "0x3e7c", "flags": 5}, {"address": "0x4340000", "filesz": "0x0", "memsz": "0x18f195", "flags": 6}], {"start": 70516736, "end": 72151445}, null, null], ["eye_flow", [{"address": "0x899000", "filesz": "0x65c", "memsz": "0x65c", "flags": 5}, {"address": "0x89b000", "filesz": "0x0", "memsz": "0x898", "flags": 6}], null, null, null], ["eye_window36", [{"address": "0x898000", "filesz": "0x1aa", "memsz": "0x1aa", "flags": 5}], null, null, null]]
+hooks: {"trampoline_hooks": 10, "direct_bl_hooks": 8, "fixed_patches": 1, "skipped_hooks": 1}
+skipped: []
+output identity: {"ffboot.bin": {"bytes": 70504448, "crc32": "0xbd92257f", "sha256": "20cc2ca410c0187bd026692b47528af1d2f0b2bcc9aef12af77bb27c17b3c4ba"}, "ffinit.bin": {"bytes": 43112, "sha256": "6530d4220113c4a0ac359fa81d789fb588e77e1f37e5084dfa420e56d042bad3"}, "rollback.json": {"bytes": 241284, "sha256": "6953faa4a7bc01bcb1314d18d020ad2d91c4259d30cd9506017ee70d9f6f0948"}}
+
+--- simulator (application start, not ROM SD boot) ---
+FujiMod X-T4 2.12 emulator reached shooting screen; default image ffboot sha256
+20cc2ca410c0187bd026692b47528af1d2f0b2bcc9aef12af77bb27c17b3c4ba.
+AF init wrote 39 nonzero bytes in BSS 0x04340000..0x044CF195; dump identical at 12 and 40 guest seconds.
+See docs/xt4/evidence/m2-emulator.txt. Full ROM/SD cold boot, AF search hooks and real hardware are NOT RUN.
+
+EXPERIMENTAL: hardware BSS safety, full ROM/SD cold-boot and AF search scheduling remain unverified.

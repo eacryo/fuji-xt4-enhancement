@@ -1,0 +1,146 @@
+M2 FujiMod X-T4 2.12 emulator evidence (2026-12-28) — no camera involved
+========================================================================
+
+Emulator source
+---------------
+openfugaku/openfugaku-tools release build-8d76ec91bf10592900365a7504f3b33eac7cf0aa
+Asset: fujimod-cli-macos-arm64.tar.gz
+Binary: fujimod-emulator (arm64 macOS), engine: unicorn
+Local extract: /tmp/fujimod-cli/extracted/bin/fujimod-emulator
+Catalog facts used:
+  catalog/firmware/xt4/2.12/application-startup.generated.json
+  catalog/recovery/recipes.generated.json (firmware_id xt4-212, plan.bss)
+  catalog/firmware/xt4/2.12/rom-start.generated.json
+Official update:
+  /Users/ceres/Downloads/FWUP0024.DAT
+  size 51278280, sha256 853d273b5603d3a2b93493f0ebd6a762b0b4b6bdc70317777775ae5f8ed93bc5
+
+What was actually executed
+--------------------------
+The emulator was run through an application-start plan, NOT through the ROM
+reset -> ffinit.bin -> ffboot.bin SD-card path:
+  * ffboot.bin loaded at address 0.
+  * the official 1,488-byte loader handoff block loaded at 0x10AEC.
+  * the NOR flash image was saved from a stock emulator run that used
+    settings {"language":"en","setup":"done"} (the stock emulator's own
+    settings placement updates the profile journal and handoff header).
+  * four cores start with Pc=0x576AC, Pstate=0xd3, R0=0x12910C4, R1=0x10AEC.
+This reproduces the post-loader application state of the stock X-T4 image.
+It does not exercise ffinit's SD read, CRC32 check, or the boot ROM.
+
+Reason: the catalog says the X-T4 boot ROM was not read
+(catalog/firmware/xt4/2.12/rom-start.generated.json: "Inferred from the
+X100V capture: the X-T4 boot ROM is not read..."); no matching boot ROM
+file was found in the release assets or locally. A full ROM boot needs a
+boot ROM with SHA-256
+2a8b69986dd3fad0b73808c44e0834fa95c7b4e4f84e6c8664d4b0a82f7b24a4.
+
+Baseline
+--------
+Stock application start (official DAT with setup done) reached the shooting
+screen. First frame at 2.24 guest seconds; no failure or unmodeled system.
+Screenshot sha256:
+  838c46d7fd7779a7cdd7db5f13d86574cac67b77b9887635d24d941c5970ada3
+The same screenshot was produced by stock ffboot with the emulator-generated
+handoff/NOR, by the patched default image, and by the patched logging image.
+
+The emulator progress record for xt4-212 has:
+  First usable screen Pass, Boot Pass,
+  "SD boot v1: stock firmware boots from an SD card in the emulator" Pass,
+  Control input / Control layout / Focus not-run.
+That matches what was possible here: the image boots and shows the shooting
+screen, but no X-T4 button presses or AF search actions could be injected.
+
+Memory collision found on the old BSS placement
+-----------------------------------------------
+Old default image with BSS at 0x00B00000..0x00C8F195:
+  stock run dump 0xB00000..0xC8F195 nonzero bytes: 1,602,631 / 1,634,709
+  patched run dump in the same range: IDENTICAL to the stock bytes
+  (first bytes of both: 618c314619659ce12490410629a490a3...)
+Old eye and logger BSS regions (0x00C90000, 0x00C91000) were 0xFF-filled in
+both stock and patched runs.
+The code region 0x00890000..0x00894000 stayed zero in the stock run.
+The old BSS ranges are not usable. The openfugaku recovery recipe's
+xt4-212 plan.bss lists:
+  kernel0  0x005B0C0..0x00834C0
+  module3  0x0E44460..0x0E82DA0
+  module4  0x0F44460..0x0F82DA0
+  section5 0x17349F8..0x1E0E3F8
+  section6 0x270F000..0x3979000
+The old 0xB00000 gap is not in that list yet its contents are runtime data,
+so a zero gap inside ffboot is not equivalent to free RAM.
+
+Runtime-free ranges measured on the stock baseline
+--------------------------------------------------
+Full 70,504,448-byte RAM images were dumped after stock runs and compared
+with the base ffboot:
+  * 0x0433D000..0x045E0000 remained zero at 8, 20 and 40 guest seconds.
+  * 0x045E0000..0x0465A000 became used after 8 seconds and was stable at 20
+    and 40 seconds.
+  * 0x0465A000..0x0493D000 remained zero at 20 and 40 seconds (not checked at
+    8 seconds because the first full dump stopped at 0x0433D000).
+  * 0x0089A000..0x008A0000 remained zero at 8 and 40 guest seconds.
+  * 0x008A0000..0x008E0000 was populated by the stock runtime, so the eye
+    module BSS was placed below it at 0x0089B000, not in that range.
+These are simulator observations, not a proof for all camera modes/hardware.
+
+New placement and init-state persistence
+----------------------------------------
+AF .text 0x00890000 (0x3e5c bytes); AF BSS 0x004340000..0x044CF195
+  (0x18f195 bytes, outside ffboot; gfx_af3_native_init clears all of it
+  before calling the stock init 0x024CB33C).
+Eye BSS 0x0089B000..0x0089B898 (0x898 bytes, inside ffboot zero gap).
+Logger .text 0x00895000 (0xbb0 bytes); logger BSS
+  0x0044D0000..0x044D8890 (0x8890 bytes, outside ffboot), guard words
+  0x0089C000..0x0089C008 (started/active, inside ffboot).
+
+Default image (ffboot sha256
+20cc2ca410c0187bd026692b47528af1d2f0b2bcc9aef12af77bb27c17b3c4ba):
+  * 12 guest seconds: first frame 2.278672351851852 s; failure null;
+    unmodeled_system []; instruction counts
+    [601890784, 831485406, 62515468, 1290804446].
+  * 40 guest seconds: first frame 2.278672351851852 s; failure null;
+    unmodeled_system []; instruction counts
+    [1867374746, 2761906762, 74685213, 4731522147].
+  * AF BSS dump: 39 nonzero bytes at both 12 s and 40 s; the two dumps are
+    byte-for-byte identical; sha256 of the 1,634,709-byte BSS dump:
+    0b0605c4440bfb42bef65772786367be38f32683db7709025a5128045a7e4e97.
+    The initialized request pattern is present at BSS offset 0x150, e.g.
+    0007ff0f 01000000 ...; this is written by gfx_af3_native_init and is not
+    produced by the stock firmware.
+  * Eye BSS dump remained all zero.
+  * Screenshot sha256 838c46d7fd7779a7cdd7db5f13d86574cac67b77b9887635d24d941c5970ada3.
+
+Logger image (ffboot sha256
+1810f4e13cbbcdd88f7d839d3696644a19c65854bf0ae4317600c502a23b24af):
+  * 12 guest seconds: first frame 2.2396229814814816 s; failure null;
+    unmodeled_system [].
+  * After 12 s: gfx_sdlog_task_result=0, gfx_sdlog_active=1,
+    gfx_sdlog_file_created=1, gfx_sdlog_open_result=4,
+    gfx_sdlog_last_seek_result=0, gfx_sdlog_last_write_result=512,
+    gfx_sdlog_written_bytes=1024, gfx_sdlog_written_sequence=1,
+    gfx_sdlog_last_close_result=0, gfx_sdlog_emit_dropped=0,
+    gfx_sdlog_session=1, logged path "A:\\AF000001.LOG".
+  * 15-second run with --save-card produced an 8 GiB sparse FAT32 image.
+    Directory entry at file offset 0x603c40 has name AF000001LOG and size
+    1024 bytes. File data begins at offset 0x62bc00:
+      "#AFLOG,00000001,00000000,41464434,03B9ACA0\n" (padded to 512 bytes)
+      "00000000,00000001,0D56528C,00000AC4,41464434,03B9ACA0,000000C9,00000041\n"
+    (event record, padded to 512 bytes).
+  * Screenshot sha256 838c46d7fd7779a7cdd7db5f13d86574cac67b77b9887635d24d941c5970ada3.
+
+This is simulator evidence that the AF init hook runs, its state survives
+40 guest seconds, the logger task is created, and a file is written through
+the emulated X-T4 file API to a virtual SD card. It is not hardware proof.
+
+NOT RUN / NOT PROVEN
+--------------------
+  * ROM reset -> ffinit.bin -> SD-card load -> ffboot.bin.
+  * X-T4 button/dial input and actual AF-S/AF-C/focus requests.
+  * phase/observe/filter/map_*/cancelled/complete/accept/prepare hooks in
+    real AF search scheduling; eye resample/select/retry hooks in a real eye
+    search; the eye rank model is still an empty model.
+  * Hardware task scheduling, real SD card I/O, card removal/fault handling,
+    sleep/resume, movie/photo modes, and all real-camera memory permissions.
+  * gfx_sd_log_heap() remains a no-op because the X-T4 heap layout is not
+    mapped.

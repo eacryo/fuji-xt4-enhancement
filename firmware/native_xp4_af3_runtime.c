@@ -6,17 +6,17 @@
 typedef unsigned short u16;
 #define BYTE(at) (*(volatile af3_u8 *)(at))
 #define WORD(at) (*(volatile af3_u32 *)(at))
-#define DRIVER 0x0290B4CCu
-#define REQUEST 0x03ADDFE0u
+#define DRIVER 0x0277364Cu
+#define REQUEST 0x03864590u
 #define CONTEXT_BYTES 0x20000u
 
 /* 中文结构说明：原厂脸池、双跟踪bank、搜索状态及SDK历史均按输入链保存。 */
 typedef struct { af3_u32 address,bytes; } ContextRange;
 static const ContextRange ranges[]={
-    {0x028ED84F,1},{0x03AB8B64,0x104},{0x03AB8CBC,0x988},
-    {0x03ABA414,0x10},{0x03ABA4BC,0x1C854},{0x03AD6D10,0xB4},
-    {0x03AD7ABC,0x4A8},{0x03AD9D84,0x48},{0x03ADA5FC,0x1334},
-    {0x03ADB930,0x48},{0x03ADDFC8,0x18},{0x03ADE070,0x988},{0x03ADEEC0,0x130}
+    {0x0270E61B,1},{0x0383F114,0x104},{0x0383F26C,0x988},
+    {0x038409C4,0x10},{0x03840A6C,0x1C854},{0x0385D2C0,0xB4},
+    {0x0385E06C,0x4A8},{0x03860334,0x48},{0x03860BAC,0x1334},
+    {0x03861EE0,0x48},{0x03864578,0x18},{0x03864620,0x988},{0x03865470,0x130}
 };
 
 /* 中文结构说明：每条链保存原厂定时器句柄；到期事件在该链下次激活时消费。 */
@@ -47,10 +47,14 @@ __attribute__((section(".bss.af3"))) Af3Runtime gfx_af3_runtime;
 af3_u32 gfx_af3_source_address;
 /* 中文说明：公开读取接口观察关闭状态，下一次接受任务时再重建调度。 */
 af3_u32 gfx_af3_disabled_seen;
-/* 方法说明：复用原有后台环形日志，每请求只追加三个32字节短事件。 */
+/* 方法说明：复用原有后台环形日志，每请求只追加三个32字节短事件；未启用日志时完全编译掉参数求值。 */
+#ifdef GFX_AF3_LOG_EMIT
 static void trace(af3_u32 event,af3_u32 a,af3_u32 b,af3_u32 c,af3_u32 d) {
     ((void (*)(af3_u32,af3_u32,af3_u32,af3_u32,af3_u32))GFX_AF3_LOG_EMIT)(event,a,b,c,d);
 }
+#else
+#define trace(event,a,b,c,d) ((void)0)
+#endif
 
 /* 方法说明：复制已声明原厂数据范围，原厂传输状态和完成回调保留在公共驱动中。 */
 static void context_copy(af3_u8 *storage,af3_u32 restore) {
@@ -66,13 +70,13 @@ static void context_copy(af3_u8 *storage,af3_u32 restore) {
 
 /* 方法说明：沿用SDK及单条脸读取的两个原厂互斥量，历史搬运时保持一致顺序。 */
 static void context_lock(void) {
-    ((af3_u32 (*)(af3_u32,af3_i32))0x012B6834)(0x91,-1);
-    ((af3_u32 (*)(af3_u32,af3_i32))0x012B6834)(0x97,-1);
+    ((af3_u32 (*)(af3_u32,af3_i32))0x0127E350)(0x8c,-1);
+    ((af3_u32 (*)(af3_u32,af3_i32))0x0127E350)(0x8f,-1);
 }
 /* 方法说明：结束历史切换后归还两个原厂互斥量。 */
 static void context_unlock(void) {
-    ((af3_u32 (*)(af3_u32))0x012B6884)(0x97);
-    ((af3_u32 (*)(af3_u32))0x012B6884)(0x91);
+    ((af3_u32 (*)(af3_u32))0x0127E3A0)(0x8f);
+    ((af3_u32 (*)(af3_u32))0x0127E3A0)(0x8c);
 }
 
 static void trust_reset(void);
@@ -86,7 +90,7 @@ static void fourth_publish(const af3_u8 *out);
 #endif
 /* 方法说明：在原厂fdet初始化结束后建立本模块状态，输入和历史缓冲随后按首次使用填充。 */
 af3_u32 gfx_af3_native_init(void) {
-    af3_u32 result=((af3_u32 (*)(void))0x025AA398)();
+    af3_u32 result=((af3_u32 (*)(void))0x024CB33C)();
     Af3Runtime *s=&gfx_af3_runtime;
     gfx_af3_live_reset(&s->live);gfx_170_reset(&s->main_policy);trust_reset();
     gfx_af3_resize_init(s->resize_work);
@@ -127,7 +131,7 @@ static void switch_context(af3_u32 lane,af3_u32 new_local) {
         NativeContext *old=&s->context[s->active_lane],*next=&s->context[lane];
         context_copy(old->bytes,0);old->handle=WORD(DRIVER+0x10);old->timer_state=BYTE(DRIVER+0x14);
         if (new_local) {
-            if (next->live) ((af3_u32 (*)(af3_u32))0x01296E74)(next->handle);
+            if (next->live) ((af3_u32 (*)(af3_u32))0x0125C900)(next->handle);
             next->live=0;next->due=0;next->handle=0;next->timer_state=0;
             context_copy(s->initial,1);
             s->local_policy.discovery_done=0;s->local_policy.force_full_next=0;
@@ -143,7 +147,7 @@ static void switch_context(af3_u32 lane,af3_u32 new_local) {
 void gfx_af3_native_accept(const af3_u8 *descriptor) {
     Af3Runtime *s=&gfx_af3_runtime;GfxAf3Area area;
 #ifdef GFX_AF3_FOURTH
-    if(gfx_af3_disabled_seen || !BYTE(0x01C982B7))scene.ready=scene.active=scene.release=scene.completed=0;
+    if(gfx_af3_disabled_seen || !BYTE(0x01AF2C13))scene.ready=scene.active=scene.release=scene.completed=0;
     /* 仅消费上次完成时记录的切换，提交前不访问图像。 */
     unsigned changed=scene.release;scene.release=0;
     if (changed || gfx_af3_disabled_seen) {
@@ -155,7 +159,7 @@ void gfx_af3_native_accept(const af3_u8 *descriptor) {
         if (s->context_ready) context_copy(s->initial,1);
         for (af3_u32 i=0;i<2;++i) {
             NativeContext *context=&s->context[i];
-            if (context->live) ((af3_u32 (*)(af3_u32))0x01296E74)(context->handle);
+            if (context->live) ((af3_u32 (*)(af3_u32))0x0125C900)(context->handle);
             context->handle=0;context->live=0;context->due=0;context->timer_state=0;
         }
         WORD(DRIVER+0x10)=0;BYTE(DRIVER+0x14)=0;
@@ -169,7 +173,7 @@ void gfx_af3_native_accept(const af3_u8 *descriptor) {
     if(!s->live.schedule.enabled || s->live.schedule.center_x!=(af3_i32)(area.center_x<<16) ||
        s->live.schedule.center_y!=(af3_i32)(area.center_y<<16) || s->live.schedule.area_width!=area.width)restart_recovery();
 #endif
-    gfx_af3_live_next(&s->live,BYTE(0x01C982B7),area.center_x<<16,area.center_y<<16,area.width,&s->plan);
+    gfx_af3_live_next(&s->live,BYTE(0x01AF2C13),area.center_x<<16,area.center_y<<16,area.width,&s->plan);
 #ifdef GFX_AF3_FOURTH
     was_open=scene_plan(s,was_open);
 #endif
@@ -232,10 +236,10 @@ void gfx_af3_native_prepare(af3_u8 *request) {
         *(af3_u32 *)(request+136)=(af3_u32)s->local_input;clean_input(s->local_input);scalar=256;
         ++s->local_requests;
     } else {
-        af3_u32 stage=BYTE(0x03AD6D10);af3_i32 position=-1;
+        af3_u32 stage=BYTE(0x0385D2C0);af3_i32 position=-1;
         if (stage<4) {
-            position=BYTE(0x03AD6DB0);
-            for (af3_u32 i=0;i<stage;++i) {af3_u32 dwell=BYTE(0x03ADEC27+i);position+=dwell ? dwell : 1;}
+            position=BYTE(0x0385D360);
+            for (af3_u32 i=0;i<stage;++i) {af3_u32 dwell=BYTE(0x038651D7+i);position+=dwell ? dwell : 1;}
         }
         unsigned confirming=s->main_policy.remaining;
 #ifdef GFX_AF3_REARM
@@ -263,7 +267,7 @@ void gfx_af3_native_prepare(af3_u8 *request) {
         }
         ++s->main_requests;
     }
-    ((af3_u32 (*)(const u16 *))0x011FF9D8)(&scalar);
+    ((af3_u32 (*)(const u16 *))0x011C83A8)(&scalar);
     s->budget=route_budget(request);s->pending=1;++s->requests;
     trace(162,WORD(GFX_AF3_REQUEST_ID),scalar|(s->plan.local ? 0 : s->main_policy.last_tone<<16),
           *(af3_u32 *)(request+136),s->budget);
@@ -324,7 +328,7 @@ af3_u32 gfx_af3_native_box(af3_u32 mode,const void *viewport,const af3_u8 *recor
     unsigned i=((unsigned)output-sdk_base-4)/72;
     if(i<10){trust.key[i][0]=copy[0];trust.key[i][1]=copy[1];trust.key[i][2]=copy[5];}
     gfx_af3_native_map_face(bytes);
-    return ((af3_u32 (*)(af3_u32,const void *,const void *,void *))0x025B0464)(mode,viewport,copy,output);
+    return ((af3_u32 (*)(af3_u32,const void *,const void *,void *))0x024D16FC)(mode,viewport,copy,output);
 }
 
 /* 方法说明：原厂发布bank完成后读取本次SDK数量，再推进与电脑评测相同的反馈状态。 */
@@ -332,8 +336,8 @@ void gfx_af3_native_complete(void) {
     Af3Runtime *s=&gfx_af3_runtime;
     static const u16 viewport[12]={0,0,640,480,640,480,0,0,640,480,640,480};
     s->feedback_busy=1;
-    ((af3_u32 (*)(af3_u32,const void *,af3_u32,void *))0x025B3C3C)(3,viewport,1,s->public_records);
-    s->feedback_busy=0;s->raw=BYTE(0x03ABA4BC);s->sdk=s->public_records[0];
+    ((af3_u32 (*)(af3_u32,const void *,af3_u32,void *))0x024D467C)(3,viewport,1,s->public_records);
+    s->feedback_busy=0;s->raw=BYTE(0x03840A6C);s->sdk=s->public_records[0];
     if (s->plan.local) gfx_af3_local_feedback(&s->local_policy,s->raw,s->budget);
     else gfx_170_feedback(&s->main_policy,(const af3_u8 *)REQUEST,s->raw,s->sdk);
     gfx_af3_live_feedback(&s->live,s->raw,s->sdk,s->budget);s->pending=0;
@@ -355,7 +359,7 @@ void gfx_af3_native_cancelled(void) {
 #ifdef GFX_AF3_FOURTH
     reset_fourth();
 #endif
-    if (!BYTE(0x01C982B7)) {
+    if (!BYTE(0x01AF2C13)) {
         if (s->active_lane) switch_context(0,0);
         gfx_af3_live_reset(&s->live);gfx_170_reset(&s->main_policy);trust_reset();
         s->plan.local=0;s->pending=0;
@@ -365,16 +369,16 @@ void gfx_af3_native_cancelled(void) {
 
 /* 方法说明：原厂读取公开候选时记录检测关闭，任务的历史切换留在下次接受入口执行。 */
 void gfx_af3_native_observe(void) {
-    if (!BYTE(0x01C982B7)) gfx_af3_disabled_seen=1;
+    if (!BYTE(0x01AF2C13)) gfx_af3_disabled_seen=1;
 }
 
 /* 方法说明：定时器到期时按所属输入链处理，非当前链保留到期状态。 */
 void gfx_af3_native_timer_fire(af3_u32 lane) {
     Af3Runtime *s=&gfx_af3_runtime;NativeContext *context=&s->context[lane];
-    ((af3_u32 (*)(af3_u32,af3_i32))0x012B6834)(0x91,-1);
-    if (lane==s->active_lane) ((void (*)(af3_u32))0x025B495C)(0);
-    else {((af3_u32 (*)(af3_u32))0x01296E74)(context->handle);context->due=1;context->live=0;}
-    ((af3_u32 (*)(af3_u32))0x012B6884)(0x91);
+    ((af3_u32 (*)(af3_u32,af3_i32))0x0127E350)(0x8c,-1);
+    if (lane==s->active_lane) ((void (*)(af3_u32))0x024D539C)(0);
+    else {((af3_u32 (*)(af3_u32))0x0125C900)(context->handle);context->due=1;context->live=0;}
+    ((af3_u32 (*)(af3_u32))0x0127E3A0)(0x8c);
 }
 
 /* 方法说明：原厂回调入参是句柄，主链使用固定入口登记自身归属。 */
@@ -387,7 +391,7 @@ af3_u32 gfx_af3_native_timer_create(af3_u32 delay,af3_u32 argument,void *callbac
     Af3Runtime *s=&gfx_af3_runtime;NativeContext *context=&s->context[s->active_lane];
     (void)callback;
     void *entry=s->active_lane ? gfx_af3_native_local_timer : gfx_af3_native_main_timer;
-    af3_u32 result=((af3_u32 (*)(af3_u32,af3_u32,void *,af3_u32 *))0x01296C04)(delay,argument,entry,handle);
+    af3_u32 result=((af3_u32 (*)(af3_u32,af3_u32,void *,af3_u32 *))0x0125C690)(delay,argument,entry,handle);
     context->handle=*handle;context->live=result==0;context->due=0;
     return result;
 }
@@ -395,5 +399,5 @@ af3_u32 gfx_af3_native_timer_create(af3_u32 delay,af3_u32 argument,void *callbac
 /* 方法说明：原厂取消当前链定时器时同步句柄所有权。 */
 af3_u32 gfx_af3_native_timer_cancel(af3_u32 handle) {
     Af3Runtime *s=&gfx_af3_runtime;s->context[s->active_lane].live=0;
-    return ((af3_u32 (*)(af3_u32))0x01296E74)(handle);
+    return ((af3_u32 (*)(af3_u32))0x0125C900)(handle);
 }

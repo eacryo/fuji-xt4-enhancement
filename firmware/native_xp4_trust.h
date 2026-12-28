@@ -82,7 +82,7 @@ static unsigned aligned_eyes(const FaceTrack *a,const u16 *p,unsigned roll) {
     u16 desc[88],seed[4];for(unsigned i=0;i<88;++i)desc[i]=0;
     desc[3]=a->x+a->w/2;desc[4]=a->y+a->h/2;
     desc[6]=a->w;desc[7]=a->h;desc[9]=roll<<8;
-    ((void (*)(const u16 *,u16 *))0x025A3C68)(desc,seed);
+    ((void (*)(const u16 *,u16 *))0x024C4C0C)(desc,seed);
     for(unsigned i=0;i<4;i+=2)
         if((p[i]==seed[i] && p[i+1]==seed[i+1]) || seed[i]>640 || seed[i+1]>480)return 0;
     int x=seed[2]-seed[0],y=seed[3]-seed[1],dx=p[2]-p[0],dy=p[3]-p[1];
@@ -141,7 +141,7 @@ static void assess(FaceTrack *a,const af3_u8 *image,const u16 *eyes,const af3_u8
 /* 方法说明：在内部反馈读取的同一把原厂锁内保存判定，沿用内部完整候选推进调度。 */
 static void evaluate_faces(Af3Runtime *s,unsigned n) {
     Trust *t=&trust;
-    unsigned raw=BYTE(0x03ABA4BC);
+    unsigned raw=BYTE(0x03840A6C);
     ++t->age;
     if(!s->plan.local){
         t->fresh=!t->seen && t->age>=3 && n && raw;
@@ -149,7 +149,7 @@ static void evaluate_faces(Af3Runtime *s,unsigned n) {
         if(t->trial==2 && !t->seen)t->saved=0;
         if(scene.active && scene.age<40 && !t->trial && !t->seen && !n && raw==1 &&
            !s->main_policy.last_cold && !t->retry){
-            remember((const af3_u8 *)0x03ABA4C0u,(const af3_u8 *)REQUEST,&s->main_policy);
+            remember((const af3_u8 *)0x03840A70u,(const af3_u8 *)REQUEST,&s->main_policy);
             if(t->saved==t->age)t->trial=t->fresh=1;
         }
 #endif
@@ -163,7 +163,7 @@ static void evaluate_faces(Af3Runtime *s,unsigned n) {
         const af3_u8 *best=0;
         unsigned dist=64*(a->w>a->h?a->w:a->h);
         for(unsigned j=0;j<raw && j<16;++j) {
-            const af3_u8 *f=(const af3_u8 *)(0x03ABA4C0u+j*0x1b4);
+            const af3_u8 *f=(const af3_u8 *)(0x03840A70u+j*0x1b4);
             unsigned d=__builtin_abs((int)WORD(f+8)-a->x*128)+__builtin_abs((int)WORD(f+12)-a->y*128);
             if(d<dist){best=f;dist=d;}
         }

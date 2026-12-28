@@ -9,14 +9,14 @@ void gfx_native_eye_missing_retry(const u8 *descriptor, const u8 *image, u32 wid
                                   u16 *output, u32 original_status) {
     if (!original_status || ((output[0] || output[1]) && (output[2] || output[3]))) return;
     u16 seeds[4];
-    ((int (*)(const void *, void *))0x025A3C68)(descriptor, seeds);
+    ((int (*)(const void *, void *))0x024C4C0C)(descriptor, seeds);
     u16 parameters[5] = {160, 40, 40, 40, 40};
     u32 radius = *(const u16 *)(descriptor + 12) * 35u / 100u;
-    u32 roll = ((const u16 *)0x028ED7D0)[descriptor[0x13]];
+    u32 roll = ((const u16 *)0x0270E59C)[descriptor[0x13]];
     for (u32 eye = 0; eye < 2; ++eye) {
         if (output[eye * 2] || output[eye * 2 + 1]) continue;
         u16 point[2] = {seeds[eye * 2], seeds[eye * 2 + 1]};
-        int found = ((int (*)(void *, const void *, u32, u32, u32, const void *, u32, u32))0x025A7840)(
+        int found = ((int (*)(void *, const void *, u32, u32, u32, const void *, u32, u32))0x024C87E4)(
             point, image, width, height, radius, parameters, roll, 9 + eye);
         if (found && (point[0] || point[1])) {
             output[eye * 2] = point[0];

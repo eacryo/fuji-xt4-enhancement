@@ -1,0 +1,7 @@
+file: /Users/ceres/Downloads/FWUP0024.DAT
+  size=51278280 os=6 codeSize=512 version=2.12 checksum=0x56831A6C
+  sec0 file=0x00260274 unpacked=7420408   packed=3449330  pages=211  sha=0b5b0fb0ee5fe6b1
+  sec1 file=0x005C0274 unpacked=9437184   packed=5254523  pages=321  sha=e1ef8b30903d3078
+  sec2 file=0x00AE0274 unpacked=10240000  packed=4632713  pages=283  sha=6c8d7b8b0a37df8c
+  sec3 file=0x01A00274 unpacked=6446348   packed=3309617  pages=203  sha=b1a6146fc89394e7
+written -> /tmp/xt4-analysis

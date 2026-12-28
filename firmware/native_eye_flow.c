@@ -40,11 +40,11 @@ int gfx_eye_resample(u8 *output, u32 width_arg, u32 height_arg, const u16 *cente
     if (cx + ((step * (width_arg >> 1)) >> 10) + 1 >= input_width) return 0;
     if (cy + ((step * (height_arg >> 1)) >> 10) + 1 >= input_height) return 0;
     if ((i16)height <= 0) return 1;
-    volatile u8 *cancel = (volatile u8 *)0x03ADB9C0;
+    volatile u8 *cancel = (volatile u8 *)0x03861F70;
     if (*cancel == 1) return 0;
     i32 roll = (i16)roll_arg;
-    i32 sine = ((i32 (*)(i32))0x025A1278)(roll);
-    i32 cosine = ((i32 (*)(i32))0x025A12EC)(roll);
+    i32 sine = ((i32 (*)(i32))0x024C221C)(roll);
+    i32 cosine = ((i32 (*)(i32))0x024C2290)(roll);
     i32 origin_x = 512 - step * (width_arg >> 1);
     i32 y_acc = 512 - step * (height_arg >> 1);
     for (i32 y = 0; y < (i16)height; ++y, y_acc += step) {
@@ -111,7 +111,7 @@ static i32 rank_region(const i32 *features) {
 /* 方法说明：先走原厂形状标记与选择，再用局部区域质量决定是否采用学习排序结果。 */
 void gfx_eye_select(u16 *output, EyeRegion *regions, i32 count, const u16 *parameters,
                     u32 eye, u32 mode, const void *thresholds) {
-    ((void (*)(void *, void *, i32, const void *, u32, u32, const void *))0x025A5EF0)(
+    ((void (*)(void *, void *, i32, const void *, u32, u32, const void *))0x024C6E94)(
         output, regions, count, parameters, eye, mode, thresholds);
     /* 中文说明：首版排序训练覆盖正面双眼；两条侧面分支继续沿用原厂采用逻辑。 */
     if (!gfx_eye_rank_model.enabled || (eye != 9 && eye != 10)) return;

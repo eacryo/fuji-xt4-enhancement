@@ -155,8 +155,8 @@ static __attribute__((section(".eye4"),noinline)) unsigned try_fourth(Af3Runtime
         f->borrowed=0;
         for(unsigned i=0;i<88;++i)d[i]=0;
         d[3]=x;d[4]=y;d[6]=d[7]=w;
-        ((void (*)(const u16 *,u16 *))0x025A3C68)(d,p);
-        ((void (*)(const u16 *,const af3_u8 *,unsigned,unsigned,u16 *))0x025A7A4C)(d,image,640,480,p);
+        ((void (*)(const u16 *,u16 *))0x024C4C0C)(d,p);
+        ((void (*)(const u16 *,const af3_u8 *,unsigned,unsigned,u16 *))0x024C89F0)(d,image,640,480,p);
         FaceTrack a;
         a.x=x-w/2;a.y=y-w/2;a.w=a.h=w;
         if(epoch==WORD(GFX_EYE_BEGIN) && aligned_eyes(&a,p,0))stage=infer_fourth(k,now,image,repeat);
@@ -195,7 +195,7 @@ void gfx_af3_native_fourth(af3_u8 *pool,const af3_u32 *work) {
     Af3Runtime *s=&gfx_af3_runtime;
     FourthWindow *f=&fourth;
     unsigned now=s->requests;
-    if(BYTE(0x01C982B7)!=1 || !BYTE(0x01C982B9))reset_fourth();
+    if(BYTE(0x01AF2C13)!=1 || !BYTE(0x01AF2C16))reset_fourth();
     else if(s->pending && !s->plan.local){
         if(f->last.at && now-f->last.at>9)reset_fourth();
         if(pool[0]){
@@ -217,7 +217,7 @@ void gfx_af3_native_fourth(af3_u8 *pool,const af3_u32 *work) {
             }
         }
     }
-    ((void (*)(af3_u8 *,const af3_u32 *))0x025AB9B0)(pool,work);
+    ((void (*)(af3_u8 *,const af3_u32 *))0x024CC948)(pool,work);
 }
 
 /* 方法说明：只接受靠近第四窗反推中心的人脸。 */

@@ -19,7 +19,7 @@
 
 - 已确认 Kailujiang/X-T4-SDboot v1.0 的 `ffinit.bin`/`ffboot.bin` 格式：ffboot 是从地址 0 开始的 70,504,448 字节原始 RAM 镜像；ffinit 的 `+0x4784/+0x4788/+0x478C` 分别存 ffboot 长度、CRC32、64 KiB 对齐跨度；normal 版校验 CRC，fastboot 版跳过。
 - `tools/patch_ffboot.py`：低层离线 patcher，写入 ELF PT_LOAD 段并更新 ffinit CRC32；不解决钩子或运行时落点。
-- `tools/build_xt4_image.py`：当前构建器，加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，可选加载日志变体 `build/af3-log.elf` + `build/logger.elf`；校验 ELF 类型/段/符号所在可执行区、`.modulemeta` 版本与日志开关、必需钩子清单、原厂站点字节、stub 空槽、BSS/内存区重叠和日志依赖，安装功能钩子并写出 `ffboot.bin`、`ffinit.bin`、`build-report.json`。输出目录必须尚不存在，成功后在临时目录写完再整体改名发布。
+- `tools/build_xt4_image.py`：当前构建器，加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，可选加载日志变体 `build/af3-log.elf` + `build/logger.elf`；校验 ELF 类型/段/符号所在可执行区、`.modulemeta` 版本与日志开关、必需钩子清单、原厂站点字节、stub 空槽、BSS/内存区重叠和日志依赖，并拒绝任何模块带可写初始化段；安装功能钩子并写出 `ffboot.bin`、`ffinit.bin`、`rollback.json`、`build-report.json`。输出目录必须尚不存在，成功后在临时目录写完再整体改名发布。
 - `configs/xt4-2.12-hooks.json`：GFX100S 2.12 stock → X-T4 的功能钩子字节级清单（构建器唯一数据源）。
 - 已安装：
   - **10 个 trampoline**：AF3 phase / observe / filter / map_eye_descriptor / map_face / cancelled / complete / accept / prepare，以及眼缺失重试（`gfx_native_eye_missing_retry`，6 参数自定义模板）。
@@ -34,7 +34,7 @@
 - 落点候选：
   - 代码：AF `.text @ 0x890000`，stub 槽位 `0x894C00..0x894E80`；眼缺失重试 `0x898000`；眼 flow `0x899000`。
   - BSS：AF `.bss @ 0x00B00000..0x00C8F195`，眼模块 `.bss @ 0x00C90000..0x00C90898`。两段都在 ffboot 镜像内，base 字节全 0，且避开 FujiMod/openfugaku-tools 的 X-T4 固定预留（语言/字体资源 `0x008A0000..0x00B00000`）。运行期是否会被原厂堆/DMA 动态占用仍未验证。
-  - 可选日志器：`.text @ 0x895000`（`0xb49`），`.data @ 0x00C9A000`（路径模板 0x10 字节），`.bss @ 0x00C91000..0x00C99890`（0x8890 字节）；`gfx_sd_log_init @ 0x895010`，`gfx_sd_log_emit @ 0x895858`。日志 AF ELF 另含 `.logdeps @ 0x893F4C`（16 字节）声明所需日志入口。均位于 ffboot 镜像内、基础字节为 0 或未使用空区。
+  - 可选日志器：`.text @ 0x895000`（`0xb80`），`.bss @ 0x00C91000..0x00C99890`（0x8890 字节）；`gfx_sd_log_init @ 0x895010`，`gfx_sd_log_emit @ 0x89587C`。日志器没有可写初始化 `.data`：路径模板是只读常量，运行期路径缓冲在 BSS，由 `gfx_sd_log_init()` 复制。日志 AF ELF 另含 `.logdeps @ 0x893F4C`（16 字节）声明所需日志入口。均位于 ffboot 镜像内、基础字节为 0 或未使用空区。
 
 ### 可选 SD 日志变体（离线）
 
@@ -44,6 +44,7 @@
 - 未映射的 `GFX_AF3_REQUEST_ID` 在日志中固定记录为 `0`，避免读取未验证的 X-T4 高地址；`GFX_AF3_DATA_ADDRESS` 记录当前 AF BSS 基址 `0x00B00000`。
 - 默认 `af3.elf` 与日志 `af3-log.elf` 都含 `.modulemeta`（magic `MDOM`、版本 1、日志开关、日志接口版本）；缺少元数据的旧 ELF 会被构建器拒绝并要求重新构建。`af3-log.elf` 的 `.logdeps` 区再校验日志器是否配对：缺少 `--logger-elf`、日志器地址不匹配、或给默认无日志 AF ELF 误带日志器时构建器都会拒绝。
 - 日志器用原子槽位锁同时保护生产者和消费者：生产者竞争时丢弃并计数；消费者复制单条事件期间生产者不会覆盖该槽，复制完成后再格式化/写卡。
+- 构建器拒绝所有“文件字节非空且可写”的模块段：可变状态只能放 BSS，避免重演 X-T3 笔记里可写 `.data` 撞运行期校验区的风险。
 - 生成本地日志实验镜像：
 
   ```sh
@@ -54,6 +55,7 @@
   ```
 
 - 已验证：日志 ELF 的扫描范围无旧 GFX 地址；日志器事件环发布/忙时丢弃在 Unicorn 中通过；日志镜像与 base 的差异全部落在声明的模块/钩子/stub/日志范围内；`ffinit` 仅 CRC 字段变化。
+- 每个镜像同时输出 `rollback.json`（记录所有变更区间的原始/新字节）；按 `orig` 写回 ffboot/ffinit 已验证可逐字节还原到 base。
 - **未验证**：`GFX_LOG_TASK=201` 是否空闲、`gfx_sd_log_init()` 的任务创建、`sd-aflog` 写卡任务、文件 API 返回值、日志路径/卷号、`gfx_sd_log_heap()` 堆统计。不要把带日志镜像当作已在 X-T4 上安全的运行时版本。
 
 ## 构建与检查（离线）
@@ -71,7 +73,7 @@ sh tools/run_checks.sh
 
 - `build/af3.elf`：`.text @ 0x890000` 大小 `0x3e30`，entry `gfx_af3_native_init @ 0x891928`；`.modulemeta @ 0x893e30` 大小 `0x10`；`.bss @ 0x00B00000` 大小 `0x18f195`；无未定义符号。
 - `build/af3-log.elf`：`.text @ 0x890000` 大小 `0x3f3c`（含日志调用），`.modulemeta @ 0x893f3c` 大小 `0x10`，`.logdeps @ 0x893f4c` 大小 `0x10`；`.bss @ 0x00B00000` 仍为 `0x18f195`。
-- `build/logger.elf`：`.text @ 0x895000` 大小 `0xb49`；`.data @ 0x00C9A000` 大小 `0x10`；`.bss @ 0x00C91000` 大小 `0x8890`。
+- `build/logger.elf`：`.text @ 0x895000` 大小 `0xb80`；`.bss @ 0x00C91000` 大小 `0x8890`；**无可写 `.data`**。
 - `build/eye_flow.elf`：`.text @ 0x899000` 大小 `0x65c`，`.bss @ 0x00C90000` 大小 `0x898`。
 - `build/eye_window36.elf`：`.text @ 0x898000` 大小 `0x1aa`。
 - `verify_elf.py`：对 `af3.elf`、`af3-log.elf`、`eye_flow.elf`、`eye_window36.elf`、`logger.elf` 均 PASS；结论限于已扫描的 `movw/movt` 常量、PC 相对字面量、所有条件/无条件直接分支目标及跳过数据中的 32 位字，并分别报告成功解码、跳过数据和尾部残余字节。
@@ -92,11 +94,13 @@ python3 tools/build_xt4_image.py \
   --output /tmp/xt4-image
 ```
 
-输出目录包含 `ffboot.bin`、`ffinit.bin` 和 `build-report.json`。当前构建的离线测试记录见 [docs/xt4/evidence/m2-hooks-image.txt](docs/xt4/evidence/m2-hooks-image.txt)。输出仍明确标记为 experimental。
+输出目录包含 `ffboot.bin`、`ffinit.bin`、`rollback.json` 和 `build-report.json`。当前构建的离线测试记录见 [docs/xt4/evidence/m2-hooks-image.txt](docs/xt4/evidence/m2-hooks-image.txt)。输出仍明确标记为 experimental。
 
 构建器现在要求 `--output` 目录**尚不存在**（避免覆盖已有镜像造成不匹配）；重复构建请使用新目录或先移除旧目录。
 
 日志变体的离线构建记录见 [docs/xt4/evidence/m2-logging-image.txt](docs/xt4/evidence/m2-logging-image.txt)；请先确认其“未验证”项，再考虑模拟器/真机测试。
+
+X-T3 移植笔记里对 X-T4 有效的教训、已修正项和仍需运行期验证的部分见 [docs/xt4/XT3-LESSONS.md](docs/xt4/XT3-LESSONS.md) 与 [docs/xt4/evidence/xt3-lessons.txt](docs/xt4/evidence/xt3-lessons.txt)。
 
 ## 尚未完成 / 不能声称可用
 

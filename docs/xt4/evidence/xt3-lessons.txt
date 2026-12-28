@@ -1,0 +1,40 @@
+X-T3 note follow-up checks (2026-12-28) — no camera involved
+============================================================
+
+Logger writable-initialized-data removal:
+  build/logger.elf sections after fix:
+    .text 0x00895000 size 0xb80
+    .bss  0x00c91000 size 0x8890
+  no .data section
+  gfx_sd_log_init @ 0x895010, gfx_sd_log_emit @ 0x89587c
+  log path template now read-only; runtime path buffer gfx_sdlog_path is BSS and
+  is copied in gfx_sd_log_init().
+  Builder rejects any module PT_LOAD with filesz>0 and writable flag.
+
+Rollback manifest:
+  build_xt4_image.py writes rollback.json in every output directory.
+  Restoring orig bytes to output ffboot/ffinit reproduced base SHA-256 for both:
+    default image: PASS
+    logging image: PASS
+  Output directories must not already exist; staging is published by atomic rename.
+
+Static module-to-hook direct-reference audit:
+  Scanned .text direct B/BL targets and PC-relative literal loads in:
+    af3.elf, af3-log.elf, eye_flow.elf, eye_window36.elf, logger.elf
+  Hook-site/stub references found: 0 for every ELF.
+  Scope: direct references only; stock functions called by the module can still
+  lead indirectly to a hooked function (full call graph not proven).
+
+Final image identities:
+  default ffboot.bin sha256 820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760
+  default ffinit.bin sha256 12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276
+  logging ffboot.bin sha256 b4a4ef15110268115f04c8f4a8e7ca18aa6ff4d1b424e9420317a59e8a963d09
+  logging ffinit.bin sha256 3dd1f7116dba21c465bd9e08c00e1e2d81a97d40c92341953fac6fa69a70878b
+
+NOT VERIFIED / NOT RUN:
+  X-T4 executable/writable page permissions and map API need;
+  X-T4 store/checksum region existence and overlap;
+  runtime freedom of BSS/code candidate ranges;
+  full dataflow argument audit and indirect reentrancy graph;
+  logger task creation, GFX_LOG_TASK=201, SD file I/O, gfx_sd_log_heap();
+  X-T4 detection model/YYUV/threshold calibration and eye rank model.

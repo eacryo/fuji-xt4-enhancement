@@ -244,6 +244,11 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
         for seg in segs:
             if seg["filesz"] > seg["memsz"]:
                 raise BuildError(f"{path.name}: PT_LOAD filesz exceeds memsz")
+            if seg["filesz"] and (seg["flags"] & 2):
+                raise BuildError(
+                    f"{role}: writable initialized segment at {seg['address']:#x} "
+                    "is not allowed; move mutable state to BSS"
+                )
             if seg["paddr"] and seg["vaddr"] and seg["paddr"] != seg["vaddr"]:
                 raise BuildError(
                     f"{path.name}: PT_LOAD paddr {seg['paddr']:#x} != "
@@ -786,6 +791,27 @@ def same_path(a: Path, b: Path) -> bool:
     return a.resolve() == b.resolve()
 
 
+def diff_regions(before: bytes | bytearray, after: bytes | bytearray) -> list[dict]:
+    if len(before) != len(after):
+        raise BuildError("cannot diff buffers of different lengths")
+    regions = []
+    index = 0
+    while index < len(before):
+        if before[index] == after[index]:
+            index += 1
+            continue
+        start = index
+        while index < len(before) and before[index] != after[index]:
+            index += 1
+        regions.append({
+            "address": f"{start:#x}",
+            "length": index - start,
+            "orig": bytes(before[start:index]).hex(),
+            "new": bytes(after[start:index]).hex(),
+        })
+    return regions
+
+
 def main(argv: list[str] | None = None) -> int:
     root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
@@ -907,6 +933,14 @@ def main(argv: list[str] | None = None) -> int:
     new_crc = zlib.crc32(image) & 0xFFFFFFFF
     new_init = bytearray(base_init)
     struct.pack_into("<I", new_init, FFINIT_CRC_OFFSET, new_crc)
+    rollback = {
+        "schema": 1,
+        "base_ffboot_sha256": hashlib.sha256(base_boot).hexdigest(),
+        "base_ffinit_sha256": hashlib.sha256(base_init).hexdigest(),
+        "ffboot": diff_regions(base_boot, image),
+        "ffinit": diff_regions(base_init, new_init),
+    }
+    rollback_text = json.dumps(rollback, ensure_ascii=False, indent=2) + "\n"
 
     report = {
         "schema": 1,
@@ -951,6 +985,10 @@ def main(argv: list[str] | None = None) -> int:
                 "bytes": len(new_init),
                 "sha256": hashlib.sha256(new_init).hexdigest(),
             },
+            "rollback.json": {
+                "bytes": len(rollback_text.encode("utf-8")),
+                "sha256": hashlib.sha256(rollback_text.encode("utf-8")).hexdigest(),
+            },
         },
         "warning": "Offline experimental output only: BSS placement and hook behaviour "
                    "are not verified on X-T4; do not place this card in a camera.",
@@ -961,6 +999,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         (staging / "ffboot.bin").write_bytes(image)
         (staging / "ffinit.bin").write_bytes(new_init)
+        (staging / "rollback.json").write_text(rollback_text, "utf-8")
         (staging / "build-report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n", "utf-8"
         )

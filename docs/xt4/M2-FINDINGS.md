@@ -32,7 +32,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 ### 1.1 离线镜像工具
 
 - `tools/patch_ffboot.py`：低层工具，只把 ELF 的 PT_LOAD 文件段写入调用者提供的 base ffboot，并更新 `ffinit+0x4788`；会拒绝 base 头不匹配、非 ELF 和覆盖非零字节。
-- `tools/build_xt4_image.py`：当前构建器。加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，日志变体再加载 `build/af3-log.elf` + `build/logger.elf`；校验 ARM ET_EXEC、PT_LOAD 边界/地址、全局函数符号和可执行区、AF `.modulemeta` 版本/日志开关、必需钩子清单与只允许 `fourth` 可选、base 原厂字节、stub 空槽、完整内存/BSS 区间重叠和日志 `.logdeps` 配对，然后安装功能钩子、更新 CRC，并写出 `build-report.json`。`--force` 只允许覆盖模块放置范围内的非零字节，不能绕过钩子站点/槽位检查；输出路径不允许别名覆盖输入，且输出目录必须尚不存在；先在临时目录写完再整体改名发布。
+- `tools/build_xt4_image.py`：当前构建器。加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，日志变体再加载 `build/af3-log.elf` + `build/logger.elf`；校验 ARM ET_EXEC、PT_LOAD 边界/地址、全局函数符号和可执行区、AF `.modulemeta` 版本/日志开关、必需钩子清单与只允许 `fourth` 可选、base 原厂字节、stub 空槽、完整内存/BSS 区间重叠和日志 `.logdeps` 配对，并拒绝任何“文件字节非空且可写”的模块段，然后安装功能钩子、更新 CRC，并写出 `ffboot.bin`、`ffinit.bin`、`rollback.json`、`build-report.json`。`--force` 只允许覆盖模块放置范围内的非零字节，不能绕过钩子站点/槽位检查；输出路径不允许别名覆盖输入，且输出目录必须尚不存在；先在临时目录写完再整体改名发布。
 - `tools/verify_xt4_hooks.py`：合成 stock 镜像自检：验证每个 trampoline/直接 `BL`/固定补丁的编码和原指令；用 Unicorn 执行每个 trampoline 包装器、重定位后的尾部到返回地址，并核验原厂 `BL` 目的地在移动后仍被到达。还测试清单/日志依赖/混合段负例。对无日志和日志变体都运行。
 - `tools/verify_sd_logger.py`：Unicorn 日志事件环烟测（单事件发布 + 并发忙时丢弃/计数；生产者和消费者共用原子槽位锁）；不运行任务创建或 SD 文件 I/O。
 
@@ -43,7 +43,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 - 眼重采样/选择模块 `gfx_eye_resample @ 0x899000`（大小 `0x65c`，`gfx_eye_select` 实际地址 `0x899364`）。
 - AF `.bss @ 0x00B00000`（`0x18f195` 字节），眼模块 `.bss @ 0x00C90000`（`0x898` 字节）。
 - 默认 AF ELF 的 `.modulemeta @ 0x893E30`（`0x10` 字节）声明日志关闭；日志 AF ELF 的 `.modulemeta @ 0x893F3C`（`0x10` 字节）声明日志开启，`.logdeps @ 0x893F4C`（`0x10` 字节）保存日志入口地址和 magic/version。
-- 可选日志器：`gfx_sd_log_init @ 0x895010`、`gfx_sd_log_emit @ 0x895858`，`.text @ 0x895000`（`0xb49` 字节）；`.bss @ 0x00C91000..0x00C99890`（`0x8890` 字节），`.data @ 0x00C9A000`（`0x10` 字节，日志路径模板）。
+- 可选日志器：`gfx_sd_log_init @ 0x895010`、`gfx_sd_log_emit @ 0x89587C`，`.text @ 0x895000`（`0xb80` 字节）；`.bss @ 0x00C91000..0x00C99890`（`0x8890` 字节）。没有可写 `.data`：路径模板只读，运行期路径缓冲在 BSS 并由 `gfx_sd_log_init()` 复制。
 
 旧的 GFX100S 候选 `.bss @ 0x4930000` 在 X-T4 ffboot（`0x0000000..0x433D000`）之外，loader 不会清零，因此已放弃。新候选位于 ffboot 镜像内部，构建器确认基镜像这两段全为 0；它们也避开了 FujiMod/openfugaku-tools 列出的 X-T4 固定预留：
 
@@ -105,7 +105,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 ### 2.4 可选 SD 日志变体
 
 - `build_arm.sh` 默认仍生成无日志 `af3.elf`；另生成 `af3-log.elf`（`GFX_AF3_SD_LOG`，init 末尾调用 `gfx_sd_log_init`，`trace()` 指向 `gfx_sd_log_emit`）和独立 `logger.elf`。
-- 日志器放置：`.text @ 0x895000`（`0xb49`）、`.data @ 0x00C9A000`（`0x10`，路径字符串）、`.bss @ 0x00C91000..0x00C99890`（`0x8890`）。三段均在 ffboot 镜像内、基础字节为 0 的零区；BSS 构建器检查全零。默认和日志 AF ELF 都含 `.modulemeta`（magic `MDOM`、版本 1、日志开关/接口版本）；日志 AF 的 `.logdeps` 再记录所需日志入口地址。构建器会拒绝缺少元数据的旧 ELF、缺少日志器、日志器地址不匹配或默认无日志 AF 误带日志器。
+- 日志器放置：`.text @ 0x895000`（`0xb80`）、`.bss @ 0x00C91000..0x00C99890`（`0x8890`）。没有可写 `.data`；`gfx_sdlog_path` 位于 BSS，`gfx_sd_log_init()` 从只读模板复制路径。两段均在 ffboot 镜像内、基础字节为 0 的零区；BSS 构建器检查全零。默认和日志 AF ELF 都含 `.modulemeta`（magic `MDOM`、版本 1、日志开关/接口版本）；日志 AF 的 `.logdeps` 再记录所需日志入口地址。构建器会拒绝缺少元数据的旧 ELF、缺少日志器、日志器地址不匹配或默认无日志 AF 误带日志器。
 - 日志事件环发布已用 Unicorn 验证：写入 `sequence/event/a/b/c/d` 正确，`next` 递增，`wake_pending` 保持；并发忙时丢弃会递增计数且不修改 ring。生产者和消费者通过同一原子槽位锁串行访问槽位，避免消费者复制期间被绕环生产者覆盖。任务创建（ID 201）和 SD 文件写入未运行。
 - 未映射的 `GFX_AF3_REQUEST_ID` 不读取任何高地址，日志中记录为 `0`；`GFX_AF3_DATA_ADDRESS` 记录 `0x00B00000`。
 - 日志镜像独立校验：所有 ffboot 改动都在声明的模块/钩子/stub/日志范围内，`ffinit` 只有 CRC 字段变化；详见 `docs/xt4/evidence/m2-logging-image.txt`。
@@ -122,7 +122,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 - `verify_elf.py` 还检查 `eye_flow.elf`、`eye_window36.elf`、`logger.elf`，均 PASS（扫描范围同上）。
 - `verify_sd_logger.py`：RAM 事件环发布 + 忙时丢弃测试 PASS（生产者/消费者槽位锁）；任务创建和 SD 文件 I/O 标记为 NOT RUN。
 
-用 Kailujiang v1.0 base 生成的无日志和日志实验镜像（仅离线）在最新构建中的身份分别记录在 `docs/xt4/evidence/m2-hooks-image.txt` 和 `docs/xt4/evidence/m2-logging-image.txt`；构建器同时写出 `build-report.json`。产物仍明确标记为 experimental，不能放进相机。
+用 Kailujiang v1.0 base 生成的无日志和日志实验镜像（仅离线）在最新构建中的身份分别记录在 `docs/xt4/evidence/m2-hooks-image.txt` 和 `docs/xt4/evidence/m2-logging-image.txt`；构建器同时写出 `rollback.json` 和 `build-report.json`（rollback 逐字节还原已独立验证）。产物仍明确标记为 experimental，不能放进相机。
 
 ## 4. 距离“可用固件包”还缺什么
 
@@ -141,3 +141,4 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 - `docs/xt4/evidence/m2-checks.log`：`run_checks.sh` 的当前输出。
 - `docs/xt4/evidence/m2-bss-placement.txt`：BSS 候选区、X-T4 固定预留和静态扫描摘要。
 - `docs/xt4/evidence/review-fixes.txt`：独立 Codex 审查发现（含 BLOCKER）及对应修复和负例验证摘要。
+- `docs/xt4/XT3-LESSONS.md` 与 `docs/xt4/evidence/xt3-lessons.txt`：X-T3 移植笔记中可借鉴的风险/方法、已落实修正（日志器去 `.data`、`rollback.json`、可写初始化段拒绝）以及仍需运行期验证的项。

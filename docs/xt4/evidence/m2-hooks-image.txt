@@ -3,7 +3,7 @@ Base pair: Kailujiang/X-T4-SDboot v1.0 release assets (not redistributed in repo
   base ffinit.bin: 43112 bytes, sha256 437e7555362a4493adbad21f1d87ecbe6a0cdb11b556f755d0c0392f6a08989b
   base ffboot.bin: 70504448 bytes, sha256 9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163
 Modules: build/af3.elf, build/eye_flow.elf, build/eye_window36.elf (no logger)
-Builder: python3 tools/build_xt4_image.py --ffboot /tmp/xt4-sdboot/normal/ffboot.bin --ffinit /tmp/xt4-sdboot/normal/ffinit.bin --elf build/af3.elf --output /tmp/xt4-image-hooks
+Builder: python3 tools/build_xt4_image.py --ffboot /tmp/xt4-sdboot/normal/ffboot.bin --ffinit /tmp/xt4-sdboot/normal/ffinit.bin --elf build/af3.elf --output /tmp/xt4-image-final-default
 --- builder output ---
 wrote module segments: 0x890000+0x3e40, 0x899000+0x65c, 0x898000+0x1aa
 installed trampoline hooks: 10
@@ -70,6 +70,9 @@ allowed write ranges: 0x890000..0x893e40, 0x894c00..0x894c34, 0x894c40..0x894c74
 ffboot sha256 820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760
 ffinit sha256 12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276
 RESULT PASS
+--- rollback restore check ---
+/tmp/xt4-image-final-default ffboot restore base: True ffinit restore base: True regions: 1867 1
+/tmp/xt4-image-final-log ffboot restore base: True ffinit restore base: True regions: 2232 1
 --- applied summary from build-report.json ---
 modules: [('af', [{'address': '0x890000', 'filesz': '0x3e40', 'memsz': '0x3e40', 'flags': 5}, {'address': '0xb00000', 'filesz': '0x0', 'memsz': '0x18f195', 'flags': 6}], None, None), ('eye_flow', [{'address': '0x899000', 'filesz': '0x65c', 'memsz': '0x65c', 'flags': 5}, {'address': '0xc90000', 'filesz': '0x0', 'memsz': '0x898', 'flags': 6}], None, None), ('eye_window36', [{'address': '0x898000', 'filesz': '0x1aa', 'memsz': '0x1aa', 'flags': 5}], None, None)]
 trampolines: 10 ['phase', 'observe', 'filter', 'map_eye_descriptor', 'map_face', 'cancelled', 'complete', 'accept', 'prepare', 'eye_missing_retry']
@@ -81,5 +84,5 @@ direct BLs: 8 ['init', 'box', 'timer_create', 'timer_cancel_a', 'timer_cancel_b'
 fixed patches: ['eye_window_count']
 skipped: [{'name': 'fourth', 'reason': 'symbol gfx_af3_native_fourth not present (optional)'}]
 bss notes: ['BSS 0xb00000..0xc8f195 (0x18f195 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified', 'BSS 0xc90000..0xc90898 (0x898 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified']
-output identity: {'ffboot.bin': {'bytes': 70504448, 'crc32': '0x9a8a6043', 'sha256': '820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760'}, 'ffinit.bin': {'bytes': 43112, 'sha256': '12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276'}}
+output identity: {'ffboot.bin': {'bytes': 70504448, 'crc32': '0x9a8a6043', 'sha256': '820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760'}, 'ffinit.bin': {'bytes': 43112, 'sha256': '12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276'}, 'rollback.json': {'bytes': 242687, 'sha256': '3cf7c10f697b3ea39ec4d45c76f0029ee7ec97512e99101403e9b441cb798d3e'}}
 NOT FOR CAMERA: BSS/runtime freedom and hook behaviour are still unverified on X-T4.

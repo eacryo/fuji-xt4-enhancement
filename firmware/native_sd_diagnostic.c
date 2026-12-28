@@ -16,7 +16,8 @@ typedef struct {
 static GfxSdLogEvent gfx_sdlog_ring[GFX_LOG_CAPACITY];
 static unsigned char gfx_sdlog_stack[8192] __attribute__((aligned(16)));
 static char gfx_sdlog_text[18432] __attribute__((aligned(64)));
-static char gfx_sdlog_path[] = "C:\\AF000001.LOG";
+static char gfx_sdlog_path[16];
+static const char gfx_sdlog_path_template[16] = "C:\\AF000001.LOG";
 static volatile unsigned int gfx_sdlog_next, gfx_sdlog_wake_pending, gfx_sdlog_active;
 static volatile unsigned int gfx_sdlog_force;
 static volatile unsigned int gfx_sdlog_emitting;
@@ -252,6 +253,8 @@ void gfx_sd_log_init(void) {
 #else
     __asm__ volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(gfx_sdlog_frequency));
 #endif
+    for (unsigned int i = 0; i < sizeof(gfx_sdlog_path); ++i)
+        gfx_sdlog_path[i] = gfx_sdlog_path_template[i];
     gfx_sdlog_path[0] = (char)((unsigned int (*)(unsigned int))0x01279C00)(0);
     unsigned int task[6] = {2, 0, (unsigned int)(unsigned long)gfx_sdlog_writer, 13,
                             sizeof(gfx_sdlog_stack), (unsigned int)(unsigned long)gfx_sdlog_stack};

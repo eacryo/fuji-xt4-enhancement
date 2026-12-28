@@ -3,12 +3,12 @@ Chosen ranges:
   AF BSS:       0x00B00000..0x00C8F195 (0x18f195 bytes)
   eye-flow BSS: 0x00C90000..0x00C90898 (0x898 bytes)
   logger BSS:   0x00C91000..0x00C99890 (0x8890 bytes)
-  logger data:  0x00C9A000..0x00C9A010 (0x10 bytes; log path template)
-  logger text:  0x00895000..0x00895B49 (0xb49 bytes)
+  logger text:  0x00895000..0x00895B80 (0xb80 bytes)
   AF modulemeta:0x00893E30..0x00893E40 (0x10 bytes; default af3.elf)
   AF log meta:  0x00893F3C..0x00893F4C (0x10 bytes; af3-log.elf .modulemeta)
   AF log logdeps:0x00893F4C..0x00893F5C (0x10 bytes; af3-log.elf .logdeps)
-Base ffboot bytes in all BSS/data ranges: all zero (checked by tools/build_xt4_image.py and independent verifier for images that include the logger).
+No writable initialized module segment is permitted; logger path buffer is in BSS.
+Base ffboot bytes in all BSS ranges: all zero (checked by tools/build_xt4_image.py and independent verifier).
 Openfugaku/FujiMod X-T4 fixed reservations (catalog/firmware/xt4/2.12/memory-reservations.generated.json):
   language_data  : 0x008A0000..0x008E0000 (0x40000)
   language_fonts : 0x008E0000..0x00A40000 (0x160000)
@@ -17,5 +17,5 @@ Static scan of stock X-T4 sec0..sec3 (Capstone, skipdata; PC-relative literal re
   - no movw/movt address construction targeting 0x00B00000..0x00C90000 found;
   - only a handful of non-address-looking data words fall numerically in the range (e.g. 0x00c032de, 0x00c200c1).
 Logger placements are in zero gaps of the base ffboot; no static stock references were checked against the logger-specific 0x895000/0xC91000 ranges, so runtime freedom remains unverified.
-Builder policy: any BSS/zero-init tail outside the ffboot image, non-zero base bytes, or overlap with modules/hooks/stub slots is rejected; output directories must be new and are published by atomic rename.
-Unresolved: runtime stock heap/DMA/framebuffer use of any candidate range is not verified; emulator/hardware validation is required.
+Builder policy: any BSS/zero-init tail outside the ffboot image, non-zero base bytes, writable initialized data, or overlap with modules/hooks/stub slots is rejected; output directories must be new and are published by atomic rename.
+Unresolved: runtime stock heap/DMA/framebuffer use of any candidate range, page permissions/map API and possible X-T4 store/checksum region are not verified; emulator/hardware validation is required.

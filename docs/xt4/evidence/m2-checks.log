@@ -1,4 +1,4 @@
-build OK -> /Users/ceres/IdeaProjects/fuji-xp4-face/build/af3.elf, /Users/ceres/IdeaProjects/fuji-xp4-face/build/af3-log.elf (SD logging variant)
+build OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/af3.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/af3-log.elf (SD logging variant)
 ELF af3.elf .text: 0x890000 0x3e30
 decoded coverage: 15716/15920 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
 old GFX100S constants found: none
@@ -82,8 +82,8 @@ mapped address constants:
 other address-like constants:
   0x028F5C29 OTHER
 verify_elf: PASS (scanned constants/literals/direct branches only)
-ELF logger.elf .text: 0x895000 0xb49
-decoded coverage: 2884/2889 bytes; skipped data: 4 bytes; residual/padding: 1 bytes
+ELF logger.elf .text: 0x895000 0xb80
+decoded coverage: 2940/2944 bytes; skipped data: 4 bytes; residual/padding: 0 bytes
 old GFX100S constants found: none
 old GFX100S direct branch targets found: none
 old GFX100S words in skipped data found: none

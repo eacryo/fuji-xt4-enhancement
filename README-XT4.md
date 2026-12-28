@@ -6,7 +6,8 @@
 >
 > - **真机已验证**：SD 卡冷启动（Fn1 + 后拨轮）多次成功进入拍摄界面；AF/眼搜索钩子、日志写卡、眼模型日志和空候选补救已在真实 X-T4 2.12 上运行。
 > - **v2 真机结果**：全量 v2（X-T4 本地第四窗状态）在真机上于第 26 个 AF accept 后卡死，镜头无法对焦；v2 包已移除，根因高度怀疑是 `try_fourth` 第一次真正执行后卡在内部眼搜索调用。
-> - **当前代码/测试包**：已恢复到真机验证过的 v1 AF 逻辑，只保留原厂 100Hz tick 时间戳日志；当前安全版为 `xt4-2.12-af-full-log-safe-experimental`，不再启用 v2 的本地第四窗状态和 `0xA9`。
+> - **0748 真机结果**：安全版初版在完成 92 个请求后、人脸框首次出现时卡死；根因是眼模型 ELF 仍调用旧日志入口 `0x8958A8`，而 RTOS 日志器入口为 `0x8958BC`。已用正确入口重建眼模型 ELF。
+> - **当前代码/测试包**：已恢复到真机验证过的 v1 AF 逻辑，只保留原厂 100Hz tick 时间戳日志，并重建眼模型日志入口；当前修正版安全包为 `xt4-2.12-af-full-log-safe-experimental`，不启用 v2 的本地第四窗状态和 `0xA9`。
 > - **尚未接入**：A/C 分类表门槛调整；原厂菜单里的“开启增强对焦”运行时开关。
 
 ## 当前测试包
@@ -15,9 +16,9 @@
 
 `artifacts/xt4-2.12-af-full-log-safe-experimental/`（及同名 `.zip`）是当前全量安全测试包：
 
-- `ffboot.bin` SHA-256：`f072ada20e71d1cf932a4d9fdac55bcf0cd54fa5c2cb6f64e108531fbfcb765a`
-- `ffinit.bin` SHA-256：`7fc136706ed5297925ba7fa464356b1a0695334541f0ff375b1b8b18c9f8fd49`
-- ZIP SHA-256：`87b9d4dd9b7cdb6892c56eac2aea0bd2807cf5ba0438964f8093f38db4273d57`
+- `ffboot.bin` SHA-256：`7487e14483e9828014a553ae3af390b7557a6856bc25fc48a92a6008d2dc3c39`
+- `ffinit.bin` SHA-256：`fe3e39dcce5ea4f0c6355b9017eb7335622a7771c3fe5c8d6fa8237fd35b9a9a`
+- ZIP SHA-256：`336995032abe3339211ab5315846f5ea6983db7c9881053aa0fa14307d213f77`
 
 全量 v2（`xt4-2.12-af-full-log-v2-experimental`）在真机上卡死，已从 `artifacts/` 移除，不应再使用。全量 v1（真机已测）保留在 `artifacts/xt4-2.12-af-full-log-experimental/`，用于行为对照；安全版在 v1 基础上只加入了原厂 tick 时间戳日志。
 
@@ -27,7 +28,7 @@
 
 - 190 主链、AF 区域几何、三窗局部搜索、trust/recovery 和坐标回映。
 - 快速眼重采样、36 窗缺眼补搜和缺失眼重试。
-- GFX100S 眼排序模型：12 棵树、`accept=7000`、`margin=0`，只读数据在 `0x0089A000`，代码在 `0x00899000`。
+- GFX100S 眼排序模型：12 棵树、`accept=7000`、`margin=0`，只读数据在 `0x0089A000`，代码在 `0x00899000`；已用当前 RTOS 日志器入口 `0x008958BC` 重建。
 - 空候选补救：原厂候选池为空时，从原厂原始候选中选择满足 `threshold + 1/8 threshold` 余量的最高分候选，写回一个种子；事件 `0xA8`。
 - 第四窗：当前全量安全版使用 v1 逻辑；第四窗钩子存在并负责原厂候选池读取和空候选补救，但 v1 真机日志中 `0xA5–0xA7` 均为 0，不能视为第四窗已实际工作。v2 的 X-T4 本地第四窗状态/`0xA9` 已证实会导致真机卡死，暂不启用。
 
@@ -102,10 +103,12 @@
 
 ### 安全版已完成的验证
 
+- 0748 安全版初版真机日志：92 个请求完成（`0xA0` 93、`0xA2` 93、`0xA1` 92），共 280 条事件，`SDK=0`；最后请求 93 只到 prepare。用户观察人脸框一出现就卡死。根因是眼模型 ELF 仍链接旧日志入口 `0x008958A8`（原 CP15 日志器），而 RTOS 日志器的 `gfx_sd_log_emit` 在 `0x008958BC`；人脸框出现后 `gfx_eye_select` 第一次写 `0xAA` 时跳入错误地址。已重建并验证修正版。
 - `sh tools/run_checks.sh`：默认构建、ELF 扫描、几何测试、钩子包装器测试和 logger 事件环/RTOS 时间戳测试全部 PASS。
 - `GFX_AF3_FULL=1 sh build_arm.sh`：全量安全版构建通过；`verify_xt4_hooks.py` 确认 10 个 trampoline、9 个直接 BL、0 个跳过可选钩子；AF `.text`/`.eye4`/`.bss` 恢复到 v1 大小。
-- 安全版镜像用官方 base 构建成功：`ffboot.bin` SHA-256 `f072ada20e71d1cf932a4d9fdac55bcf0cd54fa5c2cb6f64e108531fbfcb765a`，`ffinit.bin` SHA-256 `7fc136706ed5297925ba7fa464356b1a0695334541f0ff375b1b8b18c9f8fd49`。
-- 模拟器启动到拍摄界面，无 failure；日志器和眼模型正常。
+- 修正版安全包构建成功并打包：`ffboot.bin` SHA-256 `7487e14483e9828014a553ae3af390b7557a6856bc25fc48a92a6008d2dc3c39`，`ffinit.bin` SHA-256 `fe3e39dcce5ea4f0c6355b9017eb7335622a7771c3fe5c8d6fa8237fd35b9a9a`。
+- 眼模型 ELF 用 `-Os` 重建后，`.text` 大小仍为 `0x588`，`.eye_model` 大小仍为 `0x898`；与原 ELF 相比只有构造日志函数地址的 2 个字节从 `0xA8` 变为 `0xBC`，代码和模型数据一致。
+- 修正版镜像在模拟器中启动到拍摄界面，无 failure；开启人脸检测并用 S1 动作后正常执行，日志环产生 571 条事件，包含 `0xA0/0xA2/0xA1`、`0xAA` 眼模型评估和 `0xA5`（模拟器高地址为 0 时会进入 v1 第四窗路径），没有 unaligned abort。
 - v2 的 Unicorn 定向测试曾验证 `gfx_af3_native_fourth` 能发出 `0xA9/0xA5`（stage=3），但这只证明逻辑可执行，不代表真机安全；该路径已被回退。
 
 ### 仍然需要真机确认
@@ -143,7 +146,18 @@ GFX_AF3_FULL=1 OUT=/tmp/xt4-full-build sh build_arm.sh
 
 当前全量安全构建在 `GFX_AF3_REARM` 之外定义 `GFX_AF3_FOURTH`、`GFX_AF3_EMPTY_RESCUE` 以及 v1 使用的 5 个 GFX 高位地址宏（让 v1 第四窗保持真机已验证的“不活跃”行为），并链接 `firmware/native_xp4_empty_rescue.c`；链接脚本为 `configs/xt4-2.12-full.ld`。v2 本地第四窗代码仍在 git 历史 `a9e9514` 中，不要把该提交的 AF ELF 当作当前安全版。
 
-当前眼排序模型 ELF（accept=7000）是通过 `configs/eye-ranker.json` 生成并注入 `accept` 的实验变体，尚未固化为 `build_arm.sh` 的自动步骤；测试包里的实际文件和哈希以包内 `README.txt` / `SHA256SUMS` 为准。
+当前眼排序模型 ELF（accept=7000）是通过 `configs/eye-ranker.json` 生成并注入 `accept` 的实验变体，尚未固化为 `build_arm.sh` 的自动步骤；测试包里的实际文件和哈希以包内 `README.txt` / `SHA256SUMS` 为准。重建眼模型 ELF 时必须使用当前 `logger.elf` 的 `gfx_sd_log_emit` 地址（当前为 `0x008958BC`，旧值为 `0x008958A8`）：
+
+```sh
+clang --target=armv7-none-eabi -mcpu=cortex-a7 -marm -mfloat-abi=soft \
+  -ffreestanding -fno-builtin -fno-stack-protector \
+  -DGFX_EYE_LOG_EMIT=0x008958bcu -Os -c native_eye_flow.c -o eye_flow_model_log.o
+clang --target=armv7-none-eabi -mcpu=cortex-a7 -marm -mfloat-abi=soft \
+  -nostdlib -fuse-ld=lld -Wl,-T,eye_flow_model.ld -Wl,-e,gfx_eye_resample \
+  eye_flow_model_log.o -o eye_flow_model_log.elf
+```
+
+旧的 `0x8958A8` 眼模型 ELF 不能与 RTOS 日志器混用；否则人脸框出现后第一次眼选择日志（`0xAA`）就会跳到错误地址卡死。
 
 生成镜像（需要自备 X-T4-SDboot v1.0 格式的 base 对）：
 

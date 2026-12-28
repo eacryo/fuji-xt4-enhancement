@@ -1,0 +1,77 @@
+M2 offline full image build (2026-12-28) — no camera involved
+Base pair: Kailujiang/X-T4-SDboot v1.0 release assets (not redistributed in repo)
+  base ffinit.bin: 43112 bytes, sha256 437e7555362a4493adbad21f1d87ecbe6a0cdb11b556f755d0c0392f6a08989b
+  base ffboot.bin: 70504448 bytes, sha256 9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163
+Modules: build/af3.elf, build/eye_flow.elf, build/eye_window36.elf
+Builder: python3 tools/build_xt4_image.py --ffboot /tmp/xt4-sdboot/normal/ffboot.bin --ffinit /tmp/xt4-sdboot/normal/ffinit.bin --elf build/af3.elf --output /tmp/xt4-image-hooks
+--- builder output ---
+wrote module segments: 0x890000+0x3e30, 0x899000+0x65c, 0x898000+0x1aa
+installed trampoline hooks: 10
+installed direct BL hooks: 8
+installed fixed patches: 1
+skipped optional hooks: fourth (symbol gfx_af3_native_fourth not present (optional))
+ffboot.bin: 70504448 bytes crc32=0x0d2070c4 sha256=41191c55a174913a21f1aa5024d6a23ce6a86aadc766d1cf9b9f3135666a694b
+ffinit.bin: 43112 bytes sha256=af563ce54619d82c1c53e32b2fd856d7e044c9882bd4231d0167433678ed5b85
+EXPERIMENTAL OUTPUT ONLY: BSS placement and hook behaviour are unvalidated on X-T4. Do not place this card in a camera.
+--- independent output checks ---
+PASS base ffinit length/CRC/span match base ffboot 
+PASS output ffboot length unchanged 70504448 bytes
+PASS output ffinit size/span unchanged 
+PASS output ffinit CRC matches ffboot crc32=0x0d2070c4
+PASS output ffinit differs only at CRC field ['0x4788', '0x4789', '0x478a', '0x478b']
+PASS af payload at 0x890000 matches ELF 0x3e30 bytes
+PASS eye_flow payload at 0x899000 matches ELF 0x65c bytes
+PASS eye_window36 payload at 0x898000 matches ELF 0x1aa bytes
+PASS af BSS 0xb00000..0xc8f195 inside ffboot and zero 
+PASS eye_flow BSS 0xc90000..0xc90898 inside ffboot and zero 
+PASS trampoline site phase 
+PASS trampoline stub phase 
+PASS trampoline literal phase 
+PASS trampoline site observe 
+PASS trampoline stub observe 
+PASS trampoline literal observe 
+PASS trampoline site filter 
+PASS trampoline stub filter 
+PASS trampoline literal filter 
+PASS trampoline site map_eye_descriptor 
+PASS trampoline stub map_eye_descriptor 
+PASS trampoline literal map_eye_descriptor 
+PASS trampoline site map_face 
+PASS trampoline stub map_face 
+PASS trampoline literal map_face 
+PASS trampoline site cancelled 
+PASS trampoline stub cancelled 
+PASS trampoline literal cancelled 
+PASS trampoline site complete 
+PASS trampoline stub complete 
+PASS trampoline literal complete 
+PASS trampoline site accept 
+PASS trampoline stub accept 
+PASS trampoline literal accept 
+PASS trampoline site prepare 
+PASS trampoline stub prepare 
+PASS trampoline literal prepare 
+PASS trampoline site eye_missing_retry 
+PASS trampoline stub eye_missing_retry 
+PASS trampoline literal eye_missing_retry 
+PASS direct BL init 
+PASS direct BL box 
+PASS direct BL timer_create 
+PASS direct BL timer_cancel_a 
+PASS direct BL timer_cancel_b 
+PASS direct BL timer_cancel_c 
+PASS direct BL eye_resample 
+PASS direct BL eye_select 
+PASS fixed patch eye_window_count 
+ffboot sha256 41191c55a174913a21f1aa5024d6a23ce6a86aadc766d1cf9b9f3135666a694b
+ffinit sha256 af563ce54619d82c1c53e32b2fd856d7e044c9882bd4231d0167433678ed5b85
+RESULT PASS
+--- applied summary from build-report.json ---
+modules: [('af', [{'address': '0x890000', 'filesz': '0x3e30', 'memsz': '0x3e30', 'flags': 5}, {'address': '0xb00000', 'filesz': '0x0', 'memsz': '0x18f195', 'flags': 6}]), ('eye_flow', [{'address': '0x899000', 'filesz': '0x65c', 'memsz': '0x65c', 'flags': 5}, {'address': '0xc90000', 'filesz': '0x0', 'memsz': '0x898', 'flags': 6}]), ('eye_window36', [{'address': '0x898000', 'filesz': '0x1aa', 'memsz': '0x1aa', 'flags': 5}])]
+trampolines: 10 ['phase', 'observe', 'filter', 'map_eye_descriptor', 'map_face', 'cancelled', 'complete', 'accept', 'prepare', 'eye_missing_retry']
+direct BLs: 8 ['init', 'box', 'timer_create', 'timer_cancel_a', 'timer_cancel_b', 'timer_cancel_c', 'eye_resample', 'eye_select']
+fixed patches: ['eye_window_count']
+skipped: [{'name': 'fourth', 'reason': 'symbol gfx_af3_native_fourth not present (optional)'}]
+bss notes: ['BSS 0xb00000..0xc8f195 (0x18f195 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified', 'BSS 0xc90000..0xc90898 (0x898 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified']
+output identity: {'ffboot.bin': {'bytes': 70504448, 'crc32': '0x0d2070c4', 'sha256': '41191c55a174913a21f1aa5024d6a23ce6a86aadc766d1cf9b9f3135666a694b'}, 'ffinit.bin': {'bytes': 43112, 'sha256': 'af563ce54619d82c1c53e32b2fd856d7e044c9882bd4231d0167433678ed5b85'}}
+NOT FOR CAMERA: BSS/runtime freedom and hook behaviour are still unverified on X-T4.

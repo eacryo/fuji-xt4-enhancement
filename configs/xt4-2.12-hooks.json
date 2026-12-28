@@ -1,0 +1,188 @@
+{
+  "schema": 1,
+  "description": "X-T4 2.12 functional AF hook map, derived from GFX100S 2.12 stock code + the GFX100S v34 mod layout. X-T4 site bytes are verified against the stock X-T4 2.12 SD-boot ffboot before patching.",
+  "gfx_baseline": {
+    "version": "2.12",
+    "source_sha256": "d3919849a5615fb349715c4f0570673eaa8b502d270cb24eabdaf1d9155da58b",
+    "note": "The final v34 release uses a GFX100S 2.12 application layer (and 2.13 boot area); hook sites must be derived from GFX2.12, not GFX2.13."
+  },
+  "trampoline_hooks": [
+    {
+      "name": "phase",
+      "gfx_site": "0x025A9D54",
+      "xt4_site": "0x024CAE1C",
+      "stub": "0x00894CC0",
+      "target": "gfx_af3_native_phase",
+      "arg": null,
+      "stock_bytes": "880094e5070010e3"
+    },
+    {
+      "name": "observe",
+      "gfx_site": "0x025B3B1C",
+      "xt4_site": "0x024D467C",
+      "stub": "0x00894DC0",
+      "target": "gfx_af3_native_observe",
+      "arg": null,
+      "stock_bytes": "f04f2de920b08de2"
+    },
+    {
+      "name": "filter",
+      "gfx_site": "0x025B3CFC",
+      "xt4_site": "0x024D485C",
+      "stub": "0x00894C00",
+      "target": "gfx_af3_native_filter",
+      "arg": "r7",
+      "stock_bytes": "8c00a0e3cea6b6eb"
+    },
+    {
+      "name": "map_eye_descriptor",
+      "gfx_site": "0x025B3D64",
+      "xt4_site": "0x024D48C4",
+      "stub": "0x00894E00",
+      "target": "gfx_af3_native_map_eye_descriptor",
+      "arg": "r4",
+      "stock_bytes": "0060a0e10030d4e5"
+    },
+    {
+      "name": "map_face",
+      "gfx_site": "0x025B3F1C",
+      "xt4_site": "0x024D4A7C",
+      "stub": "0x00894D40",
+      "target": "gfx_af3_native_map_face",
+      "arg": "r4",
+      "stock_bytes": "0060a0e1000094e5"
+    },
+    {
+      "name": "cancelled",
+      "gfx_site": "0x025B48AC",
+      "xt4_site": "0x024D540C",
+      "stub": "0x00894D80",
+      "target": "gfx_af3_native_cancelled",
+      "arg": null,
+      "stock_bytes": "10d04be27088bde8"
+    },
+    {
+      "name": "complete",
+      "gfx_site": "0x025B4C14",
+      "xt4_site": "0x024D5774",
+      "stub": "0x00894D00",
+      "target": "gfx_af3_native_complete",
+      "arg": null,
+      "stock_bytes": "4c3603e3773240e3"
+    },
+    {
+      "name": "accept",
+      "gfx_site": "0x025B4F48",
+      "xt4_site": "0x024D5AB0",
+      "stub": "0x00894C40",
+      "target": "gfx_af3_native_accept",
+      "arg": "r5",
+      "stock_bytes": "0500a0e140d6ffeb"
+    },
+    {
+      "name": "prepare",
+      "gfx_site": "0x025B4FC8",
+      "xt4_site": "0x024D5B30",
+      "stub": "0x00894C80",
+      "target": "gfx_af3_native_prepare",
+      "arg": "r4",
+      "stock_bytes": "0400a0e1afd4ffeb"
+    },
+    {
+      "name": "eye_missing_retry",
+      "gfx_site": "0x025A7A10",
+      "xt4_site": "0x024C8AD8",
+      "stub": "0x00898400",
+      "slot_size": "0x80",
+      "custom": "eye_missing_retry",
+      "target": "gfx_native_eye_missing_retry",
+      "stock_bytes": "0300a0e11cd04be2"
+    }
+  ],
+  "direct_bl_hooks": [
+    {
+      "name": "init",
+      "gfx_site": "0x025B4D64",
+      "xt4_site": "0x024D58C4",
+      "target": "gfx_af3_native_init",
+      "stock_bytes": "9cd6ffeb",
+      "optional": false,
+      "note": "gfx_af3_native_init calls the displaced stock init at 0x024CB33C itself."
+    },
+    {
+      "name": "box",
+      "gfx_site": "0x025B0604",
+      "xt4_site": "0x024D19BC",
+      "target": "gfx_af3_native_box",
+      "stock_bytes": "4effffeb",
+      "optional": false
+    },
+    {
+      "name": "timer_create",
+      "gfx_site": "0x025B4C88",
+      "xt4_site": "0x024D57E8",
+      "target": "gfx_af3_native_timer_create",
+      "stock_bytes": "a81bb6eb",
+      "optional": false
+    },
+    {
+      "name": "timer_cancel_a",
+      "gfx_site": "0x025B4850",
+      "xt4_site": "0x024D53B0",
+      "target": "gfx_af3_native_timer_cancel",
+      "stock_bytes": "521db6eb",
+      "optional": false
+    },
+    {
+      "name": "timer_cancel_b",
+      "gfx_site": "0x025B4910",
+      "xt4_site": "0x024D5470",
+      "target": "gfx_af3_native_timer_cancel",
+      "stock_bytes": "221db6eb",
+      "optional": false
+    },
+    {
+      "name": "timer_cancel_c",
+      "gfx_site": "0x025B4CB4",
+      "xt4_site": "0x024D5814",
+      "target": "gfx_af3_native_timer_cancel",
+      "stock_bytes": "391cb6eb",
+      "optional": false
+    },
+    {
+      "name": "eye_resample",
+      "gfx_site": "0x025A779C",
+      "xt4_site": "0x024C8864",
+      "target": "gfx_eye_resample",
+      "stock_bytes": "48ffffeb",
+      "optional": false
+    },
+    {
+      "name": "eye_select",
+      "gfx_site": "0x025A7858",
+      "xt4_site": "0x024C8920",
+      "target": "gfx_eye_select",
+      "stock_bytes": "5bf9ffeb",
+      "optional": false
+    },
+    {
+      "name": "fourth",
+      "gfx_site": "0x025B4AE4",
+      "xt4_site": "0x024D5644",
+      "target": "gfx_af3_native_fourth",
+      "stock_bytes": "bfdcffeb",
+      "optional": true,
+      "note": "Only installed when gfx_af3_native_fourth exists (GFX_AF3_FOURTH enabled)."
+    }
+  ],
+  "fixed_patches": [
+    {
+      "name": "eye_window_count",
+      "gfx_site": "0x025A796C",
+      "xt4_site": "0x024C8A34",
+      "stock_bytes": "2830a0e3",
+      "patched_bytes": "2430a0e3",
+      "note": "40 -> 36 eye search windows; paired with gfx_native_eye_missing_retry."
+    }
+  ]
+}

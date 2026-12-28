@@ -1,4 +1,6 @@
-M2 offline test (2026-12-28) — no camera involved
+Historical early M2 offline test (2026-12-28) — no camera involved
+NOTE: this snapshot used the abandoned provisional BSS 0x4930000 and predates the
+current builder/hook installation. See m2-hooks-image.txt for the current output.
 Base pair: Kailujiang/X-T4-SDboot v1.0 release assets (not redistributed in repo)
   base ffinit.bin: 43112 bytes, sha256 437e7555362a4493adbad21f1d87ecbe6a0cdb11b556f755d0c0392f6a08989b
   base ffboot.bin: 70504448 bytes, sha256 9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163

@@ -7,3 +7,4 @@ PY=${PY:-/tmp/xt4-venv/bin/python}
 [ -x "$PY" ] || PY=python3
 "$PY" "$ROOT/tools/verify_elf.py"
 "$PY" "$ROOT/tools/emulate_geometry.py"
+"$PY" "$ROOT/tools/verify_xt4_hooks.py"

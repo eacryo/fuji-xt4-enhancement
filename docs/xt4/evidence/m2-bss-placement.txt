@@ -1,0 +1,13 @@
+M2 BSS placement check (offline, 2026-12-28) — no camera involved
+Chosen ranges:
+  AF BSS:       0x00B00000..0x00C8F195 (0x18f195 bytes)
+  eye-flow BSS: 0x00C90000..0x00C90898 (0x898 bytes)
+Base ffboot bytes in both ranges: all zero (checked by tools/build_xt4_image.py and independent verifier).
+Openfugaku/FujiMod X-T4 fixed reservations (catalog/firmware/xt4/2.12/memory-reservations.generated.json):
+  language_data  : 0x008A0000..0x008E0000 (0x40000)
+  language_fonts : 0x008E0000..0x00A40000 (0x160000)
+  font_resources : 0x009A0000..0x00B00000 (0x160000)
+Static scan of stock X-T4 sec0..sec3 (Capstone, skipdata; PC-relative literal reads and movw/movt pairs):
+  - no movw/movt address construction targeting 0x00B00000..0x00C90000 found;
+  - only a handful of non-address-looking data words fall numerically in the range (e.g. 0x00c032de, 0x00c200c1).
+Unresolved: runtime stock heap/DMA/framebuffer use of the candidate range is not verified; emulator/hardware validation is required.

@@ -7,7 +7,7 @@
 ## 进度
 
 - **M1 已完成（离线）**：X-T4 2.12 地址映射与模块适配；ARM 模块构建通过；ELF 地址检查与 Unicorn 几何模拟通过。见 [README-XT4.md](README-XT4.md)。
-- **M2 进行中**：已确认 X-T4 SD 启动包 `ffinit.bin`/`ffboot.bin` 格式并实现离线 ffboot 补丁工具；已定位 GFX100S v34 的功能钩子站点并映射到 X-T4；功能钩子桩、BSS 落点和打包验证尚未完成。见 [docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)。
+- **M2 进行中（离线）**：已实现 X-T4 SD 镜像构建器、10 个 AF/眼搜索 trampoline、8 个必需直接 `BL` 和 1 个眼工作窗补丁；Unicorn 钩子包装器自检通过；BSS 候选已移入 ffboot 镜像零区。运行时/模拟器验证、眼排序模型与 X-T4 检测参数标定尚未完成。见 [docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)。
 
 ## 快速入口
 
@@ -21,11 +21,12 @@
 
 ```sh
 sh build_arm.sh
-./tools/run_checks.sh
+sh tools/run_checks.sh
+python3 tools/build_xt4_image.py --help
 python3 tools/patch_ffboot.py --help
 ```
 
-需要 ARM LLVM 工具链（`clang --target=armv7-none-eabi` 与 `ld.lld`）；`run_checks.sh` 的检查步骤另需 Python 的 `capstone` 与 `unicorn`。`patch_ffboot.py` 需要用户自行提供 X-T4-SDboot v1.0 格式的 `ffinit.bin`/`ffboot.bin`，仓库不附带固件二进制。
+需要 ARM LLVM 工具链（`clang --target=armv7-none-eabi` 与 `ld.lld`）；`run_checks.sh` 的检查步骤另需 Python 的 `capstone` 与 `unicorn`。镜像构建需要用户自行提供 X-T4-SDboot v1.0 格式的 `ffinit.bin`/`ffboot.bin`，仓库不附带固件二进制；当前产物仍为实验性，不能放进相机。
 
 ## 许可
 

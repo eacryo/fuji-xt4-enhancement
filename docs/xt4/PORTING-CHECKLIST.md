@@ -126,43 +126,48 @@
 
 对齐代码中出现的 ID 映射：`0x91→0x8C`、`0x97→0x8F`（同批还有 `0x90→0x8B`、`0x95→0x8D`、`0x96→0x8E`、`0x9A→0x94`、`0x9E→0x95`）。所以 `context_lock`/`context_unlock` 中不能继续用 0x91/0x97，需用 X-T4 对应的 0x8C/0x8F。
 
-## 6. 代码钩子点映射（GFX100S eye 模块 → X-T4）
+## 6. 代码钩子点映射（GFX100S 2.12 基线 → X-T4）
 
-GFX100S 的 eye 模块（`assets/modules/eye.json`）在这些地址写跳板/补丁。对应 X-T4 地址：
+> **更正：** 最终 GFX100S v34 使用 **GFX100S 2.12 应用层 + 2.13 启动区**。此前基于 GFX2.13 `eye.json` 的站点表（包括 0x025A78C0/0x025A797C/0x025A7A90 等 GFX 站点和由它们得到的部分 X-T4 地址）已作废并从映射文件中删除。下面只列当前已实现、且经过 GFX2.12 stock 对照的功能接点。
 
-| GFX100S | X-T4 | 备注 |
-|---:|---:|---|
-| 0x012019EC | 0x011CA3BC | app 区 |
-| 0x0254A600 | 0x02460F44 | fdet 区，trampoline 8B |
-| 0x025A1754 | 0x024C26F8 | |
-| 0x025A180C | 0x024C27B0 | |
-| 0x025A202C | 0x024C2FD0 | 经对齐调用点确认 |
-| 0x025A78C0 | 0x024C8864 | 3 字节补丁 |
-| 0x025A797C | 0x024C8920 | 3 字节补丁 |
-| 0x025A7A4C | 0x024C89F0 | 同时是函数入口 |
-| 0x025A7A90 | 0x024C8A34 | 1 字节补丁 |
-| 0x025A7B34 | 0x024C8AD8 | |
-| 0x025A7B98 | 0x024C8B3C | |
-| 0x025A7C90 | 0x024C8C34 | |
-| 0x025A8C30 | 0x024C9BD4 | |
-| 0x025A8E3C | 0x024C9DE0 | |
-| 0x025A8E94 | 0x024C9E38 | |
-| 0x025A9098 | 0x024CA03C | |
-| 0x025A9E54 | 0x024CADF8 | |
-| 0x025A9F0C | 0x024CAEB0 | |
-| 0x025A9F7C | 0x024CAF20 | |
-| 0x025AB959 | 0x024CC8ED | GFX 侧函数起点 0x25AB958，首字节 0x04 已匹配，记录从 +1 写 7 字节；X-T4 函数起点 0x24CC8EC，同样从 +1 写 |
-| 0x025B3CA4 | 0x024D46E4 | |
-| 0x025B3DC0 | 0x024D4800 | |
-| 0x025B4594 | 0x024D4FD4 | |
-| 0x025B4E8C | 0x024D58CC | 注意 X-T4 改写 `mov r5,#1; strb r5,[r4,#0xd]`，GFX 是 r3；跳板返回代码不能照搬寄存器 |
-| 0x025B5004 | 0x024D5A4C | |
-| 0x025B5060 | 0x024D5AA8 | |
-| 0x025B5118 | 0x024D5B60 | |
+完整的机器可读版本在 `docs/xt4/mappings.json` 的 `hook_sites_gfx100s_to_xt4`；构建器读取的字节级清单在 `configs/xt4-2.12-hooks.json`。
 
-> **M2 更正/补充：** 上表来自 GFX100S `eye.json` 的 26 个 site。进一步分析（见 `docs/xt4/M2-FINDINGS.md`）表明其中 **23 个 8 字节跳板是诊断/日志包装器**（跳到 0x896xxx/0x897xxx 的事件桩，再调用 0x88AFE0 事件分发器），不是 AF 逻辑钩子；只有 3 个小补丁是眼搜索逻辑（`0x025A78C0` BL→`gfx_eye_resample`、`0x025A797C` BL→`gfx_eye_select`、`0x025A7A90` 把窗口数 0x28 改为 0x24）。真正的功能钩子（调用 `gfx_af3_native_*`、执行被覆盖的原指令并返回）位于 GFX100S 的 v25 `baseline-edits.json.gz` 和 v34 `layout.json` edits 中（桩在 0x894xxx 一带），尚未移植到 X-T4。所以上表的 26 个映射只覆盖完整钩子层的一部分。
+### 6.1 Trampoline 钩子（10 个）
 
-未被映射的 GFX 记录 `0x04905000`（24 B，写入 `"C:\\AF000001.LOG"`）是 GFX 扩展自己的日志路径缓冲，不是函数钩子；X-T4 需要另行处理（或第一版关闭 SD 日志）。
+| 钩子 | GFX2.12 stock | X-T4 stock | X-T4 stub | 目标 | 参数 |
+|---|---:|---:|---:|---|---|
+| phase | 0x025A9D54 | 0x024CAE1C | 0x00894CC0 | `gfx_af3_native_phase` | - |
+| observe | 0x025B3B1C | 0x024D467C | 0x00894DC0 | `gfx_af3_native_observe` | - |
+| filter | 0x025B3CFC | 0x024D485C | 0x00894C00 | `gfx_af3_native_filter` | r7→r0 |
+| map_eye_descriptor | 0x025B3D64 | 0x024D48C4 | 0x00894E00 | `gfx_af3_native_map_eye_descriptor` | r4→r0 |
+| map_face | 0x025B3F1C | 0x024D4A7C | 0x00894D40 | `gfx_af3_native_map_face` | r4→r0 |
+| cancelled | 0x025B48AC | 0x024D540C | 0x00894D80 | `gfx_af3_native_cancelled` | - |
+| complete | 0x025B4C14 | 0x024D5774 | 0x00894D00 | `gfx_af3_native_complete` | - |
+| accept | 0x025B4F48 | 0x024D5AB0 | 0x00894C40 | `gfx_af3_native_accept` | r5→r0 |
+| prepare | 0x025B4FC8 | 0x024D5B30 | 0x00894C80 | `gfx_af3_native_prepare` | r4→r0 |
+| eye_missing_retry | 0x025A7A10 | 0x024C8AD8 | 0x00898400 | `gfx_native_eye_missing_retry` | 6 参数自定义模板 |
+
+### 6.2 直接 `BL` 钩子（9 个，`fourth` 可选）
+
+| 钩子 | GFX2.12 stock | X-T4 stock | 目标 | 说明 |
+|---|---:|---:|---|---|
+| init | 0x025B4D64 | 0x024D58C4 | `gfx_af3_native_init` | 内部再调用原厂 init 0x024CB33C |
+| box | 0x025B0604 | 0x024D19BC | `gfx_af3_native_box` | |
+| timer_create | 0x025B4C88 | 0x024D57E8 | `gfx_af3_native_timer_create` | |
+| timer_cancel_a | 0x025B4850 | 0x024D53B0 | `gfx_af3_native_timer_cancel` | |
+| timer_cancel_b | 0x025B4910 | 0x024D5470 | `gfx_af3_native_timer_cancel` | |
+| timer_cancel_c | 0x025B4CB4 | 0x024D5814 | `gfx_af3_native_timer_cancel` | |
+| eye_resample | 0x025A779C | 0x024C8864 | `gfx_eye_resample` | |
+| eye_select | 0x025A7858 | 0x024C8920 | `gfx_eye_select` | 当前排序模型为空，退化到原厂选择 |
+| fourth | 0x025B4AE4 | 0x024D5644 | `gfx_af3_native_fourth` | `GFX_AF3_FOURTH` 关闭时跳过 |
+
+### 6.3 固定补丁（1 个）
+
+| 名称 | GFX2.12 stock | X-T4 stock | 修改 |
+|---|---:|---:|---|
+| eye_window_count | 0x025A796C | 0x024C8A34 | `mov r3,#0x28` → `mov r3,#0x24`（40→36 窗） |
+
+`eye.json` 中其余事件/诊断包装器（0x896xxx/0x897xxx + 事件分发器 0x88AFE0）以及日志路径缓冲 `0x04905000` 未移植；本实验版关闭 `GFX_AF3_LOG_EMIT`。
 
 ## 7. 尚未确定 / 下一步验证项
 
@@ -179,19 +184,26 @@ GFX100S 的 eye 模块（`assets/modules/eye.json`）在这些地址写跳板/�
 
 线索：GFX100S 与 X-T4 都引用了同一高地址 `0x049109E6`（GFX `0x17FA754`、X-T4 `0x1723E2C` 的 ldr 字面量），说明 XP4 的高地址共享内存布局可能一致——但这不足以证明上述 6 个地址可直接复用。
 
-**降低风险的策略**：第一版先关闭 `GFX_AF3_FOURTH`（第四窗需要 EYE_RING/CURSOR/BEGIN/END 和 REQUEST_ID）并把 `GFX_AF3_LOG_EMIT` 做成空桩/替换为 X-T4 自己的日志；这样核心的 AF 三窗补搜、眼搜索提速/缺眼补搜不依赖这些高地址。第四窗与日志等功能等验证后再加。`GFX_AF3_DATA_ADDRESS`（`0x04930000`）只是 GFX 构建时给 `.bss` 选的位置，也要为 X-T4 重新选并确认空闲（GFX 用了 2 MB）。
+**风险策略**：当前构建关闭 `GFX_AF3_FOURTH`（第四窗需要 EYE_RING/CURSOR/BEGIN/END 和 REQUEST_ID）并关闭日志，因此核心 AF 三窗补搜、眼搜索重采样/选择/缺眼补搜不依赖这些高地址。第四窗与日志等验证后再加；`GFX_AF3_DATA_ADDRESS` 的 GFX 值不再用于 X-T4 BSS。
 
 ### 7.2 注入代码与数据落点
 
-GFX 扩展的布局是 `.text` @ `0x890000`、`.eye4` @ `0x897200`、`.bss` @ `0x4930000`。这些是 GFX 构建者的选择，不是原厂地址，不能默认 X-T4 可用。X-T4 的等价代码/数据落点需在模拟器（Fujimod 的 X-T4 模拟支持仍在进行）或通过内存图确认。`0x890000..0x8E0000` 和 `0x4930000..` 在 X-T4 静态镜像中没有直接引用，但运行期是否被堆/缓存/DSP 占用未知。
+GFX 的 `.text @ 0x890000`、`.eye4 @ 0x897200`、`.bss @ 0x4930000` 是 GFX 构建者的选择，不能直接照搬。X-T4 当前候选：
+
+- AF `.text @ 0x890000`，AF/眼搜索 trampoline 槽位 `0x894C00..0x894E80`；
+- `gfx_native_eye_missing_retry @ 0x898000`，hook stub `@ 0x898400`；
+- `gfx_eye_flow @ 0x899000`；
+- AF `.bss @ 0x00B00000..0x00C8F195`，眼模块 `.bss @ 0x00C90000..0x00C90898`；两者都在 Kailujiang v1.0 ffboot 镜像内，base 字节全 0，并被构建器检查。
+
+新 BSS 候选避开了 openfugaku-tools 给出的 X-T4 固定预留：`language_data` `0x008A0000..0x008E0000`、`language_fonts` `0x008E0000..0x00A40000`、`font_resources` `0x009A0000..0x00B00000`；对 sec0..sec3 的静态扫描未发现指向候选 BSS 的 `movw/movt` 构造（只有少量数据字数值落入区间）。但运行期堆/DMA 是否动态占用仍需模拟器或真机验证。
 
 ### 7.3 构建与打包链路
 
-- `xt4-212-patcher` 只有固定成品 delta，不提供通用“改代码 → 重压缩 FFLZ → 7 段校验 → 生成镜像”的工具；需要基于 `gfx100s-firmware` 的 `gfx_sd` 思路为 X-T4 编写构建器/重压缩器，或取得上游的 X-T4 构建工具。
-- `X-T4-SDboot` 只有 README + 发行包，没有构建源码；A 方案是联系作者/上游取得 SD 打包工具；B 方案是从 `xt4-212-patcher` 的镜像出发先做刷机实验（风险高，不推荐）、或自己补 SD cold boot 布局。
-- 26 个钩子点的原指令、跳板、返回代码都要按 X-T4 重新生成；目前只确认了地址和钩子类型，尚未生成补丁字节。
+- `xt4-212-patcher` 只有固定成品 delta；本分支已实现基于 Kailujiang v1.0 `ffinit.bin`/`ffboot.bin` 原始 RAM 镜像的离线构建链路。
+- `X-T4-SDboot` 没有构建源码；当前使用其 release 的 base 对，构建器为 `tools/build_xt4_image.py`（低层工具 `tools/patch_ffboot.py`），会生成 `ffboot.bin`/`ffinit.bin` 和 `build-report.json`。
+- 功能钩子已由构建器按 X-T4 原厂字节重新生成：10 个 trampoline、8 个必需直接 `BL`、1 个固定补丁；可选 `fourth` 在 `GFX_AF3_FOURTH` 开启并存在符号时才安装。
 
-M2 补充：已分析 X-T4-SDboot v1.0 的 `ffinit.bin`/`ffboot.bin`。`ffboot.bin`（70,504,448 B）是从地址 0 开始的原始 RAM 镜像，四个 X-T4 2.12 解码段在各自加载地址逐字节吻合；`ffinit.bin` 的 `+0x4784/+0x4788/+0x478C` 分别存 ffboot 长度、CRC32 和 64 KiB 对齐跨度（normal 版会校验 CRC，fastboot 版跳过校验调用）。`tools/patch_ffboot.py` 可把 ELF 的 PT_LOAD 内容写入用户提供的 ffboot 并重算 ffinit CRC；但当前模块 `.bss`（0x4930000..0x4ABF195）**在 ffboot 镜像范围（0..0x433D000）之外**，loader 不会清零它，仍是未解决的风险。
+M2 补充：`ffboot.bin`（70,504,448 B）是从地址 0 开始的原始 RAM 镜像，四个 X-T4 2.12 解码段在各自加载地址逐字节吻合；`ffinit.bin` 的 `+0x4784/+0x4788/+0x478C` 分别存 ffboot 长度、CRC32 和 64 KiB 对齐跨度（normal 版校验 CRC，fastboot 版跳过校验调用）。当前 BSS 已移入 ffboot 镜像的零区，不再使用 0x4930000；loader 无需因为 BSS 清零而额外处理，但运行时该区是否被抢占仍未验证。
 
 ### 7.4 参数标定
 
@@ -223,27 +235,29 @@ M2 补充：已分析 X-T4-SDboot v1.0 的 `ffinit.bin`/`ffboot.bin`。`ffboot.b
 
 X-T4 原厂固件自身也含有日志设施线索：ThreadX 内核段带 `syslog Ver 2.3`，sec0/sec1 里有 `XLOG_LOG_WRITE_START/COMPLETE`、`BLOG_WRITE_CARD`、`BLOG_SMALL_WRITE_CARD`、`TSK_LOG`、`UI_LOG_RECORD_*`、`UILIB_SUB_SCR_CAMERA_LOG_TRANSFER` 等相机日志/传输相关字符串。但这些属于原厂内部日志系统，没有公开的接口和格式；要把我们的 AF 事件接进去需要额外逆向其 ABI 与落盘/传输流程，成本高于直接移植已开源的 SD 日志器。现有第三方 X-T4 固件也没有利用它们。
 
-## 8. 建议的下一步（M1，仍不碰相机）
+## 8. 下一步（先离线/模拟器，仍不碰机内闪存）
 
-1. 复制 `fuji-xp4-face` 源码到 X-T4 分支，建立 `configs/xt4-2.12-runtime.json`（按第 4–5 节替换地址/常量/互斥量 ID；先不定义 `GFX_AF3_FOURTH`）。
-2. 改写 `gfx_af3_native_area()` 的字段偏移与默认表地址；将 trace 改为空实现或 X-T4 适配版本。
-3. 选择并验证 X-T4 的 `.text`/`.bss` 落点；把 26 个钩子点生成 X-T4 原字节校验与跳板计划。
-4. 用 QEMU/Unicorn 或本地模拟器跑离线函数级测试（先验证地址映射后的函数调用、几何计算、眼搜索的 ARM 代码）。
-5. 构建 X-T4 改版镜像，先用 SD 冷启动/双启动路径验证，不动机内 flash；确认可恢复后再做单模块真机测试。
+1. 用 X-T4 模拟器或可用的运行环境验证构建器产物的启动、代码/BSS 区不被原厂堆/DMA 覆盖，以及所有钩子在真实调度路径中的行为；验证前不要上真机。
+2. 标定 X-T4 的检测模型/阈值/YYUV 布局，并训练/嵌入 `gfx_eye_rank_model`；当前眼排序模型为空，`gfx_eye_select` 只走原厂选择逻辑。
+3. 再考虑打开 `GFX_AF3_FOURTH`、接入 SD 日志器和诊断包装器；相关高地址和日志接口仍需验证。
+4. 在模拟器通过后，才用可牺牲 SD 卡做冷启动测试（`Fn1 + 后拨轮`），只走 SD cold boot，不写机内 flash；做 AF-S/AF-C、人脸/人眼、低光、连拍、录像、误检、发热等对比。
 
 ## 9. 风险与许可提醒
 
 - 富士官方已警告第三方改版固件可能导致照片/视频损坏、故障、永久损坏并影响保修；刷机前需准备恢复路径（SD 卡冷启动优先）。
 - `fuji-xp4-face`、`gfx100s-firmware` 是 GPL-2.0-only；`xt4-212-patcher` 无 LICENSE（默认保留所有权利）；`X-T4-SDboot` 是 MIT。公开分发衍生固件/工具需分别处理许可与授权。
-- 本文的映射结果来自静态分析与离线对照，**尚未在 X-T4 真机上运行**；在真机验证前不要将其当作可刷成品。
+- 本文的映射结果来自静态分析与离线对照；当前功能钩子安装器和实验镜像**尚未在 X-T4 模拟器或真机上验证**，BSS 候选区也可能被原厂运行期结构占用。在验证前不要将其当作可刷成品。
 
 ## 10. 证据文件
 
 - `docs/xt4/mappings.json`：本清单所有地址/偏移映射的机器可读版本。
 - `docs/xt4/evidence/decode.log`：X-T4 2.12 解码记录。
 - `docs/xt4/evidence/alignment_report.txt`：GFX100S ↔ X-T4 反汇编对齐导出的地址/字面量/常量差异（部分）。
+- `configs/xt4-2.12-hooks.json`：当前已实现钩子的字节级清单。
+- `docs/xt4/evidence/m2-hooks-image.txt`：当前构建器、模块和全部钩子的离线测试记录。
+- `docs/xt4/evidence/m2-checks.log`：`tools/run_checks.sh` 完整输出。
+- `docs/xt4/evidence/m2-bss-placement.txt`：BSS 候选区、开放预留和静态扫描结果。
 - `docs/xt4/evidence/map_refs_out.txt`：数据地址引用映射与交叉验证输出。
-- `docs/xt4/evidence/hook_map.json`：GFX100S eye 模块钩子地址到 X-T4 的自动映射结果（含 3 个未自动命中的手工修正说明见正文）。
 - 本地分析工作目录（临时）：`/tmp/xt4-analysis`（含解码产物、GFX100S RAM 视图和映射脚本）。
 
 ## 11. M1 离线编译结果（2026-12-28）
@@ -254,19 +268,19 @@ X-T4 原厂固件自身也含有日志设施线索：ThreadX 内核段带 `syslo
 - 按第 4–5 节替换了所有函数/数据/上下文范围地址、AF 几何字段偏移和互斥量 ID；第一版未定义 `GFX_AF3_FOURTH`，未定义 `GFX_AF3_LOG_EMIT`（`trace` 在无日志时是编译期空操作，不读取未验证的高地址）。
 - LLVM 23.1.8 + `ld.lld` 离线编译成功。`build/af3.elf`：
   - `.text` @ `0x890000`，大小 `0x3e30`（15,920 B），入口 `gfx_af3_native_init` @ `0x891928`；
-  - `.bss` @ `0x4930000`，大小 `0x18f195`（1,634,709 B）；
+  - `.bss` @ `0x00B00000`，大小 `0x18f195`（1,634,709 B）；这是 M2 阶段为 X-T4 选定的候选（M1 曾暂用 0x4930000，已废弃）；
   - 无未定义符号；地址/尺寸在 `docs/xt4/evidence/m1-build-size.txt`。
-  - 注意：`0x890000` / `0x4930000` 仍是暂定落点，尚未在 X-T4 上验证。
+  - 注意：`0x890000` / `0x00B00000` 仍是候选落点，尚未在 X-T4 上验证。
 - `tools/verify_elf.py`：编译产物中没有残留任何 GFX100S 映射地址，新映射函数/数据地址存在 → PASS。
 - `tools/emulate_geometry.py`：用 Unicorn 构造 X-T4 输入结构（`0x01AF2808`）、默认表（`0x024D6A8C`）和几何 helper 桩，执行编译后的 `gfx_af3_native_area()`；捕获的 28 字节描述符与 X-T4 字段偏移（`0x59C/0x70/0x6A/0x9F/0xAD/0x9B/0x9C/0x9D/0x9E`）逐字节一致，结果回传也正确 → PASS。日志在 `docs/xt4/evidence/m1-checks.log`。
-- 眼搜索模块 `native_eye_flow.c` / `native_eye_window36.c` 也已按映射编译成 ARM 目标文件（`build/native_eye_flow.o`、`build/native_eye_window36.o`），地址检查通过。
+- 眼搜索模块 `native_eye_flow.c` / `native_eye_window36.c` 已按映射编译并链接（`build/eye_flow.elf @ 0x899000`、`build/eye_window36.elf @ 0x898000`），M2 已安装对应钩子。
 - SD 日志器 `native_sd_diagnostic.c` 已按第 7.5 节的 X-T4 文件 API / 任务 API 映射并单独编译成 `build/native_sd_diagnostic.o`（`.text` 2,769 B、`.bss` 34,960 B）。`gfx_sd_log_heap()` 暂为空实现（X-T4 堆头与锁号未映射）。日志器尚未链接、尚未接入初始化/写卡流程。
 - 一键复现：`tools/run_checks.sh`（构建 + ELF 地址检查 + 几何模拟器测试）。
 
-M1 之后仍未完成的关键项：
+M2 之后仍未完成的关键项：
 
-1. X-T4 的 `.text`/`.bss` 安全落点（`0x890000`/`0x4930000` 仅为候选，需用模拟器或真机内存图确认）。
-2. 26 个钩子点的 X-T4 跳板/被覆盖原指令/返回路径，以及 X-T4 的 FFLZ 重压缩和 SD 冷启动镜像打包工具（`xt4-212-patcher` 只有固定 delta；`X-T4-SDboot` 没有公开构建源码）。
+1. X-T4 的 `.text`/`.bss` 运行时安全性（`0x890000` 代码、`0x00B00000` AF BSS 和 `0x00C90000` 眼模块 BSS 为候选，需用模拟器或真机内存图确认不被堆/DMA 覆盖）。
+2. 钩子运行期验证：10 个 trampoline、8 个必需直接 `BL`、1 个固定补丁已由 `tools/build_xt4_image.py` 生成并通过 Unicorn 包装器自检，但尚未在真实调度路径验证；可选 `fourth`、诊断包装器和 SD 日志器尚未接入。
 3. 运行期高地址（EYE_RING/CURSOR/BEGIN/END、REQUEST_ID）——决定第四窗能否启用。
 4. 检测模型/阈值/YYUV 输入平面按 X-T4 重新标定（当前算法参数仍继承 GFX100S 适配；`gfx100s-2.13.json` 等配置不能直接用于 X-T4）。
 5. SD 日志器运行时验证：任务 ID 201 是否空闲、X-T4 的 SD 卷号/盘符、文件写/seek 返回码、写卡任务栈和事件环的 RAM 落点，以及 `gfx_sd_log_init()` 的调用点。

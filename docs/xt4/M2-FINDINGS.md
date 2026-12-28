@@ -1,144 +1,127 @@
-# M2 findings: X-T4 SD-boot image and hook layers (2026-12-28)
+# M2 发现：X-T4 SD 启动镜像与 AF/眼搜索钩子层（2026-12-28）
 
-Status: offline analysis only. No image produced here has been placed on a camera.
+状态：仅离线分析与构建；没有把任何产物放进相机或写入机内闪存。
 
-## 1. X-T4-SDboot v1.0 (Kailujiang) image format
+## 1. X-T4-SDboot v1.0（Kailujiang）镜像格式
 
-Release assets inspected (not redistributed in this repository):
+检查的是公开 release 资产（本仓库不附带固件二进制）：
 
-- `ffinit.bin`: 43,112 bytes (`0xA868`), SHA-256 `437e7555...098989b`
-- `ffboot.bin`: 70,504,448 bytes (`0x433D000`), SHA-256 `9d1ef1e8...5203163`
-- Fastboot variant differs only in `ffinit.bin` bytes at `0x42C8..0x42CB`
-  (normal: `BL` to a CRC routine; fastboot: a load that skips it). `ffboot.bin` is identical.
+- `ffinit.bin`：43,112 字节（`0xA868`），SHA-256 `437e7555...098989b`
+- `ffboot.bin`：70,504,448 字节（`0x433D000`），SHA-256 `9d1ef1e8...5203163`
+- fastboot 版只改 `ffinit.bin` 的 `0x42C8..0x42CB`（normal 是校验 CRC 的 `BL`，fastboot 跳过）；两个版本的 `ffboot.bin` 相同。
 
-`ffboot.bin` is a raw RAM image addressed from `0x00000000` (first bytes are ARM vectors
-`18 f0 9f e5 ...`). It contains, byte-for-byte at their X-T4 load addresses, the official
-X-T4 2.12 decoded FFLZ sections:
+`ffboot.bin` 是从 `0x00000000` 开始寻址的原始 RAM 镜像。X-T4 2.12 官方固件的 4 个 FFLZ 段在各自加载地址逐字节吻合：
 
-| Section | Load address | Match in ffboot |
+| 段 | 加载地址 | ffboot 中匹配 |
 |---|---:|---|
-| sec0 | `0x01021000` | exact at `0x01021000` |
-| sec1 | `0x01E0F000` | exact at `0x01E0F000` |
-| sec2 | `0x03979000` | exact at `0x03979000` |
-| sec3 | `0x001E0000` | exact at `0x001E0000` |
+| sec0 | `0x01021000` | 精确匹配 |
+| sec1 | `0x01E0F000` | 精确匹配 |
+| sec2 | `0x03979000` | 精确匹配 |
+| sec3 | `0x001E0000` | 精确匹配 |
 
-`ffinit.bin` embeds the ffboot identity in little-endian u32 fields:
+`ffinit.bin` 的 little-endian u32 字段：
 
-| ffinit offset | value in v1.0 | meaning |
+| ffinit 偏移 | v1.0 值 | 含义 |
 |---:|---:|---|
-| `0x4784` | `0x0433D000` | ffboot byte length |
-| `0x4788` | `0xA67E3D98` | CRC32 of ffboot (matches `zlib.crc32`) |
-| `0x478C` | `0x04340000` | ffboot length rounded up to 64 KiB |
+| `0x4784` | `0x0433D000` | ffboot 字节长度 |
+| `0x4788` | `0xA67E3D98` | ffboot 的 CRC32（与 `zlib.crc32` 一致） |
+| `0x478C` | `0x04340000` | ffboot 长度按 64 KiB 对齐 |
 
-The normal loader computes the ffboot CRC and compares it with `[ffinit+0x4788]`; the
-fastboot variant replaces that call with a load so the comparison always succeeds.
-To use a modified ffboot with the normal loader, update the length/CRC fields; with the
-fastboot loader the CRC check is skipped (updating the field is still harmless).
+normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 ffboot 后，使用 normal loader 必须更新 `+0x4788`。
 
-### Offline patcher
+### 1.1 离线镜像工具
 
-`tools/patch_ffboot.py` writes PT_LOAD file segments from an ELF32 ARM module into a
-caller-supplied base ffboot and updates the CRC at `ffinit+0x4788` after checking that the
-base ffinit's length/CRC/span fields match the base ffboot. It refuses non-ELF input,
-mismatched bases and accidental overwrites of non-zero bytes (unless `--force`).
+- `tools/patch_ffboot.py`：低层工具，只把 ELF 的 PT_LOAD 文件段写入调用者提供的 base ffboot，并更新 `ffinit+0x4788`；会拒绝 base 头不匹配、非 ELF 和覆盖非零字节。
+- `tools/build_xt4_image.py`：当前构建器。加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，校验 base 头、每个原厂站点字节、stub 空槽和 BSS 零字节，然后安装功能钩子、更新 CRC，并写出 `build-report.json`。
+- `tools/verify_xt4_hooks.py`：合成 stock 镜像自检：验证每个 trampoline/直接 `BL`/固定补丁的编码和原指令；用 Unicorn 执行每个 trampoline 包装器，检查参数、寄存器/APSR 恢复和返回边界。
 
-Tested against the Kailujiang v1.0 base + current `build/af3.elf` (2026-12-28):
+### 1.2 模块落点与 BSS（候选，仍待运行时验证）
 
-- copied `.text` (`0x890000`, `0x3e30` bytes) into the zero gap in ffboot and verified the
-  bytes match the ELF;
-- ffinit changed only at `0x4788..0x478B` (new CRC32 `0x28c5b44d`);
-- no camera use. See `docs/xt4/evidence/m2-ffboot-patch.txt`.
+- AF 模块 `.text @ 0x890000`，大小 `0x3e30`；功能 trampoline 槽位在 `0x894C00..0x894E80`。
+- 眼缺失重试函数 `gfx_native_eye_missing_retry @ 0x898000`（大小 `0x1aa`），其 hook stub 在 `0x898400`（0x80 槽位）。
+- 眼重采样/选择模块 `gfx_eye_resample @ 0x899000`（大小 `0x65c`，`gfx_eye_select` 实际地址 `0x899364`）。
+- AF `.bss @ 0x00B00000`（`0x18f195` 字节），眼模块 `.bss @ 0x00C90000`（`0x898` 字节）。
 
-**Open placement issue:** `.bss` is provisionally at `0x4930000..0x4ABF195`, which is
-**outside** the 70.5 MB ffboot image (`0x0000000..0x433D000`). The patcher warns that the
-loader does not zero this BSS. `0x890000` code is inside a zero gap of the image (no
-existing code overwritten), but runtime use of both ranges on X-T4 is still unverified.
-Do not treat the generated pair as boot-ready.
+旧的 GFX100S 候选 `.bss @ 0x4930000` 在 X-T4 ffboot（`0x0000000..0x433D000`）之外，loader 不会清零，因此已放弃。新候选位于 ffboot 镜像内部，构建器确认基镜像这两段全为 0；它们也避开了 FujiMod/openfugaku-tools 列出的 X-T4 固定预留：
 
-## 2. Hook architecture in gfx100s-firmware v34
+- `language_data`：`0x008A0000..0x008E0000`
+- `language_fonts`：`0x008E0000..0x00A40000`
+- `font_resources`：`0x009A0000..0x00B00000`
 
-There are two distinct hook layers in the GFX100S adaptation, and the 26 `eye.json` sites
-are not the whole AF layer:
+对 X-T4 sec0..sec3 的静态扫描没有发现指向 `0x00B00000..0x00C90000` 的 `movw/movt` 地址构造；只有少量落在该数值范围内的数据字（看起来不是 RAM 指针）。**但运行期堆/DMA 是否动态占用该区仍未证实**，必须在模拟器或真机上验证后才能称可用。
 
-1. **Diagnostic + eye-logic layer** (`assets/modules/eye.json` + `eye.bin`):
-   - 23 of the 26 records are 8-byte `ldr pc,[pc,#-4]` trampolines to stubs
-     `0x896000..0x897600`. Every one of those stubs saves all registers/APSR, passes an
-     event number + saved register frame to `0x88AFE0` (the event/diagnostic dispatcher),
-     restores everything, then executes displaced stock instructions and branches back.
-     They are diagnostics/logging wrappers, not the AF scheduling logic.
-   - 3 records are small in-place eye-logic patches:
-     - `0x025A78C0`: `BL 0x025A75E8` → `BL 0x00899000` (`gfx_eye_resample`);
-     - `0x025A797C`: `BL 0x025A5EF0` → `BL 0x0089939C` (`gfx_eye_select`);
-     - `0x025A7A90`: `mov r3,#0x28` → `#0x24` (40 → 36 search windows).
-   - Their X-T4 site addresses are mapped in `PORTING-CHECKLIST.md` §6
-     (`0x024C8864`, `0x024C8920`, `0x024C8A34` for these three; the diagnostic sites are
-     the remaining 23).
-2. **Functional AF hook layer** (v25 `assets/v25/baseline-edits.json.gz` + v34
-   `assets/v34/layout.json` edits):
-   - The GFX100S baseline contains additional stock patch sites in the fdet/app regions and
-     stub code at `0x894000..0x8941C0`, `0x894C00..0x894E40`, plus the dispatcher/eye
-     logic. The stubs call targets in the GFX100S AF module region, consistent with
-     `gfx_af3_native_accept`, `gfx_af3_native_filter`, `gfx_af3_native_prepare`,
-     `gfx_af3_native_map_eye_descriptor`, `gfx_af3_native_complete` and
-     `gfx_af3_native_timer_create` (a local GFX100S rebuild with a different Clang version
-     places the literal targets inside the corresponding functions; treat the exact
-     stub→symbol mapping as preliminary until rebuilt with the release toolchain).
-   - v34 `layout.json` contains 31 relocations in the compiled AF code / injected stub
-     regions and 29 edits (stub rewrites/stock instruction patches), e.g. edits at
-     `0x894C00..0x894E00` and stock patches at `0x025B...`.
-   - Therefore installing only the mapped `eye.json` sites is **not** enough for the AF
-     port: the functional call sites/stubs (which call our `gfx_af3_native_*` and replace
-     stock calls) still have to be ported to X-T4. That requires mapping the v25 baseline
-     stock patch sites and rewriting the functional stubs with X-T4 target addresses and
-     the matching displaced instructions.
+## 2. GFX100S v34 钩子层与 GFX 2.12 基线更正
 
-### 2.1 Functional hook stock sites (GFX100S v34 → X-T4)
+最终 GFX100S v34 发行镜像使用 **GFX100S 2.12 应用层**（配合 2.13 启动区）。因此功能钩子站点必须从 GFX100S 2.12 stock（`GXUP0004-212.DAT`，SHA-256 `d3919849a5615fb349715c4f0570673eaa8b502d270cb24eabdaf1d9155da58b`）重新映射，不能使用此前基于 2.13 的地址。
 
-The final v34 functional hooks are trampolines at the following stock sites. The GFX100S
-site, the final stub it reaches, and the mapped X-T4 site are:
+此前的 `eye.json` 诊断钩子表和部分功能钩子表基于 GFX2.13，已从 `docs/xt4/mappings.json` 移除；旧的 GFX2.13 站点和 X-T4 目标地址作废。实际 v34 中 3 个眼搜索逻辑补丁位于 GFX2.12 的 `0x025A779C`、`0x025A7858`、`0x025A796C`（不是 2.13 的 `0x025A78C0/...`）。`eye.json` 中其余事件/日志包装器属于诊断层，本实验版未安装；`GFX_AF3_LOG_EMIT` 仍关闭。
 
-| GFX100S stock site | GFX v34 stub | X-T4 stock site |
-|---:|---:|---:|
-| `0x025A9D54` | `0x894CC0` | `0x024CACF8` |
-| `0x025B3B1C` | `0x894DC0` | `0x024D455C` |
-| `0x025B3CFC` | `0x894C00` | `0x024D473C` |
-| `0x025B3D64` | `0x894E00` | `0x024D47A4` |
-| `0x025B3F1C` | `0x894D40` | `0x024D495C` |
-| `0x025B48AC` | `0x894D80` | `0x024D52EC` |
-| `0x025B4C14` | `0x894D00` | `0x024D5654` |
-| `0x025B4F48` | `0x894C40` | `0x024D5990` |
-| `0x025B4FC8` | `0x894C80` | `0x024D5A10` |
+### 2.1 Trampoline 钩子（GFX2.12 stock → X-T4）
 
-X-T4 sites were found by unique normalized instruction-window matches around the site
-(the X-T4 counterparts are in sec1). The GFX stubs are tiny preserve-register/APSR wrappers
-around a call to an AF-module function, followed by the displaced stock instructions and a
-branch back. Mapping each stub to the exact `gfx_af3_native_*` symbol and rewriting the
-stub/displaced instructions for X-T4 is the next implementation step.
+每个站点用 8 字节 `ldr pc,[pc,#-4]` + 字面量跳到 X-T4 stub。stub 保存 r0-r12/lr 和 APSR，调用目标，恢复状态，执行被覆盖的两条原厂指令，再跳回站点 `+8`。stub 的目标符号地址从**本次 X-T4 构建的 ELF** 解析，原指令字节直接取自 base ffboot，因此 X-T4 的互斥量 ID、驱动地址和 `BL` 目标自动正确。
 
-There are also small 1–3-byte in-place branch patches in the v34 layout edits (for example
-at `0x025B4850`, `0x025B4910`, `0x025B4AE4`, `0x025B4C88`, `0x025B4CB4`, `0x025B4D64`,
-`0x025B0604`) which appear to redirect additional calls/branches to these or other stubs.
-They are not resolved yet; decoding them requires the matching GFX100S 2.12/2.13 stock base
-used by the baseline builder.
+| 钩子 | GFX2.12 stock | X-T4 stock | X-T4 stub | 目标符号 | 参数/模板 |
+|---|---:|---:|---:|---|---|
+| phase | `0x025A9D54` | `0x024CAE1C` | `0x00894CC0` | `gfx_af3_native_phase` | - |
+| observe | `0x025B3B1C` | `0x024D467C` | `0x00894DC0` | `gfx_af3_native_observe` | - |
+| filter | `0x025B3CFC` | `0x024D485C` | `0x00894C00` | `gfx_af3_native_filter` | `r7→r0` |
+| map_eye_descriptor | `0x025B3D64` | `0x024D48C4` | `0x00894E00` | `gfx_af3_native_map_eye_descriptor` | `r4→r0` |
+| map_face | `0x025B3F1C` | `0x024D4A7C` | `0x00894D40` | `gfx_af3_native_map_face` | `r4→r0` |
+| cancelled | `0x025B48AC` | `0x024D540C` | `0x00894D80` | `gfx_af3_native_cancelled` | - |
+| complete | `0x025B4C14` | `0x024D5774` | `0x00894D00` | `gfx_af3_native_complete` | - |
+| accept | `0x025B4F48` | `0x024D5AB0` | `0x00894C40` | `gfx_af3_native_accept` | `r5→r0` |
+| prepare | `0x025B4FC8` | `0x024D5B30` | `0x00894C80` | `gfx_af3_native_prepare` | `r4→r0` |
+| eye_missing_retry | `0x025A7A10` | `0x024C8AD8` | `0x00898400` | `gfx_native_eye_missing_retry` | 6 参数自定义模板 |
 
-Some source notes that help the next step:
+`eye_missing_retry` 的 stub 与 GFX v34 一致：保存现场后把 `r6/r8/r5/r7/r4` 和保存的原 `r3` 组装成 6 个参数调用，再恢复现场执行原指令。
 
-- The three small eye-logic patches are independent of the functional AF layer and can be
-  ported first if a minimal eye-search-only build is wanted.
-- The diagnostic wrappers (`0x896xxx` + dispatcher `0x88AFE0`) are optional for the first
-  AF build; they exist for SD logging and snapshot observation. Our runtime compiles
-  `trace()` to a no-op when `GFX_AF3_LOG_EMIT` is undefined.
-- Our adapted module build without `GFX_AF3_FOURTH` is smaller (`0x3e30` text) than the
-  GFX100S v34 layout (`0x4c00` slot), so any functional stub referencing a symbol should be
-  resolved from our own `build/af3.elf` symbol table, not copied from GFX addresses.
+### 2.2 直接 `BL` 钩子（不是 trampoline）
 
-## 3. Next steps
+这些站点把原厂函数调用直接改成对模块函数的 `BL`：
 
-1. Resolve each functional v34 stub's AF function and displaced instructions, write the
-   X-T4 stubs for the mapped sites above, and decode the remaining small branch patches.
-2. Decide a verified BSS placement (inside/outside ffboot) and check with the X-T4 emulator
-   (FujiMod) before any camera attempt.
-3. Rebuild the image with `tools/patch_ffboot.py` only after hook stubs are installed; test
-   boot in emulator/first on a sacrificial SD card, never write internal flash.
-4. Detection model/threshold/YYUV calibration and logger runtime verification remain open
-   from M1.
+| 钩子 | GFX2.12 stock | X-T4 stock | 目标符号 | 说明 |
+|---|---:|---:|---|---|
+| init | `0x025B4D64` | `0x024D58C4` | `gfx_af3_native_init` | `init` 内部再调用被替换的原厂 init `0x024CB33C` |
+| box | `0x025B0604` | `0x024D19BC` | `gfx_af3_native_box` | |
+| timer_create | `0x025B4C88` | `0x024D57E8` | `gfx_af3_native_timer_create` | |
+| timer_cancel_a | `0x025B4850` | `0x024D53B0` | `gfx_af3_native_timer_cancel` | |
+| timer_cancel_b | `0x025B4910` | `0x024D5470` | `gfx_af3_native_timer_cancel` | |
+| timer_cancel_c | `0x025B4CB4` | `0x024D5814` | `gfx_af3_native_timer_cancel` | |
+| eye_resample | `0x025A779C` | `0x024C8864` | `gfx_eye_resample` | |
+| eye_select | `0x025A7858` | `0x024C8920` | `gfx_eye_select` | |
+| fourth（可选） | `0x025B4AE4` | `0x024D5644` | `gfx_af3_native_fourth` | 当前 `GFX_AF3_FOURTH` 关闭，符号不存在，构建器跳过 |
+
+### 2.3 固定字节补丁
+
+| 名称 | GFX2.12 stock | X-T4 stock | 修改 |
+|---|---:|---:|---|
+| eye_window_count | `0x025A796C` | `0x024C8A34` | `mov r3,#0x28` → `mov r3,#0x24`（40→36 个工作窗） |
+
+眼搜索相关状态：`gfx_eye_resample`、`gfx_eye_select`、36 窗 + 缺眼重试已安装；`gfx_eye_rank_model` 当前是零初始化的空模型（`gfx_eye_select` 因此退化为调用原厂选择逻辑），X-T4 的模型/阈值尚未标定。
+
+## 3. 当前离线验证
+
+`sh tools/run_checks.sh`（LLVM ARM 链接 + Capstone/Unicorn）当前结果：
+
+- module 构建通过；
+- `verify_elf.py`：PASS（无残留 GFX100S 地址）；
+- `emulate_geometry.py`：PASS（几何描述符与 `area` 输出一致）；
+- `verify_xt4_hooks.py`：10 个 trampoline、8 个直接 `BL`、1 个固定补丁安装通过；可选 `fourth` 因符号不存在被跳过；10 个 trampoline 包装器的 Unicorn 参数/寄存器/APSR 恢复测试全部 PASS。
+
+用 Kailujiang v1.0 base 生成的实验镜像（仅离线）在最新构建中的身份记录在 `docs/xt4/evidence/m2-hooks-image.txt`；构建器同时写出 `build-report.json`。产物仍明确标记为 experimental，不能放进相机。
+
+## 4. 距离“可用固件包”还缺什么
+
+1. **运行时验证**：在 X-T4 模拟器或真机上验证 `0x890000`/`0x898000`/`0x899000` 代码区和 `0x00B00000`/`0x00C90000` BSS 区不会被原厂堆、DMA、缓存或帧缓冲覆盖；验证所有钩子在真实调度、取消、超时和连拍路径下正确。
+2. **检测模型/阈值/YYUV 标定**：fuji-xp4-face 的检测复刻和阈值来自 GFX100S；X-T4 需要用自己的固件提取模型、标定输入尺寸/YYUV 布局/阈值；`gfx_eye_rank_model` 当前为空。
+3. **第四窗与日志**：`GFX_AF3_FOURTH` 关闭（依赖的高地址环/请求状态未验证）；SD 日志器和诊断包装器未接入。`gfx_af3_native_init` 的 BSS 清零依赖 ffboot 镜像中的零字节。
+4. **硬件测试边界**：只允许 SD 卡冷启动（`Fn1 + 后拨轮`）测试；绝不刷机内闪存。任何失败先拔电池、拔卡恢复原厂；在完成模拟器验证之前不要上真机。
+
+## 5. 证据与机器可读文件
+
+- `docs/xt4/mappings.json`：函数/数据/钩子的机器可读映射（已按 GFX2.12 钩子基线更正）。
+- `configs/xt4-2.12-hooks.json`：构建器使用的完整钩子清单、原厂字节和参数。
+- `docs/xt4/evidence/m2-ffboot-patch.txt`：早期 `patch_ffboot.py` 离线测试。
+- `docs/xt4/evidence/m2-hooks-image.txt`：当前构建器 + 三个模块 + 全部钩子的离线测试记录和输出身份。
+- `docs/xt4/evidence/m2-checks.log`：`run_checks.sh` 的当前输出。
+- `docs/xt4/evidence/m2-bss-placement.txt`：BSS 候选区、X-T4 固定预留和静态扫描摘要。

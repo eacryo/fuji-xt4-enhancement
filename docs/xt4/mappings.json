@@ -3,13 +3,28 @@
     "x_t4_firmware": "FWUP0024.DAT v2.12",
     "x_t4_sha256": "853d273b5603d3a2b93493f0ebd6a762b0b4b6bdc70317777775ae5f8ed93bc5",
     "x_t4_decoded_sections": {
-      "sec0": {"load": "0x01021000", "size": 7420408},
-      "sec1": {"load": "0x01E0F000", "size": 9437184},
-      "sec2": {"load": "0x03979000", "size": 10240000},
-      "sec3": {"load": "0x001E0000", "size": 6446348}
+      "sec0": {
+        "load": "0x01021000",
+        "size": 7420408
+      },
+      "sec1": {
+        "load": "0x01E0F000",
+        "size": 9437184
+      },
+      "sec2": {
+        "load": "0x03979000",
+        "size": 10240000
+      },
+      "sec3": {
+        "load": "0x001E0000",
+        "size": 6446348
+      }
     },
     "gfx100s_firmware": "GXUP0004.DAT v2.13",
-    "gfx100s_sha256": "ea997915ac5accc79699392b47909bb29506f66ec8d571e5804dd1fb0408fd12"
+    "gfx100s_sha256": "ea997915ac5accc79699392b47909bb29506f66ec8d571e5804dd1fb0408fd12",
+    "gfx100s_application_baseline": "GXUP0004-212.DAT v2.12",
+    "gfx100s_application_sha256": "d3919849a5615fb349715c4f0570673eaa8b502d270cb24eabdaf1d9155da58b",
+    "hook_site_baseline_note": "fuji-xp4-face module/source function mappings were aligned against GFX100S 2.13, but the final GFX100S v34 image uses the 2.12 application layer for hook sites and eye logic; hook sites below are recomputed from GFX100S 2.12 stock. The earlier GFX2.13-based eye.json diagnostic hook table was removed."
   },
   "functions_gfx100s_to_xt4": {
     "0x011FF9D8": "0x011C83A8",
@@ -57,19 +72,71 @@
     "0x03ADEC27": "0x038651D7"
   },
   "context_ranges_gfx100s_to_xt4": [
-    ["0x028ED84F", "0x0270E61B", 1],
-    ["0x03AB8B64", "0x0383F114", "0x104"],
-    ["0x03AB8CBC", "0x0383F26C", "0x988"],
-    ["0x03ABA414", "0x038409C4", "0x10"],
-    ["0x03ABA4BC", "0x03840A6C", "0x1C854"],
-    ["0x03AD6D10", "0x0385D2C0", "0xB4"],
-    ["0x03AD7ABC", "0x0385E06C", "0x4A8"],
-    ["0x03AD9D84", "0x03860334", "0x48"],
-    ["0x03ADA5FC", "0x03860BAC", "0x1334"],
-    ["0x03ADB930", "0x03861EE0", "0x48"],
-    ["0x03ADDFC8", "0x03864578", "0x18"],
-    ["0x03ADE070", "0x03864620", "0x988"],
-    ["0x03ADEEC0", "0x03865470", "0x130"]
+    [
+      "0x028ED84F",
+      "0x0270E61B",
+      1
+    ],
+    [
+      "0x03AB8B64",
+      "0x0383F114",
+      "0x104"
+    ],
+    [
+      "0x03AB8CBC",
+      "0x0383F26C",
+      "0x988"
+    ],
+    [
+      "0x03ABA414",
+      "0x038409C4",
+      "0x10"
+    ],
+    [
+      "0x03ABA4BC",
+      "0x03840A6C",
+      "0x1C854"
+    ],
+    [
+      "0x03AD6D10",
+      "0x0385D2C0",
+      "0xB4"
+    ],
+    [
+      "0x03AD7ABC",
+      "0x0385E06C",
+      "0x4A8"
+    ],
+    [
+      "0x03AD9D84",
+      "0x03860334",
+      "0x48"
+    ],
+    [
+      "0x03ADA5FC",
+      "0x03860BAC",
+      "0x1334"
+    ],
+    [
+      "0x03ADB930",
+      "0x03861EE0",
+      "0x48"
+    ],
+    [
+      "0x03ADDFC8",
+      "0x03864578",
+      "0x18"
+    ],
+    [
+      "0x03ADE070",
+      "0x03864620",
+      "0x988"
+    ],
+    [
+      "0x03ADEEC0",
+      "0x03865470",
+      "0x130"
+    ]
   ],
   "geometry_input_field_offsets_gfx100s_to_xt4": {
     "0x58D": "0x59C",
@@ -100,18 +167,54 @@
     "0x04905000": "GFX SD log path buffer written as 'C:\\\\AF000001.LOG'"
   },
   "logging_dependencies_gfx100s_to_xt4": {
-    "file_open": ["0x012B38B8", "0x0127A55C"],
-    "file_close": ["0x012B39B4", "0x0127A658"],
-    "file_write": ["0x012B3B08", "0x0127A728"],
-    "file_seek": ["0x012B3BF0", "0x0127A78C"],
-    "volume_or_drive": ["0x012B2DA8", "0x01279C00"],
-    "tick": ["0x012B7148", "0x0127EC30"],
-    "mutex_get": ["0x012B6834", "0x0127E350"],
-    "mutex_put": ["0x012B6884", "0x0127E3A0"],
-    "task_create": ["0x0004C270", "0x0004C1E0"],
-    "task_name": ["0x00059578", "0x00058FD8"],
-    "task_notify": ["0x000561F4", "0x00056164"],
-    "sleep_or_delay": ["0x00051A2C", "0x0005199C"],
+    "file_open": [
+      "0x012B38B8",
+      "0x0127A55C"
+    ],
+    "file_close": [
+      "0x012B39B4",
+      "0x0127A658"
+    ],
+    "file_write": [
+      "0x012B3B08",
+      "0x0127A728"
+    ],
+    "file_seek": [
+      "0x012B3BF0",
+      "0x0127A78C"
+    ],
+    "volume_or_drive": [
+      "0x012B2DA8",
+      "0x01279C00"
+    ],
+    "tick": [
+      "0x012B7148",
+      "0x0127EC30"
+    ],
+    "mutex_get": [
+      "0x012B6834",
+      "0x0127E350"
+    ],
+    "mutex_put": [
+      "0x012B6884",
+      "0x0127E3A0"
+    ],
+    "task_create": [
+      "0x0004C270",
+      "0x0004C1E0"
+    ],
+    "task_name": [
+      "0x00059578",
+      "0x00058FD8"
+    ],
+    "task_notify": [
+      "0x000561F4",
+      "0x00056164"
+    ],
+    "sleep_or_delay": [
+      "0x00051A2C",
+      "0x0005199C"
+    ],
     "note": "preliminary mappings; X-T4 file wrappers verified by matching vtable offsets (+0xB0 open, +0xB4 close, +0xBC write, +0xC0 seek). task id 201 availability and volume index still need runtime verification."
   },
   "injected_code_placement_in_gfx100s": {
@@ -124,44 +227,158 @@
     "0x0088A190": "inside GFX100S injected eye module (record starts 0x88A000), not a stock firmware address"
   },
   "hook_sites_gfx100s_to_xt4": {
-    "0x012019EC": "0x011CA3BC",
-    "0x0254A600": "0x02460F44",
-    "0x025A1754": "0x024C26F8",
-    "0x025A180C": "0x024C27B0",
-    "0x025A202C": "0x024C2FD0",
-    "0x025A78C0": "0x024C8864",
-    "0x025A797C": "0x024C8920",
-    "0x025A7A4C": "0x024C89F0",
-    "0x025A7A90": "0x024C8A34",
-    "0x025A7B34": "0x024C8AD8",
-    "0x025A7B98": "0x024C8B3C",
-    "0x025A7C90": "0x024C8C34",
-    "0x025A8C30": "0x024C9BD4",
-    "0x025A8E3C": "0x024C9DE0",
-    "0x025A8E94": "0x024C9E38",
-    "0x025A9098": "0x024CA03C",
-    "0x025A9E54": "0x024CADF8",
-    "0x025A9F0C": "0x024CAEB0",
-    "0x025A9F7C": "0x024CAF20",
-    "0x025AB959": "0x024CC8ED",
-    "0x025B3CA4": "0x024D46E4",
-    "0x025B3DC0": "0x024D4800",
-    "0x025B4594": "0x024D4FD4",
-    "0x025B4E8C": "0x024D58CC",
-    "0x025B5004": "0x024D5A4C",
-    "0x025B5060": "0x024D5AA8",
-    "0x025B5118": "0x024D5B60"
+    "basis": "GFX100S 2.12 application stock (GXUP0004-212.DAT) + final v34 mod layout",
+    "trampoline_hooks": {
+      "phase": {
+        "gfx_site": "0x025A9D54",
+        "xt4_site": "0x024CAE1C",
+        "stub": "0x00894CC0",
+        "target": "gfx_af3_native_phase",
+        "arg": null
+      },
+      "observe": {
+        "gfx_site": "0x025B3B1C",
+        "xt4_site": "0x024D467C",
+        "stub": "0x00894DC0",
+        "target": "gfx_af3_native_observe",
+        "arg": null
+      },
+      "filter": {
+        "gfx_site": "0x025B3CFC",
+        "xt4_site": "0x024D485C",
+        "stub": "0x00894C00",
+        "target": "gfx_af3_native_filter",
+        "arg": "r7"
+      },
+      "map_eye_descriptor": {
+        "gfx_site": "0x025B3D64",
+        "xt4_site": "0x024D48C4",
+        "stub": "0x00894E00",
+        "target": "gfx_af3_native_map_eye_descriptor",
+        "arg": "r4"
+      },
+      "map_face": {
+        "gfx_site": "0x025B3F1C",
+        "xt4_site": "0x024D4A7C",
+        "stub": "0x00894D40",
+        "target": "gfx_af3_native_map_face",
+        "arg": "r4"
+      },
+      "cancelled": {
+        "gfx_site": "0x025B48AC",
+        "xt4_site": "0x024D540C",
+        "stub": "0x00894D80",
+        "target": "gfx_af3_native_cancelled",
+        "arg": null
+      },
+      "complete": {
+        "gfx_site": "0x025B4C14",
+        "xt4_site": "0x024D5774",
+        "stub": "0x00894D00",
+        "target": "gfx_af3_native_complete",
+        "arg": null
+      },
+      "accept": {
+        "gfx_site": "0x025B4F48",
+        "xt4_site": "0x024D5AB0",
+        "stub": "0x00894C40",
+        "target": "gfx_af3_native_accept",
+        "arg": "r5"
+      },
+      "prepare": {
+        "gfx_site": "0x025B4FC8",
+        "xt4_site": "0x024D5B30",
+        "stub": "0x00894C80",
+        "target": "gfx_af3_native_prepare",
+        "arg": "r4"
+      },
+      "eye_missing_retry": {
+        "gfx_site": "0x025A7A10",
+        "xt4_site": "0x024C8AD8",
+        "stub": "0x00898400",
+        "target": "gfx_native_eye_missing_retry",
+        "custom": "eye_missing_retry",
+        "slot_size": "0x80"
+      }
+    },
+    "direct_bl_hooks": {
+      "init": {
+        "gfx_site": "0x025B4D64",
+        "xt4_site": "0x024D58C4",
+        "target": "gfx_af3_native_init",
+        "optional": false,
+        "note": "gfx_af3_native_init calls the displaced stock init at 0x024CB33C itself."
+      },
+      "box": {
+        "gfx_site": "0x025B0604",
+        "xt4_site": "0x024D19BC",
+        "target": "gfx_af3_native_box",
+        "optional": false
+      },
+      "timer_create": {
+        "gfx_site": "0x025B4C88",
+        "xt4_site": "0x024D57E8",
+        "target": "gfx_af3_native_timer_create",
+        "optional": false
+      },
+      "timer_cancel_a": {
+        "gfx_site": "0x025B4850",
+        "xt4_site": "0x024D53B0",
+        "target": "gfx_af3_native_timer_cancel",
+        "optional": false
+      },
+      "timer_cancel_b": {
+        "gfx_site": "0x025B4910",
+        "xt4_site": "0x024D5470",
+        "target": "gfx_af3_native_timer_cancel",
+        "optional": false
+      },
+      "timer_cancel_c": {
+        "gfx_site": "0x025B4CB4",
+        "xt4_site": "0x024D5814",
+        "target": "gfx_af3_native_timer_cancel",
+        "optional": false
+      },
+      "eye_resample": {
+        "gfx_site": "0x025A779C",
+        "xt4_site": "0x024C8864",
+        "target": "gfx_eye_resample",
+        "optional": false
+      },
+      "eye_select": {
+        "gfx_site": "0x025A7858",
+        "xt4_site": "0x024C8920",
+        "target": "gfx_eye_select",
+        "optional": false
+      },
+      "fourth": {
+        "gfx_site": "0x025B4AE4",
+        "xt4_site": "0x024D5644",
+        "target": "gfx_af3_native_fourth",
+        "optional": true,
+        "note": "Only installed when gfx_af3_native_fourth exists (GFX_AF3_FOURTH enabled)."
+      }
+    },
+    "fixed_patches": {
+      "eye_window_count": {
+        "gfx_site": "0x025A796C",
+        "xt4_site": "0x024C8A34",
+        "stock_bytes": "2830a0e3",
+        "patched_bytes": "2430a0e3",
+        "note": "40 -> 36 eye search windows; paired with gfx_native_eye_missing_retry."
+      }
+    },
+    "note": "Active AF/eye functional hooks implemented by tools/build_xt4_image.py. GFX2.13 eye.json diagnostic/event wrappers and their obsolete GFX2.13-based site map were not ported; diagnostics/SD logging remain disabled in this build."
   },
-  "functional_hook_sites_v34_gfx100s_to_xt4": {
-    "0x025A9D54": {"xt4": "0x024CACF8", "gfx_stub_v34": "0x894CC0"},
-    "0x025B3B1C": {"xt4": "0x024D455C", "gfx_stub_v34": "0x894DC0"},
-    "0x025B3CFC": {"xt4": "0x024D473C", "gfx_stub_v34": "0x894C00"},
-    "0x025B3D64": {"xt4": "0x024D47A4", "gfx_stub_v34": "0x894E00"},
-    "0x025B3F1C": {"xt4": "0x024D495C", "gfx_stub_v34": "0x894D40"},
-    "0x025B48AC": {"xt4": "0x024D52EC", "gfx_stub_v34": "0x894D80"},
-    "0x025B4C14": {"xt4": "0x024D5654", "gfx_stub_v34": "0x894D00"},
-    "0x025B4F48": {"xt4": "0x024D5990", "gfx_stub_v34": "0x894C40"},
-    "0x025B4FC8": {"xt4": "0x024D5A10", "gfx_stub_v34": "0x894C80"},
-    "note": "Final GFX100S v34 stock sites whose trampolines call functional AF stubs. X-T4 stock sites mapped by unique instruction-window matches. The X-T4 functional stubs and any additional small branch patches are not ported yet."
+  "xt4_module_placement": {
+    "af_text": "0x00890000 (size 0x3e30)",
+    "af_stub_slots": "0x00894c00..0x00894e80",
+    "eye_window36_text": "0x00898000 (size 0x1aa)",
+    "eye_missing_retry_stub": "0x00898400 (slot 0x80)",
+    "eye_flow_text": "0x00899000 (size 0x65c; gfx_eye_select at 0x00899364 in this build)",
+    "af_bss": "0x00b00000 (size 0x18f195)",
+    "eye_flow_bss": "0x00c90000 (size 0x898)",
+    "bss_basis": "Inside the X-T4-SDboot v1.0 ffboot raw image, base bytes all zero and outside the openfugaku X-T4 fixed reservations (language_data 0x8A0000..0x8E0000, language_fonts 0x8E0000..0xA40000, font_resources 0x9A0000..0xB00000). Runtime freedom from stock heap/DMA is not verified.",
+    "note": "Candidate placements; emulator/hardware verification still required."
   }
 }

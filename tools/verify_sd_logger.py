@@ -76,6 +76,19 @@ def main(argv: list[str] | None = None) -> int:
     uc.mem_map(0x00890000, 0x10000)
     uc.mem_map(0x044D0000, 0x10000)
     uc.mem_map(0x00100000, 0x10000)
+    # The X-T4 logger reads the stock 100 Hz tick getter rather than the CP15
+    # generic counter. Map a tiny stand-in for it and advance it on every read.
+    from unicorn import UC_HOOK_CODE
+    uc.mem_map(0x0127E000, 0x1000)
+    uc.mem_write(0x0127EC30, struct.pack("<I", 0xE12FFF1E))
+    tick = {"value": 100}
+    def tick_hook(uc, address, size, user):
+        if address == 0x0127EC30:
+            ptr = uc.reg_read(UC_ARM_REG_R0)
+            if ptr:
+                uc.mem_write(ptr, struct.pack("<I", tick["value"]))
+            tick["value"] += 1
+    uc.hook_add(UC_HOOK_CODE, tick_hook, begin=0x0127EC30, end=0x0127EC30)
     for seg in load_segments(elf):
         if seg["filesz"] == 0:
             continue
@@ -109,9 +122,11 @@ def main(argv: list[str] | None = None) -> int:
     if struct.unpack("<I", uc.mem_read(wake, 4))[0] != 1:
         fail("wake_pending was not preserved")
     record = struct.unpack("<8I", uc.mem_read(ring, 32))
-    sequence, event, _time_lo, _time_hi, a, b, c, d = record
+    sequence, event, time_lo, time_hi, a, b, c, d = record
     if (sequence, event, a, b, c, d) != (1, 0x1234, 1, 2, 3, 0x44444444):
         fail(f"unexpected ring record {record!r}")
+    if (time_hi, time_lo) != (0, 100):
+        fail(f"RTOS tick timestamp was not recorded: {record!r}")
     if struct.unpack("<I", uc.mem_read(emitting, 4))[0] != 0:
         fail("emitting latch was not released")
     # Simulate a preempted producer: a second producer must drop rather than wrap.

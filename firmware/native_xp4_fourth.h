@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* 中文模块说明：AF三窗后以两种眼窗交叉确认脸，第四次用当前帧复核，原厂空池时低频接续。 */
+#ifdef GFX_AF3_OWN_DIAG
+/* X-T4 has no verified GFX high-address mirror. Use local BSS; the stock-pair
+ * fast path is disabled because no external producer writes this ring yet. */
+extern af3_u32 gfx_eye_diag_ring[8];
+extern volatile af3_u32 gfx_eye_diag_cursor;
+extern volatile af3_u32 gfx_eye_diag_epoch_begin;
+extern volatile af3_u32 gfx_eye_diag_epoch_end;
+#undef GFX_EYE_RING
+#undef GFX_EYE_CURSOR
+#undef GFX_EYE_BEGIN
+#undef GFX_EYE_END
+#undef GFX_AF3_REQUEST_ID
+#define GFX_EYE_RING ((af3_u32)(unsigned long)gfx_eye_diag_ring)
+#define GFX_EYE_CURSOR ((af3_u32)(unsigned long)&gfx_eye_diag_cursor)
+#define GFX_EYE_BEGIN ((af3_u32)(unsigned long)&gfx_eye_diag_epoch_begin)
+#define GFX_EYE_END ((af3_u32)(unsigned long)&gfx_eye_diag_epoch_end)
+#define GFX_AF3_REQUEST_ID ((af3_u32)(unsigned long)&gfx_af3_runtime.requests)
+#endif
 typedef struct { unsigned at; u16 p[4]; } EyeVote;
 typedef struct {
     EyeVote votes[15],last;
@@ -132,6 +150,11 @@ static __attribute__((section(".eye4"),noinline)) unsigned try_fourth(Af3Runtime
     const af3_u8 *image=(const af3_u8 *)gfx_af3_source_address;
     unsigned epoch=WORD(GFX_EYE_BEGIN),now=s->requests;
     if(epoch!=WORD(GFX_EYE_END))return 0;
+    /* 169: fourth-window gate state when an attempt is actually entered. */
+    trace(169,now,
+          s->live.schedule.roi_index|(recovery.empty<<8)|(scene.active<<16)|(scene.age<<24),
+          f->track|(f->hold<<1)|(f->reported<<2)|(f->miss<<3)|(f->stock<<8),
+          s->budget);
     unsigned repeat=f->track || f->hold;
     unsigned priority=!repeat && f->priority;
     unsigned k=repeat?f->slot:priority?f->priority-1:f->next;

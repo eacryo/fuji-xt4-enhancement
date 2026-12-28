@@ -3,6 +3,16 @@
 #include "native_xp4_170.h"
 #include "native_xp4_af3_live.h"
 
+#ifdef GFX_AF3_FOURTH
+/* X-T4-owned state used by the fourth-window diagnostic contract. */
+#define GFX_AF3_OWN_DIAG 1
+/* Placeholder only: cursor stays zero until a real eye-event producer is added. */
+__attribute__((section(".bss.af3"))) af3_u32 gfx_eye_diag_ring[8];
+volatile af3_u32 gfx_eye_diag_cursor;
+volatile af3_u32 gfx_eye_diag_epoch_begin;
+volatile af3_u32 gfx_eye_diag_epoch_end;
+#endif
+
 #ifndef GFX_AF3_MODULE_ABI_VERSION
 #define GFX_AF3_MODULE_ABI_VERSION 1u
 #endif

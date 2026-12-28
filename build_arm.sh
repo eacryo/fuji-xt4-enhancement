@@ -20,6 +20,11 @@ DEFINES=""
 # Keep this list in sync with configs/xt4-2.12-runtime.json.
 # (A tiny Python helper would add a dependency; this build has one flag today.)
 DEFINES="$DEFINES -DGFX_AF3_REARM"
+FULL=0
+if [ "${GFX_AF3_FULL:-0}" = 1 ]; then
+  FULL=1
+  DEFINES="$DEFINES -DGFX_AF3_FOURTH -DGFX_AF3_EMPTY_RESCUE"
+fi
 if [ "${GFX_AF3_TONE_TEST:-0}" = 1 ]; then
   DEFINES="$DEFINES -DGFX_AF3_TEST_TONE_0_10"
 fi
@@ -27,16 +32,26 @@ fi
 # Runtime core. -Os as in the GFX100S build.
 # shellcheck disable=SC2086
 "$CLANG" $COMMON $DEFINES -Os -c "$ROOT/firmware/native_xp4_af3_runtime.c" -o "$OUT/af3-runtime.o"
+if [ "$FULL" = 1 ]; then
+  # shellcheck disable=SC2086
+  "$CLANG" $COMMON $DEFINES -Os -c "$ROOT/firmware/native_xp4_empty_rescue.c" \
+    -o "$OUT/empty-rescue.o"
+fi
 
 # AF3 scheduler / transform / geometry. -O2 as in the GFX100S build.
 # shellcheck disable=SC2086
+AF_LD="$ROOT/configs/xt4-2.12.ld"
+if [ "$FULL" = 1 ]; then AF_LD="$ROOT/configs/xt4-2.12-full.ld"; fi
+AF_EXTRA=""
+if [ "$FULL" = 1 ]; then AF_EXTRA="$OUT/empty-rescue.o"; fi
+# shellcheck disable=SC2086
 "$CLANG" $COMMON $DEFINES -O2 -nostdlib -fuse-ld=lld \
-  -Wl,-T,"$ROOT/configs/xt4-2.12.ld" -Wl,-e,gfx_af3_native_init \
+  -Wl,-T,"$AF_LD" -Wl,-e,gfx_af3_native_init \
   "$ROOT/strategies/native_xp4_af3.c" \
   "$ROOT/strategies/native_xp4_170.c" \
   "$ROOT/strategies/native_xp4_af3_live.c" \
   "$ROOT/firmware/native_xp4_af3_geometry.c" \
-  "$OUT/af3-runtime.o" -o "$OUT/af3.elf"
+  "$OUT/af3-runtime.o" $AF_EXTRA -o "$OUT/af3.elf"
 
 # Eye modules, linked at their candidate X-T4 placements. The eye_missing_retry
 # hook stub at 0x898400 is installed by tools/build_xt4_image.py.
@@ -56,7 +71,9 @@ LINK_COMMON="--target=armv7-none-eabi -mcpu=cortex-a7 -marm -mfloat-abi=soft -no
 # af3.elf stays logging-free; af3-log.elf calls this logger at init and routes
 # trace() events through gfx_sd_log_emit.
 # shellcheck disable=SC2086
-"$CLANG" $COMMON $DEFINES -DGFX_SD_DIAGNOSTIC -Os -c \
+# X-T4's system tick is read through the stock 100 Hz tick getter at 0x0127EC30;
+# 0x0127ED08 multiplies a tick delta by 10 to produce milliseconds.
+"$CLANG" $COMMON $DEFINES -DGFX_SD_LOG_RTOS_CLOCK -DGFX_SD_DIAGNOSTIC -Os -c \
   "$ROOT/firmware/native_sd_diagnostic.c" -o "$OUT/native_sd_diagnostic.o"
 "$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-logger.ld" \
   -Wl,-e,gfx_sd_log_init \
@@ -76,11 +93,11 @@ LOG_DEFINES="$DEFINES -DGFX_AF3_SD_LOG=1 -DGFX_AF3_LOG_EMIT=$LOGGER_EMIT -DGFX_A
   "$ROOT/firmware/native_xp4_af3_runtime.c" -o "$OUT/af3-runtime-log.o"
 # shellcheck disable=SC2086
 "$CLANG" $COMMON $LOG_DEFINES -O2 -nostdlib -fuse-ld=lld \
-  -Wl,-T,"$ROOT/configs/xt4-2.12.ld" -Wl,-e,gfx_af3_native_init \
+  -Wl,-T,"$AF_LD" -Wl,-e,gfx_af3_native_init \
   "$ROOT/strategies/native_xp4_af3.c" \
   "$ROOT/strategies/native_xp4_170.c" \
   "$ROOT/strategies/native_xp4_af3_live.c" \
   "$ROOT/firmware/native_xp4_af3_geometry.c" \
-  "$OUT/af3-runtime-log.o" -o "$OUT/af3-log.elf"
+  "$OUT/af3-runtime-log.o" $AF_EXTRA -o "$OUT/af3-log.elf"
 
 echo "build OK -> $OUT/af3.elf, $OUT/af3-log.elf (SD logging variant)"

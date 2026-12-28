@@ -191,6 +191,9 @@ static unsigned carry_fourth(unsigned now) {
 }
 
 /* 方法说明：原厂池非空时让路并保留短期证据。只有新搜到的眼对才允许续跟供给。 */
+#ifdef GFX_AF3_EMPTY_RESCUE
+extern af3_u32 gfx_xp4_empty_rescue(af3_u8 *pool, const void *work, af3_u32 enabled);
+#endif
 void gfx_af3_native_fourth(af3_u8 *pool,const af3_u32 *work) {
     Af3Runtime *s=&gfx_af3_runtime;
     FourthWindow *f=&fourth;
@@ -218,6 +221,12 @@ void gfx_af3_native_fourth(af3_u8 *pool,const af3_u32 *work) {
         }
     }
     ((void (*)(af3_u8 *,const af3_u32 *))0x024CC948)(pool,work);
+#ifdef GFX_AF3_EMPTY_RESCUE
+    {
+        af3_u32 rescued=gfx_xp4_empty_rescue(pool,work,1u);
+        if(rescued) trace(168,rescued,pool[4],pool[5],*(const af3_u32 *)(pool+8));
+    }
+#endif
 }
 
 /* 方法说明：只接受靠近第四窗反推中心的人脸。 */

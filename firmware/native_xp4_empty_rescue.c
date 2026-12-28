@@ -14,7 +14,8 @@ typedef struct {
 } NativeXp4Work;
 
 /* 方法说明：空槽时选最高融合分数，余量达到原门槛1/8后写一条种子，返回DMA索引加1。 */
-u32 gfx_xp4_empty_rescue(u8 *pool, const NativeXp4Work *work, u32 enabled) {
+u32 gfx_xp4_empty_rescue(u8 *pool, const void *work_arg, u32 enabled) {
+    const NativeXp4Work *work = (const NativeXp4Work *)work_arg;
     if (!enabled || pool[0]) return 0;
     u32 selected = 0, best_score = 0;
     for (u32 index = 0; index < work->count; ++index) {

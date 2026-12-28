@@ -6,6 +6,13 @@ typedef signed short i16;
 typedef unsigned int u32;
 typedef signed int i32;
 
+#ifdef GFX_EYE_LOG_EMIT
+#define eye_trace(event,a,b,c,d) \
+    ((void (*)(u32,u32,u32,u32,u32))GFX_EYE_LOG_EMIT)(event,(u32)(a),(u32)(b),(u32)(c),(u32)(d))
+#else
+#define eye_trace(event,a,b,c,d) ((void)0)
+#endif
+
 /* 中文结构说明：原厂28字节连通区域记录，保留原标志和统计布局。 */
 typedef struct {
     u16 flags, left, top, right, bottom, span_count, count, reserved;
@@ -113,6 +120,7 @@ void gfx_eye_select(u16 *output, EyeRegion *regions, i32 count, const u16 *param
                     u32 eye, u32 mode, const void *thresholds) {
     ((void (*)(void *, void *, i32, const void *, u32, u32, const void *))0x024C6E94)(
         output, regions, count, parameters, eye, mode, thresholds);
+    u16 original_x = output[0], original_y = output[1];
     /* 中文说明：首版排序训练覆盖正面双眼；两条侧面分支继续沿用原厂采用逻辑。 */
     if (!gfx_eye_rank_model.enabled || (eye != 9 && eye != 10)) return;
     i32 best = -1, score = -1, second = -1;
@@ -125,9 +133,20 @@ void gfx_eye_select(u16 *output, EyeRegion *regions, i32 count, const u16 *param
         if (value > score) { second = score; score = value; best = i; }
         else if (value > second) second = value;
     }
+    u32 changed = 0;
     if (best >= 0 && score >= gfx_eye_rank_model.accept &&
         score - second >= gfx_eye_rank_model.margin) {
         output[0] = regions[best].sum_x / regions[best].count;
         output[1] = regions[best].sum_y / regions[best].count;
+        changed = 1;
     }
+    /* 170: eye/mode/count/original eye; 171 (only when changed): new eye/second/best. */
+    eye_trace(170u,
+              ((u32)eye & 0xffu) | ((u32)mode & 0xffu) << 8 | changed << 16,
+              ((u32)count & 0xffffu) | ((u32)(best + 1) << 16),
+              (u32)score,
+              (u32)original_x | ((u32)original_y << 16));
+    if (changed)
+        eye_trace(171u, (u32)output[0], (u32)output[1], (u32)second,
+                  ((u32)best & 0xffffu) | ((u32)count << 16));
 }

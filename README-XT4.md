@@ -82,6 +82,10 @@ Details are in [docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md); key points:
   `0x025A7A90` = 40→36 windows). The functional AF hooks that call `gfx_af3_native_*` live in
   the GFX100S v25 `baseline-edits` and v34 `layout.json` edits (stub code at
   `0x894000..0x894E40`, stock patches at `0x025A.../0x025B...`), and still need porting to X-T4.
+- **Functional hook stock sites:** 9 final v34 functional trampoline sites were mapped from
+  GFX100S sec1 to X-T4 sec1 (e.g. `0x025A9D54→0x024CACF8`, `0x025B3CFC→0x024D473C`,
+  `0x025B4FC8→0x024D5A10`; full table in `docs/xt4/M2-FINDINGS.md` §2.1). The functional
+  stubs themselves and the remaining small branch patches are not ported yet.
 
 ## Not yet done / not verified
 

@@ -92,6 +92,35 @@ are not the whole AF layer:
      stock patch sites and rewriting the functional stubs with X-T4 target addresses and
      the matching displaced instructions.
 
+### 2.1 Functional hook stock sites (GFX100S v34 → X-T4)
+
+The final v34 functional hooks are trampolines at the following stock sites. The GFX100S
+site, the final stub it reaches, and the mapped X-T4 site are:
+
+| GFX100S stock site | GFX v34 stub | X-T4 stock site |
+|---:|---:|---:|
+| `0x025A9D54` | `0x894CC0` | `0x024CACF8` |
+| `0x025B3B1C` | `0x894DC0` | `0x024D455C` |
+| `0x025B3CFC` | `0x894C00` | `0x024D473C` |
+| `0x025B3D64` | `0x894E00` | `0x024D47A4` |
+| `0x025B3F1C` | `0x894D40` | `0x024D495C` |
+| `0x025B48AC` | `0x894D80` | `0x024D52EC` |
+| `0x025B4C14` | `0x894D00` | `0x024D5654` |
+| `0x025B4F48` | `0x894C40` | `0x024D5990` |
+| `0x025B4FC8` | `0x894C80` | `0x024D5A10` |
+
+X-T4 sites were found by unique normalized instruction-window matches around the site
+(the X-T4 counterparts are in sec1). The GFX stubs are tiny preserve-register/APSR wrappers
+around a call to an AF-module function, followed by the displaced stock instructions and a
+branch back. Mapping each stub to the exact `gfx_af3_native_*` symbol and rewriting the
+stub/displaced instructions for X-T4 is the next implementation step.
+
+There are also small 1–3-byte in-place branch patches in the v34 layout edits (for example
+at `0x025B4850`, `0x025B4910`, `0x025B4AE4`, `0x025B4C88`, `0x025B4CB4`, `0x025B4D64`,
+`0x025B0604`) which appear to redirect additional calls/branches to these or other stubs.
+They are not resolved yet; decoding them requires the matching GFX100S 2.12/2.13 stock base
+used by the baseline builder.
+
 Some source notes that help the next step:
 
 - The three small eye-logic patches are independent of the functional AF layer and can be
@@ -105,8 +134,8 @@ Some source notes that help the next step:
 
 ## 3. Next steps
 
-1. Extract the functional stock hook sites from v25 baseline-edits/v34 layout edits, map
-   them to X-T4 (same token/token-window method) and write the corresponding X-T4 stubs.
+1. Resolve each functional v34 stub's AF function and displaced instructions, write the
+   X-T4 stubs for the mapped sites above, and decode the remaining small branch patches.
 2. Decide a verified BSS placement (inside/outside ffboot) and check with the X-T4 emulator
    (FujiMod) before any camera attempt.
 3. Rebuild the image with `tools/patch_ffboot.py` only after hook stubs are installed; test

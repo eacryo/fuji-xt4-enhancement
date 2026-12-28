@@ -151,5 +151,17 @@
     "0x025B5004": "0x024D5A4C",
     "0x025B5060": "0x024D5AA8",
     "0x025B5118": "0x024D5B60"
+  },
+  "functional_hook_sites_v34_gfx100s_to_xt4": {
+    "0x025A9D54": {"xt4": "0x024CACF8", "gfx_stub_v34": "0x894CC0"},
+    "0x025B3B1C": {"xt4": "0x024D455C", "gfx_stub_v34": "0x894DC0"},
+    "0x025B3CFC": {"xt4": "0x024D473C", "gfx_stub_v34": "0x894C00"},
+    "0x025B3D64": {"xt4": "0x024D47A4", "gfx_stub_v34": "0x894E00"},
+    "0x025B3F1C": {"xt4": "0x024D495C", "gfx_stub_v34": "0x894D40"},
+    "0x025B48AC": {"xt4": "0x024D52EC", "gfx_stub_v34": "0x894D80"},
+    "0x025B4C14": {"xt4": "0x024D5654", "gfx_stub_v34": "0x894D00"},
+    "0x025B4F48": {"xt4": "0x024D5990", "gfx_stub_v34": "0x894C40"},
+    "0x025B4FC8": {"xt4": "0x024D5A10", "gfx_stub_v34": "0x894C80"},
+    "note": "Final GFX100S v34 stock sites whose trampolines call functional AF stubs. X-T4 stock sites mapped by unique instruction-window matches. The X-T4 functional stubs and any additional small branch patches are not ported yet."
   }
 }

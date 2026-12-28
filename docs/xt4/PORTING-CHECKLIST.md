@@ -233,7 +233,7 @@ M2 补充：`ffboot.bin`（70,504,448 B）是从地址 0 开始的原始 RAM 镜
 
 仍需注意：`GFX_LOG_TASK=201` 在 X-T4 上是否空闲、盘符/卷号返回值、文件句柄与写卡返回码、tick 来源、任务栈/事件环放在哪块 X-T4 RAM，都需要模拟器或真机验证。日志路径缓冲不再是固定的 `0x04905000`，而是我们注入模块自己的数据段地址。
 
-**M2 后续（可选日志变体）：** `build_arm.sh` 已额外生成 `af3-log.elf` + `logger.elf`：`af3-log.elf` 在 `gfx_af3_native_init` 末尾调用 `gfx_sd_log_init()`，`trace()` 通过 `gfx_sd_log_emit` 写 RAM 事件环；`logger.elf` 放在 `0x895000`（text）、`0x00C91000..0x00C99890`（BSS）、`0x00C9A000`（data）。默认 `af3.elf` 仍无日志。Unicorn 已通过事件环发布测试，且日志镜像与 base 的差异仅限声明范围；但任务 ID 201 创建、`sd-aflog` 写卡任务、文件/卷 API、`gfx_sd_log_heap()` 和实际写卡行为均尚未验证。未映射的 `GFX_AF3_REQUEST_ID` 在日志中记录为 0。
+**M2 后续（可选日志变体）：** `build_arm.sh` 已额外生成 `af3-log.elf` + `logger.elf`：`af3-log.elf` 在 `gfx_af3_native_init` 末尾调用 `gfx_sd_log_init()`，`trace()` 通过 `gfx_sd_log_emit` 写 RAM 事件环；其 `.logdeps` 区声明日志入口地址，构建器要求与 `--logger-elf` 配对。`logger.elf` 放在 `0x895000`（text `0xae1`）、`0x00C91000..0x00C99890`（BSS）、`0x00C9A000`（data）；日志器带并发忙时丢弃保护。默认 `af3.elf` 仍无日志。Unicorn 已通过事件环发布/忙时丢弃测试，且日志镜像与 base 的差异仅限声明范围；但任务 ID 201 创建、`sd-aflog` 写卡任务、文件/卷 API、`gfx_sd_log_heap()` 和实际写卡行为均尚未验证。未映射的 `GFX_AF3_REQUEST_ID` 在日志中记录为 0。
 
 X-T4 原厂固件自身也含有日志设施线索：ThreadX 内核段带 `syslog Ver 2.3`，sec0/sec1 里有 `XLOG_LOG_WRITE_START/COMPLETE`、`BLOG_WRITE_CARD`、`BLOG_SMALL_WRITE_CARD`、`TSK_LOG`、`UI_LOG_RECORD_*`、`UILIB_SUB_SCR_CAMERA_LOG_TRANSFER` 等相机日志/传输相关字符串。但这些属于原厂内部日志系统，没有公开的接口和格式；要把我们的 AF 事件接进去需要额外逆向其 ABI 与落盘/传输流程，成本高于直接移植已开源的 SD 日志器。现有第三方 X-T4 固件也没有利用它们。
 

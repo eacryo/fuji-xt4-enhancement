@@ -7,9 +7,11 @@ Inputs:
   * optionally build/af3-log.elf and build/logger.elf for the logging variant,
   * configs/xt4-2.12-hooks.json (verified stock site bytes, stub slots and targets).
 
-The builder checks every stock site and stub slot before changing it, writes the
-ELF PT_LOAD segments, installs the functional AF/eye hook trampolines, direct BL
-hooks and fixed patches, and updates the normal loader's ffinit CRC32 field.
+The builder validates ELF type/segments/symbols, base hook bytes, stub slots,
+memory ranges and optional logging dependencies before changing the base image.
+It writes the module PT_LOAD segments, installs the functional AF/eye hook
+trampolines, direct BL hooks and fixed patches, and updates the loader's
+ffinit CRC32 field.
 
 The current BSS candidates are inside the ffboot image and the builder verifies
 their base bytes are zero. Runtime freedom and hook behaviour are still
@@ -21,8 +23,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import struct
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -44,6 +49,19 @@ POP_R0_R1 = 0xE8BD0003     # pop {r0, r1}
 MSR_APSR = 0xE12CF000      # msr apsr_nzcvqg, r0
 POP_ALL = 0xE8BD5FFF       # pop {r0-r12, lr}
 
+LOG_DEPS_MAGIC = 0x53444C47
+LOG_DEPS_VERSION = 1
+
+REQUIRED_TRAMPOLINE_HOOKS = {
+    "phase", "observe", "filter", "map_eye_descriptor", "map_face",
+    "cancelled", "complete", "accept", "prepare", "eye_missing_retry",
+}
+REQUIRED_DIRECT_BL_HOOKS = {
+    "init", "box", "timer_create", "timer_cancel_a", "timer_cancel_b",
+    "timer_cancel_c", "eye_resample", "eye_select", "fourth",
+}
+REQUIRED_FIXED_PATCHES = {"eye_window_count"}
+
 
 class BuildError(RuntimeError):
     pass
@@ -58,51 +76,127 @@ def as_int(value, field: str) -> int:
         raise BuildError(f"{field}: invalid integer {value!r}") from exc
 
 
-def load_symbols(path: Path) -> dict[str, int]:
-    """Return named defined function symbols from an ELF32 little-endian file."""
-    data = path.read_bytes()
-    if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
+def _hex_bytes(hook: dict, field: str, length: int | None = None) -> bytes:
+    value = hook.get(field)
+    if not isinstance(value, str):
+        raise BuildError(f"{hook.get('name', '?')}.{field}: expected hex string")
+    try:
+        raw = bytes.fromhex(value)
+    except ValueError as exc:
+        raise BuildError(f"{hook.get('name', '?')}.{field}: invalid hex") from exc
+    if length is not None and len(raw) != length:
+        raise BuildError(f"{hook.get('name', '?')}.{field}: expected {length} bytes")
+    return raw
+
+
+def elf_sections(data: bytes) -> list[dict]:
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
         raise BuildError("expected a 32-bit little-endian ELF")
     shoff = struct.unpack_from("<I", data, 0x20)[0]
     shentsize = struct.unpack_from("<H", data, 0x2E)[0]
     shnum = struct.unpack_from("<H", data, 0x30)[0]
-    if not shoff or not shnum:
-        raise BuildError("ELF has no section table")
+    shstrndx = struct.unpack_from("<H", data, 0x32)[0]
+    if not shoff or not shnum or shentsize < 40:
+        raise BuildError("ELF has an invalid section table")
+    if shoff + shnum * shentsize > len(data):
+        raise BuildError("ELF section table lies outside the file")
     sections = []
     for index in range(shnum):
         off = shoff + index * shentsize
         fields = struct.unpack_from("<10I", data, off)
         sections.append({
-            "name": fields[0],
-            "type": fields[1],
-            "flags": fields[2],
-            "addr": fields[3],
-            "offset": fields[4],
-            "size": fields[5],
-            "link": fields[6],
-            "entsize": fields[9],
+            "name_off": fields[0], "type": fields[1], "flags": fields[2],
+            "addr": fields[3], "offset": fields[4], "size": fields[5],
+            "link": fields[6], "info": fields[7], "align": fields[8],
+            "entsize": fields[9], "name": "",
         })
+    if shstrndx >= len(sections):
+        raise BuildError("ELF section name table index is invalid")
+    strsec = sections[shstrndx]
+    if strsec["offset"] + strsec["size"] > len(data):
+        raise BuildError("ELF section name table lies outside the file")
+    strtab = data[strsec["offset"]:strsec["offset"] + strsec["size"]]
+    for section in sections:
+        name_off = section["name_off"]
+        end = strtab.find(b"\0", name_off)
+        if end >= 0:
+            section["name"] = strtab[name_off:end].decode("utf-8", "replace")
+    return sections
+
+
+def read_section(path: Path, name: str) -> bytes | None:
+    data = path.read_bytes()
+    for section in elf_sections(data):
+        if section["name"] == name:
+            if section["offset"] + section["size"] > len(data):
+                raise BuildError(f"{path.name}: section {name} lies outside the file")
+            return data[section["offset"]:section["offset"] + section["size"]]
+    return None
+
+
+def load_symbols(path: Path) -> dict[str, int]:
+    """Return unique defined global/weak function symbols from an ARM ELF."""
+    data = path.read_bytes()
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
+        raise BuildError("expected a 32-bit little-endian ELF")
+    e_type = struct.unpack_from("<H", data, 0x10)[0]
+    e_machine = struct.unpack_from("<H", data, 0x12)[0]
+    if e_type != 2:
+        raise BuildError("expected an ET_EXEC ELF (not a relocatable object)")
+    if e_machine != 40:
+        raise BuildError("expected an EM_ARM ELF")
+    sections = elf_sections(data)
     symbols: dict[str, int] = {}
     for section in sections:
         if section["type"] != 2:  # SHT_SYMTAB
             continue
+        if section["link"] >= len(sections):
+            raise BuildError("ELF symbol string table index is invalid")
         strings = sections[section["link"]]
+        if strings["offset"] + strings["size"] > len(data):
+            raise BuildError("ELF symbol string table lies outside the file")
+        if section["offset"] + section["size"] > len(data):
+            raise BuildError("ELF symbol table lies outside the file")
         strtab = data[strings["offset"]:strings["offset"] + strings["size"]]
         entsize = section["entsize"] or 16
+        if entsize < 16 or section["size"] % entsize:
+            raise BuildError("ELF symbol table has an invalid entry size")
         for off in range(section["offset"], section["offset"] + section["size"], entsize):
-            st_name, st_value, st_size, st_info, _st_other, st_shndx = \
+            st_name, st_value, _st_size, st_info, _st_other, st_shndx = \
                 struct.unpack_from("<IIIBBH", data, off)
             if st_shndx == 0 or st_name == 0:
                 continue
-            if (st_info & 0xF) != 2:  # STT_FUNC
+            bind = st_info >> 4
+            typ = st_info & 0xF
+            if typ != 2 or bind not in (1, 2):  # STT_FUNC, global/weak
                 continue
             end = strtab.find(b"\0", st_name)
             if end < 0:
-                continue
+                raise BuildError("ELF symbol name is not terminated")
             name = strtab[st_name:end].decode("utf-8", "replace")
-            if name:
-                symbols.setdefault(name, st_value)
+            if not name:
+                continue
+            previous = symbols.get(name)
+            if previous is not None and previous != st_value:
+                raise BuildError(
+                    f"{path.name}: duplicate global symbol {name} at "
+                    f"{previous:#x} and {st_value:#x}"
+                )
+            symbols[name] = st_value
     return symbols
+
+
+def parse_logdeps(raw: bytes | None) -> dict | None:
+    if raw is None:
+        return None
+    if len(raw) != 16:
+        raise BuildError("ELF .logdeps section must be 16 bytes")
+    magic, version, init_addr, emit_addr = struct.unpack("<4I", raw)
+    if magic != LOG_DEPS_MAGIC or version != LOG_DEPS_VERSION:
+        raise BuildError("ELF .logdeps section has an unsupported magic/version")
+    if not init_addr or not emit_addr:
+        raise BuildError("ELF .logdeps section has empty logger entry addresses")
+    return {"init": init_addr, "emit": emit_addr}
 
 
 def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[dict], list[dict]]:
@@ -111,6 +205,8 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
     segments: list[dict] = []
     modules: list[dict] = []
     for role, path in items:
+        if not path.exists():
+            raise BuildError(f"{role}: ELF not found: {path}")
         syms = load_symbols(path)
         for name, value in syms.items():
             previous = symbols.get(name)
@@ -120,35 +216,223 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
                     f"{previous:#x} and {value:#x}"
                 )
             symbols[name] = value
-        segs = load_segments(path)
+        try:
+            segs = load_segments(path)
+        except ValueError as exc:
+            raise BuildError(f"{path.name}: {exc}") from exc
+        for seg in segs:
+            if seg["filesz"] > seg["memsz"]:
+                raise BuildError(f"{path.name}: PT_LOAD filesz exceeds memsz")
+            if seg["paddr"] and seg["vaddr"] and seg["paddr"] != seg["vaddr"]:
+                raise BuildError(
+                    f"{path.name}: PT_LOAD paddr {seg['paddr']:#x} != "
+                    f"vaddr {seg['vaddr']:#x}"
+                )
+            if seg["address"] != (seg["paddr"] or seg["vaddr"]):
+                raise BuildError(f"{path.name}: inconsistent PT_LOAD address")
+        raw_logdeps = read_section(path, ".logdeps")
+        logdeps = parse_logdeps(raw_logdeps) if raw_logdeps is not None else None
         segments.extend(segs)
         modules.append({
             "role": role,
             "path": str(path),
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "segments": segs,
+            "symbols": syms,
+            "logdeps": logdeps,
         })
     return symbols, segments, modules
 
 
-def encode_branch(source: int, target: int) -> int:
+def _owner(modules: list[dict], name: str) -> tuple[dict, int] | None:
+    for module in modules:
+        if name in module["symbols"]:
+            return module, module["symbols"][name]
+    return None
+
+
+def _in_exec_segment(module: dict, value: int) -> bool:
+    for segment in module["segments"]:
+        if (segment["filesz"] > 0 and (segment["flags"] & 1)
+                and segment["address"] <= value < segment["address"] + segment["filesz"]):
+            return True
+    return False
+
+
+def validate_log_dependencies(modules: list[dict]) -> dict | None:
+    log_modules = [m for m in modules if m.get("logdeps") is not None]
+    logger_modules = [m for m in modules if m["role"] == "logger"]
+    if len(logger_modules) > 1:
+        raise BuildError("multiple logger modules were supplied")
+    if len(log_modules) > 1:
+        raise BuildError("multiple modules contain a .logdeps section")
+    if log_modules:
+        module = log_modules[0]
+        if module["role"] != "af":
+            raise BuildError("only the AF module may declare logging dependencies")
+        if not logger_modules:
+            raise BuildError(
+                "logging AF ELF requires --logger-elf; refusing to create an "
+                "image that calls an uninstalled logger"
+            )
+        deps = module["logdeps"]
+        logger = logger_modules[0]
+        for name, expected in (("gfx_sd_log_init", deps["init"]),
+                               ("gfx_sd_log_emit", deps["emit"])):
+            actual = logger["symbols"].get(name)
+            if actual != expected:
+                raise BuildError(
+                    f"logger mismatch: AF expects {name} at {expected:#x}, "
+                    f"supplied logger has {actual if actual is not None else 'no symbol'}"
+                )
+            if not _in_exec_segment(logger, actual):
+                raise BuildError(f"logger {name} at {actual:#x} is not in executable code")
+        return deps
+    if logger_modules:
+        raise BuildError(
+            "--logger-elf was supplied but the AF ELF is not a logging build"
+        )
+    return None
+
+
+def validate_manifest(manifest: dict) -> None:
+    if manifest.get("schema") != 1:
+        raise BuildError("unsupported hook manifest schema")
+    lists = {}
+    for key in ("trampoline_hooks", "direct_bl_hooks", "fixed_patches"):
+        value = manifest.get(key)
+        if not isinstance(value, list):
+            raise BuildError(f"manifest {key} must be a list")
+        lists[key] = value
+        names = [h.get("name") for h in value if isinstance(h, dict)]
+        if len(names) != len(value) or not all(isinstance(n, str) and n for n in names):
+            raise BuildError(f"manifest {key} has missing/invalid hook names")
+        if len(set(names)) != len(names):
+            raise BuildError(f"manifest {key} has duplicate hook names")
+    required = {
+        "trampoline_hooks": REQUIRED_TRAMPOLINE_HOOKS,
+        "direct_bl_hooks": REQUIRED_DIRECT_BL_HOOKS,
+        "fixed_patches": REQUIRED_FIXED_PATCHES,
+    }
+    for key, required_names in required.items():
+        missing = required_names - {h["name"] for h in lists[key]}
+        if missing:
+            raise BuildError(f"manifest {key} is missing required hooks: {sorted(missing)}")
+    for hook in lists["trampoline_hooks"]:
+        name = hook["name"]
+        for field in ("gfx_site", "xt4_site", "stub", "target"):
+            if field not in hook:
+                raise BuildError(f"{name}: missing {field}")
+        as_int(hook["gfx_site"], f"{name}.gfx_site")
+        as_int(hook["xt4_site"], f"{name}.xt4_site")
+        as_int(hook["stub"], f"{name}.stub")
+        _hex_bytes(hook, "stock_bytes", 8)
+        slot_size = as_int(hook.get("slot_size", STUB_SLOT_SIZE), f"{name}.slot_size")
+        if slot_size <= 0:
+            raise BuildError(f"{name}: slot_size must be positive")
+        if hook.get("custom") not in (None, "eye_missing_retry"):
+            raise BuildError(f"{name}: unsupported custom template {hook.get('custom')!r}")
+    for hook in lists["direct_bl_hooks"]:
+        name = hook["name"]
+        for field in ("gfx_site", "xt4_site", "target"):
+            if field not in hook:
+                raise BuildError(f"{name}: missing {field}")
+        as_int(hook["gfx_site"], f"{name}.gfx_site")
+        as_int(hook["xt4_site"], f"{name}.xt4_site")
+        _hex_bytes(hook, "stock_bytes", 4)
+    for hook in lists["fixed_patches"]:
+        name = hook["name"]
+        for field in ("gfx_site", "xt4_site"):
+            if field not in hook:
+                raise BuildError(f"{name}: missing {field}")
+        as_int(hook["gfx_site"], f"{name}.gfx_site")
+        as_int(hook["xt4_site"], f"{name}.xt4_site")
+        expected = _hex_bytes(hook, "stock_bytes")
+        patched = _hex_bytes(hook, "patched_bytes")
+        if not expected or len(expected) != len(patched) or len(expected) > 16:
+            raise BuildError(f"{name}: invalid fixed patch byte lengths")
+
+
+def validate_symbol_targets(modules: list[dict], manifest: dict) -> None:
+    for hook in manifest["trampoline_hooks"]:
+        owner = _owner(modules, hook["target"])
+        if owner is None:
+            raise BuildError(
+                f"{hook['name']}: target symbol {hook['target']} is not in the ELF"
+            )
+        module, value = owner
+        if value & 3:
+            raise BuildError(f"{hook['name']}: target {hook['target']} at {value:#x} is unaligned")
+        if not _in_exec_segment(module, value):
+            raise BuildError(
+                f"{hook['name']}: target {hook['target']} at {value:#x} is not in "
+                f"an executable file-backed segment of module {module['role']}"
+            )
+    for hook in manifest["direct_bl_hooks"]:
+        owner = _owner(modules, hook["target"])
+        if owner is None:
+            if hook.get("optional"):
+                continue
+            raise BuildError(
+                f"{hook['name']}: target symbol {hook['target']} is not in the ELF"
+            )
+        module, value = owner
+        if value & 3:
+            raise BuildError(f"{hook['name']}: target {hook['target']} at {value:#x} is unaligned")
+        if not _in_exec_segment(module, value):
+            raise BuildError(
+                f"{hook['name']}: target {hook['target']} at {value:#x} is not in "
+                f"an executable file-backed segment of module {module['role']}"
+            )
+
+
+def encode_arm_branch(condition: int, link: int, source: int, target: int) -> int:
     offset = target - (source + 8)
     if offset & 3:
         raise BuildError(f"branch target {target:#x} is not word aligned")
     imm = offset >> 2
     if not (-0x800000 <= imm <= 0x7FFFFF):
         raise BuildError(f"branch {source:#x} -> {target:#x} is out of range")
-    return 0xEA000000 | (imm & 0xFFFFFF)
+    return ((condition & 0xF) << 28) | 0x0A000000 | ((link & 1) << 24) | (imm & 0xFFFFFF)
+
+
+def encode_branch(source: int, target: int) -> int:
+    return encode_arm_branch(0xE, 0, source, target)
 
 
 def encode_bl(source: int, target: int) -> int:
-    offset = target - (source + 8)
-    if offset & 3:
-        raise BuildError(f"BL target {target:#x} is not word aligned")
-    imm = offset >> 2
-    if not (-0x800000 <= imm <= 0x7FFFFF):
-        raise BuildError(f"BL {source:#x} -> {target:#x} is out of range")
-    return 0xEB000000 | (imm & 0xFFFFFF)
+    return encode_arm_branch(0xE, 1, source, target)
+
+
+def decode_branch_target(address: int, word: int) -> int:
+    imm = word & 0xFFFFFF
+    if imm & 0x800000:
+        imm -= 0x1000000
+    return address + 8 + (imm << 2)
+
+
+def relocate_displaced_instruction(word: int, original_address: int,
+                                   new_address: int) -> int:
+    """Relocate ARM B/BL and reject unsupported PC-relative instructions."""
+    if (word & 0x0E000000) == 0x0A000000:
+        condition = (word >> 28) & 0xF
+        link = (word >> 24) & 1
+        if condition == 0xF:
+            raise BuildError("unsupported unconditional/BLX branch in displaced instructions")
+        target = decode_branch_target(original_address, word)
+        return encode_arm_branch(condition, link, new_address, target)
+    if (word & 0x0E000000) == 0x04000000 and ((word >> 16) & 0xF) == 0xF:
+        raise BuildError("PC-relative load/store in displaced instructions is not supported")
+    if (word & 0x0E000000) == 0x06000000 and (word & 0xF) == 0xF:
+        raise BuildError("PC-relative register load/store in displaced instructions is not supported")
+    if (word & 0x0C000000) == 0:
+        rn = (word >> 16) & 0xF
+        uses_pc_rm = ((word >> 25) & 1) == 0 and (word & 0xF) == 0xF
+        if rn == 0xF or uses_pc_rm:
+            raise BuildError("PC-relative data-processing instruction in displaced instructions is not supported")
+    if (word & 0x0FFFFFF0) in (0x012FFF10, 0x012FFF30) and (word & 0xF) == 0xF:
+        raise BuildError("BX/BLX with PC in displaced instructions is not supported")
+    return word
 
 
 def register_number(name: str | None) -> int | None:
@@ -167,6 +451,7 @@ def register_number(name: str | None) -> int | None:
 
 def build_trampoline_stub(stub: int, target: int, arg: str | None,
                           displaced: bytes, continuation: int,
+                          displaced_site: int,
                           custom: str | None = None,
                           slot_size: int = STUB_SLOT_SIZE) -> tuple[bytes, dict]:
     if len(displaced) != 8:
@@ -182,8 +467,6 @@ def build_trampoline_stub(stub: int, target: int, arg: str | None,
     elif custom == "eye_missing_retry":
         if arg is not None:
             raise BuildError("eye_missing_retry does not take a single arg register")
-        # Mirrors the GFX100S v34 wrapper: marshal r6/r8/r5/r7/r4 and the saved
-        # original r3 into gfx_native_eye_missing_retry's six arguments.
         words = [
             PUSH_ALL, MRS_APSR, PUSH_R0_R1,
             0xE24DD008,  # sub sp, sp, #8
@@ -205,7 +488,14 @@ def build_trampoline_stub(stub: int, target: int, arg: str | None,
     else:
         raise BuildError(f"unknown custom trampoline template {custom!r}")
     wrapper_insns = len(words)
-    words.extend(struct.unpack("<II", displaced))
+    original_words = struct.unpack("<II", displaced)
+    relocated_words = [
+        relocate_displaced_instruction(
+            word, displaced_site + index * 4, stub + (wrapper_insns + index) * 4
+        )
+        for index, word in enumerate(original_words)
+    ]
+    words.extend(relocated_words)
     branch_address = stub + len(words) * 4
     words.append(encode_branch(branch_address, continuation))
     literal_address = stub + len(words) * 4
@@ -223,18 +513,87 @@ def build_trampoline_stub(stub: int, target: int, arg: str | None,
         "branch_address": branch_address,
         "literal_address": literal_address,
         "ldr_index": ldr_index,
+        "displaced_bytes": struct.pack("<II", *relocated_words).hex(),
     }
 
 
+def protected_ranges(manifest: dict) -> list[tuple[int, int, str]]:
+    ranges = []
+    for hook in manifest["trampoline_hooks"]:
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        stub = as_int(hook["stub"], f"{name}.stub")
+        slot_size = as_int(hook.get("slot_size", STUB_SLOT_SIZE), f"{name}.slot_size")
+        ranges.append((site, site + 8, f"trampoline site {name}"))
+        ranges.append((stub, stub + slot_size, f"stub slot {name}"))
+    for hook in manifest["direct_bl_hooks"]:
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        ranges.append((site, site + 4, f"direct BL site {name}"))
+    for hook in manifest["fixed_patches"]:
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        size = len(_hex_bytes(hook, "stock_bytes"))
+        ranges.append((site, site + size, f"fixed patch {name}"))
+    return ranges
+
+
+def check_protected_ranges(ranges: list[tuple[int, int, str]], image_len: int) -> None:
+    for start, end, label in ranges:
+        if start < 0 or end > image_len or start >= end:
+            raise BuildError(f"{label}: range {start:#x}..{end:#x} is outside ffboot")
+    for index, (start, end, label) in enumerate(ranges):
+        for other_start, other_end, other_label in ranges[index + 1:]:
+            if start < other_end and other_start < end:
+                raise BuildError(
+                    f"protected ranges overlap: {label} {start:#x}..{end:#x} and "
+                    f"{other_label} {other_start:#x}..{other_end:#x}"
+                )
+
+
+def validate_base_hooks(image: bytes | bytearray, manifest: dict) -> None:
+    for hook in manifest["trampoline_hooks"]:
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        stub = as_int(hook["stub"], f"{name}.stub")
+        slot_size = as_int(hook.get("slot_size", STUB_SLOT_SIZE), f"{name}.slot_size")
+        expected = _hex_bytes(hook, "stock_bytes", 8)
+        actual = bytes(image[site:site + 8])
+        if actual != expected:
+            raise BuildError(
+                f"{name}: X-T4 site {site:#x} has {actual.hex()}, expected {expected.hex()}"
+            )
+        if any(image[stub:stub + slot_size]):
+            raise BuildError(f"{name}: stub slot {stub:#x} is not empty")
+    for hook in manifest["direct_bl_hooks"]:
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        expected = _hex_bytes(hook, "stock_bytes", 4)
+        actual = bytes(image[site:site + 4])
+        if actual != expected:
+            raise BuildError(
+                f"{name}: X-T4 site {site:#x} has {actual.hex()}, expected {expected.hex()}"
+            )
+    for hook in manifest["fixed_patches"]:
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        expected = _hex_bytes(hook, "stock_bytes")
+        actual = bytes(image[site:site + len(expected)])
+        if actual != expected:
+            raise BuildError(
+                f"{name}: X-T4 site {site:#x} has {actual.hex()}, expected {expected.hex()}"
+            )
+
+
 def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> dict:
-    """Patch a bytearray in place; raises BuildError before touching bad input."""
+    """Patch a bytearray in place; raises BuildError before any bad input."""
     report = {
         "trampoline_hooks": [],
         "direct_bl_hooks": [],
         "fixed_patches": [],
         "skipped_hooks": [],
     }
-    for hook in manifest.get("trampoline_hooks", []):
+    for hook in manifest["trampoline_hooks"]:
         name = hook["name"]
         gfx_site = as_int(hook["gfx_site"], f"{name}.gfx_site")
         site = as_int(hook["xt4_site"], f"{name}.xt4_site")
@@ -243,9 +602,7 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
         target = symbols.get(target_name)
         if target is None:
             raise BuildError(f"{name}: target symbol {target_name} is not in the ELF")
-        expected = bytes.fromhex(hook["stock_bytes"])
-        if len(expected) != 8:
-            raise BuildError(f"{name}: stock_bytes must be 8 bytes")
+        expected = _hex_bytes(hook, "stock_bytes", 8)
         slot_size = as_int(hook.get("slot_size", STUB_SLOT_SIZE), f"{name}.slot_size")
         if slot_size <= 0:
             raise BuildError(f"{name}: slot_size must be positive")
@@ -258,10 +615,10 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
             raise BuildError(f"{name}: stub slot {stub:#x} is not empty")
         payload, layout = build_trampoline_stub(
             stub, target, hook.get("arg"), expected, site + 8,
-            custom=hook.get("custom"), slot_size=slot_size
+            displaced_site=site, custom=hook.get("custom"), slot_size=slot_size
         )
         image[stub:stub + len(payload)] = payload
-        site_payload = struct.pack("<II", 0xE51FF004, stub)  # ldr pc, [pc, #-4]
+        site_payload = struct.pack("<II", 0xE51FF004, stub)
         image[site:site + 8] = site_payload
         report["trampoline_hooks"].append({
             "name": name,
@@ -277,16 +634,15 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
             "ldr_index": layout["ldr_index"],
             "literal_address": f"{layout['literal_address']:#x}",
             "stub_bytes": payload.hex(),
+            "displaced_bytes": layout["displaced_bytes"],
             "site_bytes": site_payload.hex(),
         })
-    for hook in manifest.get("direct_bl_hooks", []):
+    for hook in manifest["direct_bl_hooks"]:
         name = hook["name"]
         gfx_site = as_int(hook["gfx_site"], f"{name}.gfx_site")
         site = as_int(hook["xt4_site"], f"{name}.xt4_site")
         target_name = hook["target"]
-        expected = bytes.fromhex(hook["stock_bytes"])
-        if len(expected) != 4:
-            raise BuildError(f"{name}: stock_bytes must be 4 bytes")
+        expected = _hex_bytes(hook, "stock_bytes", 4)
         actual = bytes(image[site:site + 4])
         if actual != expected:
             raise BuildError(
@@ -313,12 +669,12 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
             "patched_bytes": payload.hex(),
             "patched_word": f"{word:#010x}",
         })
-    for hook in manifest.get("fixed_patches", []):
+    for hook in manifest["fixed_patches"]:
         name = hook["name"]
         gfx_site = as_int(hook["gfx_site"], f"{name}.gfx_site")
         site = as_int(hook["xt4_site"], f"{name}.xt4_site")
-        expected = bytes.fromhex(hook["stock_bytes"])
-        patched = bytes.fromhex(hook["patched_bytes"])
+        expected = _hex_bytes(hook, "stock_bytes")
+        patched = _hex_bytes(hook, "patched_bytes")
         if not expected or len(expected) != len(patched) or len(expected) > 16:
             raise BuildError(f"{name}: invalid fixed patch byte lengths")
         actual = bytes(image[site:site + len(expected)])
@@ -339,25 +695,38 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
 
 def apply_elf_segments(image: bytearray, segments: list[dict], force: bool) -> tuple[list, list]:
     wrote = []
-    bss = []
+    zero_ranges = []
     for segment in segments:
-        address, filesz, memsz = segment["address"], segment["filesz"], segment["memsz"]
-        if filesz == 0:
-            bss.append((address, memsz))
-            continue
-        if address + filesz > len(image):
+        address = segment["address"]
+        filesz = segment["filesz"]
+        memsz = segment["memsz"]
+        if address < 0 or filesz < 0 or memsz < filesz:
+            raise BuildError(f"invalid PT_LOAD range at {address:#x}")
+        if address + memsz > len(image):
             raise BuildError(
-                f"segment {address:#x}..{address + filesz:#x} lies outside base ffboot "
-                f"(0..{len(image):#x})"
+                f"module range {address:#x}..{address + memsz:#x} lies outside base "
+                f"ffboot (0..{len(image):#x})"
             )
-        old = bytes(image[address:address + filesz])
-        if old != segment["payload"] and any(old) and not force:
-            raise BuildError(
-                f"refusing to overwrite non-zero bytes at {address:#x} (use --force)"
-            )
-        image[address:address + filesz] = segment["payload"]
-        wrote.append((address, filesz))
-    return wrote, bss
+        if filesz:
+            old = bytes(image[address:address + filesz])
+            if old != segment["payload"] and any(old) and not force:
+                raise BuildError(
+                    f"refusing to overwrite non-zero bytes at {address:#x} (use --force)"
+                )
+            image[address:address + filesz] = segment["payload"]
+            wrote.append((address, filesz))
+        if memsz > filesz:
+            zero_ranges.append((address + filesz, memsz - filesz))
+    return wrote, zero_ranges
+
+
+def same_path(a: Path, b: Path) -> bool:
+    try:
+        if a.exists() and b.exists():
+            return a.samefile(b)
+    except OSError:
+        pass
+    return a.resolve() == b.resolve()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -377,6 +746,21 @@ def main(argv: list[str] | None = None) -> int:
                         help="allow overwriting non-zero module segment bytes")
     args = parser.parse_args(argv)
 
+    input_paths = [args.ffboot, args.ffinit, args.elf, args.eye_flow_elf,
+                   args.eye_window36_elf, args.hooks]
+    if args.logger_elf is not None:
+        input_paths.append(args.logger_elf)
+    output_paths = [args.output / "ffboot.bin", args.output / "ffinit.bin",
+                    args.output / "build-report.json"]
+    for output_path in output_paths:
+        for input_path in input_paths:
+            if same_path(output_path, input_path):
+                raise SystemExit(
+                    f"refusing output path {output_path} that aliases input {input_path}"
+                )
+    if args.output.exists() and not args.output.is_dir():
+        raise SystemExit(f"output path {args.output} exists and is not a directory")
+
     base_boot = args.ffboot.read_bytes()
     base_init = args.ffinit.read_bytes()
     if len(base_init) < FFINIT_SPAN_OFFSET + 4:
@@ -392,9 +776,13 @@ def main(argv: list[str] | None = None) -> int:
             f"ffinit(len={size:#x}, crc={crc:#010x}, span={span:#x}) vs "
             f"ffboot(len={len(base_boot):#x}, crc={actual_crc:#010x}, span={actual_span:#x})"
         )
+
     manifest = json.loads(args.hooks.read_text("utf-8"))
-    if manifest.get("schema") != 1:
-        raise SystemExit("unsupported hook manifest schema")
+    validate_manifest(manifest)
+    protected = protected_ranges(manifest)
+    check_protected_ranges(protected, len(base_boot))
+    validate_base_hooks(base_boot, manifest)
+
     module_items = [
         ("af", args.elf),
         ("eye_flow", args.eye_flow_elf),
@@ -403,75 +791,64 @@ def main(argv: list[str] | None = None) -> int:
     if args.logger_elf is not None:
         module_items.append(("logger", args.logger_elf))
     symbols, segments, modules = load_modules(module_items)
-    slots = []
-    for hook in manifest.get("trampoline_hooks", []):
-        stub = as_int(hook["stub"], "stub")
-        slot_size = as_int(hook.get("slot_size", STUB_SLOT_SIZE), "slot_size")
-        slots.append((stub, stub + slot_size))
-    file_ranges = [(s["address"], s["address"] + s["filesz"])
-                   for s in segments if s["filesz"]]
-    bss_ranges = [(s["address"], s["address"] + s["memsz"])
-                  for s in segments if not s["filesz"] and s["memsz"]]
-    for index, (start, end) in enumerate(file_ranges):
-        for other_start, other_end in file_ranges[index + 1:]:
+    logdeps = validate_log_dependencies(modules)
+    validate_symbol_targets(modules, manifest)
+
+    all_ranges = []
+    file_ranges = []
+    zero_ranges = []
+    for module in modules:
+        for segment in module["segments"]:
+            address = segment["address"]
+            filesz = segment["filesz"]
+            memsz = segment["memsz"]
+            if filesz > memsz:
+                raise BuildError(f"{module['role']}: filesz exceeds memsz")
+            if address < 0 or address + memsz > len(base_boot):
+                raise BuildError(
+                    f"{module['role']} segment {address:#x}..{address + memsz:#x} "
+                    f"lies outside base ffboot (0..{len(base_boot):#x})"
+                )
+            if memsz:
+                all_ranges.append((address, address + memsz, module["role"]))
+            if filesz:
+                file_ranges.append((address, address + filesz, module["role"]))
+            if memsz > filesz:
+                zero_ranges.append((address + filesz, memsz - filesz, module["role"]))
+    for index, (start, end, role) in enumerate(all_ranges):
+        for other_start, other_end, other_role in all_ranges[index + 1:]:
             if start < other_end and other_start < end:
-                raise SystemExit(
-                    f"module file segments overlap: {start:#x}..{end:#x} and "
-                    f"{other_start:#x}..{other_end:#x}"
+                raise BuildError(
+                    f"module {role} range {start:#x}..{end:#x} overlaps "
+                    f"{other_role} range {other_start:#x}..{other_end:#x}"
                 )
-    for index, (start, end) in enumerate(bss_ranges):
-        for other_start, other_end in bss_ranges[index + 1:]:
-            if start < other_end and other_start < end:
-                raise SystemExit(
-                    f"module BSS ranges overlap: {start:#x}..{end:#x} and "
-                    f"{other_start:#x}..{other_end:#x}"
+        for protected_start, protected_end, label in protected:
+            if start < protected_end and protected_start < end:
+                raise BuildError(
+                    f"module {role} range {start:#x}..{end:#x} overlaps {label} "
+                    f"{protected_start:#x}..{protected_end:#x}"
                 )
-        for file_start, file_end in file_ranges:
-            if start < file_end and file_start < end:
-                raise SystemExit(
-                    f"module BSS {start:#x}..{end:#x} overlaps file segment "
-                    f"{file_start:#x}..{file_end:#x}"
-                )
-    for start, end in file_ranges:
-        for slot_start, slot_end in slots:
-            if start < slot_end and slot_start < end:
-                raise SystemExit(
-                    f"module segment {start:#x}..{end:#x} overlaps stub slot "
-                    f"{slot_start:#x}..{slot_end:#x}"
-                )
+
     image = bytearray(base_boot)
-    wrote, bss = apply_elf_segments(image, segments, args.force)
-    hook_report = install_hooks(image, symbols, manifest)
+    wrote, zero_from_apply = apply_elf_segments(image, segments, args.force)
+    bss_notes = []
+    for start, length in zero_from_apply:
+        end = start + length
+        if any(image[start:end]):
+            raise BuildError(
+                f"module zero-init range {start:#x}..{end:#x} is not zero in the base image"
+            )
+        bss_notes.append(
+            f"BSS {start:#x}..{end:#x} ({length:#x} bytes) is inside ffboot image "
+            "and the base bytes are zero; runtime freedom is still unverified"
+        )
     if len(image) != len(base_boot):
         raise SystemExit("internal error: image size changed")
+    hook_report = install_hooks(image, symbols, manifest)
     new_crc = zlib.crc32(image) & 0xFFFFFFFF
     new_init = bytearray(base_init)
     struct.pack_into("<I", new_init, FFINIT_CRC_OFFSET, new_crc)
-    bss_warnings = []
-    bss_notes = []
-    for address, memsz in bss:
-        end = address + memsz
-        if end <= len(image):
-            if any(image[address:end]):
-                raise SystemExit(
-                    f"module BSS {address:#x}..{end:#x} lies inside base ffboot but "
-                    "its bytes are not zero"
-                )
-            bss_notes.append(
-                f"BSS {address:#x}..{end:#x} ({memsz:#x} bytes) is inside ffboot image "
-                "and the base bytes are zero; runtime freedom is still unverified"
-            )
-        else:
-            bss_warnings.append(
-                f"BSS {address:#x}..{end:#x} ({memsz:#x} bytes) is OUTSIDE ffboot image; "
-                "the loader does not zero it automatically"
-            )
-            print("warning: NOBITS/" + bss_warnings[-1], file=sys.stderr)
-    args.output.mkdir(parents=True, exist_ok=True)
-    boot_out = args.output / "ffboot.bin"
-    init_out = args.output / "ffinit.bin"
-    boot_out.write_bytes(image)
-    init_out.write_bytes(new_init)
+
     report = {
         "schema": 1,
         "experimental": True,
@@ -488,9 +865,11 @@ def main(argv: list[str] | None = None) -> int:
                     for s in module["segments"]
                 ],
                 "bss": [
-                    {"address": f"{s['address']:#x}", "size": f"{s['memsz']:#x}"}
-                    for s in module["segments"] if not s["filesz"] and s["memsz"]
+                    {"address": f"{s['address'] + s['filesz']:#x}",
+                     "size": f"{s['memsz'] - s['filesz']:#x}"}
+                    for s in module["segments"] if s["memsz"] > s["filesz"]
                 ],
+                "logdeps": module["logdeps"],
             }
             for module in modules
         ],
@@ -499,8 +878,9 @@ def main(argv: list[str] | None = None) -> int:
             "sha256": hashlib.sha256(args.hooks.read_bytes()).hexdigest(),
             "baseline": manifest.get("gfx_baseline"),
         },
+        "logging_dependencies": logdeps,
         "applied": hook_report,
-        "bss_warnings": bss_warnings,
+        "bss_warnings": [],
         "bss_notes": bss_notes,
         "wrote_segments": [{"address": f"{a:#x}", "filesz": f"{n:#x}"} for a, n in wrote],
         "output": {
@@ -516,9 +896,25 @@ def main(argv: list[str] | None = None) -> int:
         "warning": "Offline experimental output only: BSS placement and hook behaviour "
                    "are not verified on X-T4; do not place this card in a camera.",
     }
-    (args.output / "build-report.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n", "utf-8"
-    )
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".xt4-build-", dir=str(args.output.parent)))
+    try:
+        (staging / "ffboot.bin").write_bytes(image)
+        (staging / "ffinit.bin").write_bytes(new_init)
+        (staging / "build-report.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n", "utf-8"
+        )
+        if args.output.exists():
+            for name in ("ffinit.bin", "ffboot.bin", "build-report.json"):
+                os.replace(staging / name, args.output / name)
+            staging.rmdir()
+        else:
+            os.replace(staging, args.output)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
     print(f"wrote module segments: {', '.join(f'{a:#x}+{n:#x}' for a, n in wrote)}")
     print(f"installed trampoline hooks: {len(hook_report['trampoline_hooks'])}")
     print(f"installed direct BL hooks: {len(hook_report['direct_bl_hooks'])}")

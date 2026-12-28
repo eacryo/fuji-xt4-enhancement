@@ -5,7 +5,7 @@ from pathlib import Path
 from unicorn import *
 from unicorn.arm_const import *
 ROOT = Path(__file__).resolve().parent.parent
-ELF_PATH = ROOT / 'build' / 'af3.elf'
+ELF_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / 'build' / 'af3.elf'
 elf = ELF_PATH.read_bytes()
 def tool(name):
     for cand in (shutil.which(name), f'/opt/homebrew/opt/llvm/bin/{name}'):

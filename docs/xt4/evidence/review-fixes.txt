@@ -1,0 +1,76 @@
+Independent Codex review and fixes (2026-12-28) — offline/read-only review
+===========================================================================
+
+Reviewer invocation: codex exec --model gpt-6.2-sol -c service_tier=default
+-c model_reasoning_effort=high -s read-only (prompt kept outside the repository).
+Scope: all five X-T4 port commits after upstream base d9585f9.
+
+Findings and resolution
+-----------------------
+1. BLOCKER — trampoline copied PC-relative BL unchanged.
+   filter/accept/prepare displaced BLs would jump to the wrong address after
+   moving into a stub. Fixed by relocating ARM B/BL instructions from the
+   original site to the new stub address; unsupported PC-relative instructions
+   are rejected. verify_xt4_hooks.py now independently checks the relocated
+   bytes and executes the relocated tail to its original BL destination and
+   continuation.
+
+2. HIGH — logging AF ELF could be packed without a logger.
+   Fixed with a 16-byte .logdeps section (magic GLDS, version 1, logger init and
+   emit addresses) in af3-log.elf. The builder requires a matching
+   --logger-elf, rejects missing/mismatched loggers and rejects a logger with
+   the default logging-free AF ELF. Negative tests were added.
+
+3. HIGH — mixed PT_LOAD BSS tails bypassed zero/overlap checks.
+   Fixed: every PT_LOAD is split into file bytes and zero-init tail
+   [address+filesz, address+memsz); filesz<=memsz, bounds, full-range overlap
+   and zero bytes are validated. Zero-init ranges outside ffboot are rejected.
+   Mixed-segment and out-of-image negative tests were added.
+
+4. HIGH — hook symbols were not tied to executable code.
+   Fixed: builder accepts only ET_EXEC/EM_ARM ELFs, unique global/weak function
+   symbols, matching paddr/vaddr and targets inside a file-backed executable
+   segment. Non-executable target negative test was added.
+
+5. HIGH — --force could hide original hook-site changes; manifest arrays could
+   be missing.
+   Fixed: manifest schema and required hook names are validated; original base
+   bytes and stub slots are checked before module writes; module memory ranges
+   are checked against protected hook/stub ranges, so --force cannot cover a
+   site mismatch. Required-hook and corrupted-site negative checks pass.
+
+6. MEDIUM — output could alias inputs or leave mixed files on interruption.
+   Fixed in both build_xt4_image.py and patch_ffboot.py: same-file aliasing is
+   rejected and outputs are written to a staging directory before replacement.
+
+7. MEDIUM — SD logger ring could be corrupted by concurrent/preempted
+   producers wrapping the ring.
+   Fixed with an atomic emitting latch: concurrent emitters drop and increment
+   gfx_sdlog_emit_dropped instead of reusing an owned slot. verify_sd_logger.py
+   now tests busy-drop behavior in addition to ring publication. Runtime task
+   creation and SD file I/O remain unverified/NOT RUN.
+
+8. MEDIUM — verify_elf PASS overstated address coverage.
+   Fixed: it now scans direct B/BL targets and logging-dependency mappings,
+   reports decoded .text coverage, and explicitly scopes the PASS to scanned
+   movw/movt constants, PC-relative literals and direct branches.
+
+9. MEDIUM — OUT could make checks use stale build/ products; PY=command names
+   were mishandled.
+   Fixed: run_checks.sh propagates OUT through build and every verifier, and
+   resolves PY as an explicit path or a command from PATH.
+
+Final verification
+------------------
+sh tools/run_checks.sh:
+  verify_elf (all five ELFs): PASS (scoped)
+  emulate_geometry: PASS
+  verify_xt4_hooks (default + logging variants, wrapper + relocated tail + negative tests): PASS
+  verify_sd_logger (event ring + busy drop; task/SD I/O NOT RUN): PASS
+
+Default and logging images were rebuilt with the hardened builder. All changed
+ffboot bytes are confined to declared module/hook/stub ranges; ffinit changes
+only its CRC32 field. Output identities are in m2-hooks-image.txt and
+m2-logging-image.txt. Runtime BSS freedom, task creation and SD-card I/O remain
+unvalidated on X-T4; these images are still experimental and must not be placed
+in a camera without runtime validation.

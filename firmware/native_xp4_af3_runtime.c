@@ -65,6 +65,10 @@ static void trace(af3_u32 event,af3_u32 a,af3_u32 b,af3_u32 c,af3_u32 d) {
 #if !defined(GFX_AF3_LOG_EMIT) || !defined(GFX_AF3_LOG_INIT) || !defined(GFX_AF3_DATA_ADDRESS)
 #error "GFX_AF3_SD_LOG requires GFX_AF3_LOG_EMIT, GFX_AF3_LOG_INIT and GFX_AF3_DATA_ADDRESS"
 #endif
+__attribute__((used, section(".logdeps")))
+static const unsigned int gfx_af3_log_deps[4] = {
+    0x53444C47u, 1u, GFX_AF3_LOG_INIT, GFX_AF3_LOG_EMIT
+};
 #endif
 
 /* 方法说明：复制已声明原厂数据范围，原厂传输状态和完成回调保留在公共驱动中。 */

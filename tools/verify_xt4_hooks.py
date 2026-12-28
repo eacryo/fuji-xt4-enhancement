@@ -3,25 +3,23 @@
 
 Builds a synthetic stock image in memory, installs the hooks through
 tools/build_xt4_image.py, checks every reference with Capstone, and runs each
-trampoline wrapper in Unicorn to verify argument setup, register/flag restoration,
-and the return to the displaced-instruction boundary.
+trampoline in Unicorn.  Besides argument setup, register/APSR restoration and
+the return to the displaced-instruction boundary, the non-`cancelled` hooks are
+executed through their relocated tail to the continuation address, and any
+original BL in the displaced pair must reach its original destination.
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import struct
 import sys
+from collections import Counter
 from pathlib import Path
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
-from capstone.arm import ARM_OP_IMM, ARM_OP_MEM, ARM_REG_PC
-from unicorn import (
-    UC_ARCH_ARM,
-    UC_HOOK_CODE,
-    UC_MODE_ARM,
-    Uc,
-)
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, Uc
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
     UC_ARM_REG_LR,
@@ -47,9 +45,14 @@ sys.path.insert(0, str(ROOT / "tools"))
 from build_xt4_image import (  # noqa: E402
     BuildError,
     STUB_SLOT_SIZE,
+    apply_elf_segments,
     as_int,
     install_hooks,
     load_modules,
+    relocate_displaced_instruction,
+    validate_log_dependencies,
+    validate_manifest,
+    validate_symbol_targets,
 )
 
 REG_IDS = {
@@ -71,27 +74,76 @@ def fail(message: str) -> None:
     raise SystemExit(f"verify_xt4_hooks: FAIL: {message}")
 
 
+def expect_error(fn, label: str) -> None:
+    try:
+        fn()
+    except BuildError:
+        return
+    fail(f"{label}: expected BuildError was not raised")
+
+
+def decode_arm_branch(address: int, word: int):
+    if (word & 0x0E000000) != 0x0A000000:
+        return None
+    imm = word & 0xFFFFFF
+    if imm & 0x800000:
+        imm -= 0x1000000
+    return address + 8 + (imm << 2), (word >> 28) & 0xF, (word >> 24) & 1
+
+
+def encode_arm_branch(condition: int, link: int, address: int, target: int) -> int:
+    offset = target - (address + 8)
+    if offset & 3:
+        fail(f"branch target {target:#x} is not word aligned")
+    imm = offset >> 2
+    if not (-0x800000 <= imm <= 0x7FFFFF):
+        fail(f"branch {address:#x} -> {target:#x} is out of range")
+    return ((condition & 0xF) << 28) | 0x0A000000 | ((link & 1) << 24) | (imm & 0xFFFFFF)
+
+
+def expected_relocated_tail(stock: bytes, site: int, new_address: int) -> bytes:
+    words = struct.unpack("<II", stock)
+    relocated = []
+    for index, word in enumerate(words):
+        decoded = decode_arm_branch(site + index * 4, word)
+        if decoded is None:
+            relocated.append(word)
+        else:
+            target, condition, link = decoded
+            relocated.append(encode_arm_branch(condition, link, new_address + index * 4, target))
+    return struct.pack("<II", *relocated)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--elf", type=Path, default=ROOT / "build" / "af3.elf")
+    parser.add_argument("--eye-flow-elf", type=Path, default=ROOT / "build" / "eye_flow.elf")
+    parser.add_argument("--eye-window36-elf", type=Path,
+                        default=ROOT / "build" / "eye_window36.elf")
     parser.add_argument("--logger-elf", type=Path, default=None)
     args = parser.parse_args(argv)
+
     manifest_path = ROOT / "configs" / "xt4-2.12-hooks.json"
     manifest = json.loads(manifest_path.read_text("utf-8"))
+    validate_manifest(manifest)
     module_items = [
         ("af", args.elf),
-        ("eye_flow", ROOT / "build" / "eye_flow.elf"),
-        ("eye_window36", ROOT / "build" / "eye_window36.elf"),
+        ("eye_flow", args.eye_flow_elf),
+        ("eye_window36", args.eye_window36_elf),
     ]
     if args.logger_elf is not None:
         module_items.append(("logger", args.logger_elf))
-    symbols, _segments, _modules = load_modules(module_items)
-    if manifest.get("schema") != 1:
-        fail("unsupported manifest schema")
+    symbols, _segments, modules = load_modules(module_items)
+    validate_symbol_targets(modules, manifest)
+    start_deps = validate_log_dependencies(modules)
+    if args.logger_elf is not None and start_deps is None:
+        fail("logging variant did not declare logging dependencies")
+    if args.logger_elf is None and start_deps is not None:
+        fail("non-logging variant unexpectedly declared logging dependencies")
 
-    tramps = manifest.get("trampoline_hooks", [])
-    directs = manifest.get("direct_bl_hooks", [])
-    fixed = manifest.get("fixed_patches", [])
+    tramps = manifest["trampoline_hooks"]
+    directs = manifest["direct_bl_hooks"]
+    fixed = manifest["fixed_patches"]
     max_addr = max(
         [as_int(h["xt4_site"], "xt4_site") + 8 for h in tramps]
         + [as_int(h["xt4_site"], "xt4_site") + 4 for h in directs]
@@ -147,19 +199,20 @@ def main(argv: list[str] | None = None) -> int:
             fail(f"{applied['name']}: unexpected stub length")
         if struct.unpack_from("<I", image, literal_addr)[0] != target:
             fail(f"{applied['name']}: literal does not point at target")
-        displaced = bytes.fromhex(hook["stock_bytes"])
-        if bytes(image[stub + wrapper:stub + wrapper + 8]) != displaced:
-            fail(f"{applied['name']}: displaced instructions are wrong")
+        stock = bytes.fromhex(hook["stock_bytes"])
+        expected_tail = expected_relocated_tail(stock, site, stub + wrapper)
+        actual_tail = bytes(image[stub + wrapper:stub + wrapper + 8])
+        if actual_tail != expected_tail:
+            fail(f"{applied['name']}: displaced instructions are not relocated: "
+                 f"{actual_tail.hex()} != {expected_tail.hex()}")
+        if bytes.fromhex(applied["displaced_bytes"]) != expected_tail:
+            fail(f"{applied['name']}: report displaced_bytes is wrong")
         branch = struct.unpack_from("<I", image, stub + wrapper + 8)[0]
         if (branch >> 24) != 0xEA:
             fail(f"{applied['name']}: tail is not an unconditional branch")
-        imm = branch & 0xFFFFFF
-        if imm & 0x800000:
-            imm -= 0x1000000
-        branch_target = stub + wrapper + 8 + 8 + (imm << 2)
+        branch_target = decode_arm_branch(stub + wrapper + 8, branch)[0]
         if branch_target != site + 8:
             fail(f"{applied['name']}: tail branch targets {branch_target:#x}, not {site + 8:#x}")
-        # Check the LDR ip immediate points at the literal.
         ldr_index = as_int(applied["ldr_index"], "ldr_index")
         ldr_addr = stub + ldr_index * 4
         ldr = struct.unpack_from("<I", image, ldr_addr)[0]
@@ -176,10 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         word = struct.unpack_from("<I", image, site)[0]
         if (word >> 24) != 0xEB:
             fail(f"{applied['name']}: direct hook is not a BL")
-        imm = word & 0xFFFFFF
-        if imm & 0x800000:
-            imm -= 0x1000000
-        if site + 8 + (imm << 2) != target:
+        if decode_arm_branch(site, word)[0] != target:
             fail(f"{applied['name']}: BL target is wrong")
 
     for applied in report["fixed_patches"]:
@@ -188,28 +238,97 @@ def main(argv: list[str] | None = None) -> int:
         if bytes(image[site:site + len(patched)]) != patched:
             fail(f"{applied['name']}: fixed patch bytes are wrong")
 
-    # Unicorn wrapper test: replace each target with code that clobbers r0-r2
-    # and flags, then returns. The wrapper must restore the original state and
-    # pass the selected argument register as r0.
+    # Builder negative tests independent of any real base image.
+    broken = copy.deepcopy(manifest)
+    broken["trampoline_hooks"] = [h for h in broken["trampoline_hooks"]
+                                  if h["name"] != "accept"]
+    expect_error(lambda: validate_manifest(broken), "missing required trampoline")
+    broken = copy.deepcopy(manifest)
+    broken["schema"] = 2
+    expect_error(lambda: validate_manifest(broken), "wrong manifest schema")
+    expect_error(
+        lambda: relocate_displaced_instruction(0xE59F0000, 0x01000000, 0x02000000),
+        "PC-relative literal load in displaced tail",
+    )
+    scratch = bytearray(0x200)
+    wrote, zero_ranges = apply_elf_segments(
+        scratch,
+        [{"address": 0x100, "filesz": 4, "memsz": 8, "payload": b"\x01\x02\x03\x04"}],
+        False,
+    )
+    if wrote != [(0x100, 4)] or zero_ranges != [(0x104, 4)]:
+        fail("mixed PT_LOAD zero tail was not reported")
+    expect_error(
+        lambda: apply_elf_segments(
+            scratch,
+            [{"address": 0x1F0, "filesz": 0, "memsz": 0x20, "payload": b""}],
+            False,
+        ),
+        "BSS tail outside image",
+    )
+    fake_modules = [{
+        "role": "af", "symbols": {"fake_target": 0x00B00000},
+        "segments": [{"address": 0x00B00000, "filesz": 0, "memsz": 0x100, "flags": 6}],
+    }]
+    expect_error(
+        lambda: validate_symbol_targets(fake_modules, {
+            "trampoline_hooks": [{"name": "x", "target": "fake_target"}],
+            "direct_bl_hooks": [],
+        }),
+        "hook target outside executable segment",
+    )
+    # The logging dependency and module-pairing checks are tested below for the
+    # variant selected on the command line.
+    if start_deps is not None:
+        without_logger = [m for m in modules if m["role"] != "logger"]
+        expect_error(lambda: validate_log_dependencies(without_logger),
+                     "logging AF without logger")
+        logger_module = next(m for m in modules if m["role"] == "logger")
+        wrong = copy.deepcopy(modules)
+        wrong_logger = next(m for m in wrong if m["role"] == "logger")
+        wrong_logger["symbols"]["gfx_sd_log_init"] = start_deps["init"] + 4
+        expect_error(lambda: validate_log_dependencies(wrong),
+                     "logger address mismatch")
+        del logger_module
+    else:
+        # Default AF plus a logger ELF must be rejected as a mixed configuration.
+        try:
+            log_modules = load_modules([
+                ("af", ROOT / "build" / "af3-log.elf"),
+                ("eye_flow", args.eye_flow_elf),
+                ("eye_window36", args.eye_window36_elf),
+                ("logger", ROOT / "build" / "logger.elf"),
+            ])[2]
+        except BuildError as exc:
+            fail(f"negative-test fixture could not load logging modules: {exc}")
+        default_plus_logger = modules + [m for m in log_modules if m["role"] == "logger"]
+        expect_error(lambda: validate_log_dependencies(default_plus_logger),
+                     "default AF with logger")
+
     clobber = struct.pack("<4I", 0xE3A00055, 0xE3A01066, 0xE3B02000, 0xE12FFF1E)
     for applied in report["trampoline_hooks"]:
         hook = tramp_by_name[applied["name"]]
+        site = as_int(applied["xt4_site"], "xt4_site")
         stub = as_int(applied["stub"], "stub")
         target = as_int(applied["target_address"], "target_address")
         wrapper = as_int(applied["wrapper_size"], "wrapper_size")
         uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         uc.mem_map(0x00890000, 0x10000)
+        uc.mem_map(0x024C0000, 0x20000)
+        uc.mem_map(0x01270000, 0x10000)
         uc.mem_map(0x00100000, 0x10000)
+        uc.mem_write(site, bytes.fromhex(hook["stock_bytes"]))
         uc.mem_write(stub, bytes.fromhex(applied["stub_bytes"]))
         uc.mem_write(target, clobber)
         initial = {reg: 0x100 + i for i, reg in enumerate(ALL_REGS)}
         initial[UC_ARM_REG_LR] = 0x0000BEEF
         initial[UC_ARM_REG_SP] = 0x0010F000
+        # Keep r4 on mapped scratch memory for tails that read [r4].
+        initial[UC_ARM_REG_R4] = 0x0010E000
         for reg, value in initial.items():
             uc.reg_write(reg, value)
-        # Keep Unicorn's current ARM mode bits; only change the APSR fields.
         base_cpsr = uc.reg_read(UC_ARM_REG_CPSR)
-        initial_cpsr = (base_cpsr & ~0xF80F0000) | 0xA8050000  # NZCVQ+GE sample
+        initial_cpsr = (base_cpsr & ~0xF80F0000) | 0xA8050000
         uc.reg_write(UC_ARM_REG_CPSR, initial_cpsr)
         called = {}
 
@@ -225,8 +344,8 @@ def main(argv: list[str] | None = None) -> int:
         uc.hook_add(UC_HOOK_CODE, on_target, begin=target, end=target)
         try:
             uc.emu_start(stub, stub + wrapper)
-        except Exception as exc:  # unicorn raises UcError
-            fail(f"{applied['name']}: unicorn error: {exc}")
+        except Exception as exc:
+            fail(f"{applied['name']}: unicorn wrapper error: {exc}")
         if "r0" not in called:
             fail(f"{applied['name']}: target was not called")
         arg = hook.get("arg")
@@ -244,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
             fail(f"{applied['name']}: target r0={called['r0']:#x}, "
                  f"expected {arg}={initial[REG_IDS[arg]]:#x}")
         if uc.reg_read(UC_ARM_REG_PC) != stub + wrapper:
-            fail(f"{applied['name']}: did not stop at the displaced-instruction boundary")
+            fail(f"{applied['name']}: did not stop at the displaced boundary")
         for reg in ALL_REGS:
             if uc.reg_read(reg) != initial[reg]:
                 fail(f"{applied['name']}: register {reg} was not restored")
@@ -255,12 +374,46 @@ def main(argv: list[str] | None = None) -> int:
         if (uc.reg_read(UC_ARM_REG_CPSR) & 0xF80F0000) != (initial_cpsr & 0xF80F0000):
             fail(f"{applied['name']}: APSR flags were not restored")
 
+        if hook["name"] == "cancelled":
+            # The displaced pair ends in `pop {... pc}`: it returns to the
+            # caller, not to site+8. Static relocation checks cover it.
+            continue
+        stock_word0, stock_word1 = struct.unpack("<II", bytes.fromhex(hook["stock_bytes"]))
+        expected_targets = Counter()
+        for index, word in enumerate((stock_word0, stock_word1)):
+            decoded = decode_arm_branch(site + index * 4, word)
+            if decoded is not None:
+                branch_target = decoded[0]
+                if not (0x00890000 <= branch_target < 0x008A0000
+                        or 0x024C0000 <= branch_target < 0x024E0000
+                        or 0x01270000 <= branch_target < 0x01280000):
+                    fail(f"{applied['name']}: branch tail target {branch_target:#x} "
+                         "is outside the Unicorn test mappings")
+                expected_targets[branch_target] += 1
+                uc.mem_write(branch_target, struct.pack("<I", 0xE12FFF1E))  # bx lr
+        tail_hits = Counter()
+
+        def on_tail(uc_obj, address, _size, _user):
+            tail_hits[address] += 1
+
+        for branch_target in expected_targets:
+            uc.hook_add(UC_HOOK_CODE, on_tail, begin=branch_target, end=branch_target)
+        try:
+            uc.emu_start(stub + wrapper, site + 8)
+        except Exception as exc:
+            fail(f"{applied['name']}: unicorn tail error: {exc}")
+        if uc.reg_read(UC_ARM_REG_PC) != site + 8:
+            fail(f"{applied['name']}: tail did not reach continuation {site + 8:#x}")
+        if tail_hits != expected_targets:
+            fail(f"{applied['name']}: relocated branch targets {dict(tail_hits)} "
+                 f"!= expected {dict(expected_targets)}")
+
     label = args.elf.name
     print(f"verify_xt4_hooks [{label}]: {len(report['trampoline_hooks'])} trampoline hooks, "
           f"{len(report['direct_bl_hooks'])} direct BL hooks, "
           f"{len(report['fixed_patches'])} fixed patches, "
           f"{len(report['skipped_hooks'])} optional hooks skipped")
-    print(f"verify_xt4_hooks [{label}]: unicorn wrapper test PASS "
+    print(f"verify_xt4_hooks [{label}]: unicorn wrapper + relocated-tail test PASS "
           f"({len(report['trampoline_hooks'])})")
     print(f"verify_xt4_hooks [{label}]: PASS")
     return 0

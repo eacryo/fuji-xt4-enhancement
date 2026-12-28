@@ -380,11 +380,12 @@
     "eye_flow_bss": "0x00c90000 (size 0x898)",
     "bss_basis": "Inside the X-T4-SDboot v1.0 ffboot raw image, base bytes all zero and outside the openfugaku X-T4 fixed reservations (language_data 0x8A0000..0x8E0000, language_fonts 0x8E0000..0xA40000, font_resources 0x9A0000..0xB00000). Runtime freedom from stock heap/DMA is not verified.",
     "note": "Candidate placements; emulator/hardware verification still required.",
-    "logger_text": "0x00895000 (size 0xa91)",
+    "logger_text": "0x00895000 (size 0xae1)",
     "logger_init": "0x00895010 (gfx_sd_log_init)",
     "logger_emit": "0x008957ec (gfx_sd_log_emit)",
     "logger_data": "0x00c9a000 (0x10 bytes; initialized log path template)",
     "logger_bss": "0x00c91000..0x00c99890 (0x8890 bytes)",
-    "logger_note": "Optional logging variant only: af3-log.elf calls gfx_sd_log_init at native init and trace() calls gfx_sd_log_emit. The default af3.elf remains logging-free. GFX_AF3_REQUEST_ID is unmapped on X-T4 and logged as 0; SD task/file I/O behaviour is unverified."
+    "logger_note": "Optional logging variant only: af3-log.elf declares .logdeps (magic 0x53444c47, version 1, logger init/emit addresses) and calls gfx_sd_log_init at native init; trace() calls gfx_sd_log_emit. Builder rejects logging AF without a matching --logger-elf and rejects default AF with a logger. Default af3.elf remains logging-free. GFX_AF3_REQUEST_ID is unmapped on X-T4 and logged as 0; SD task/file I/O behaviour is unverified.",
+    "logger_logdeps": "0x00893f3c (size 0x10; only in af3-log.elf; magic/version/init/emit)"
   }
 }

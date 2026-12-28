@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import shutil
 import struct
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -30,6 +33,15 @@ def align_up(value: int, alignment: int) -> int:
     return (value + alignment - 1) & ~(alignment - 1)
 
 
+def same_path(a: Path, b: Path) -> bool:
+    try:
+        if a.exists() and b.exists():
+            return a.samefile(b)
+    except OSError:
+        pass
+    return a.resolve() == b.resolve()
+
+
 def load_segments(path: Path) -> list[dict]:
     data = path.read_bytes()
     if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
@@ -41,12 +53,20 @@ def load_segments(path: Path) -> list[dict]:
     for index in range(phnum):
         off = phoff + index * phentsize
         (p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz,
-         p_flags, _p_align) = struct.unpack_from("<8I", data, off)
+         p_flags, p_align) = struct.unpack_from("<8I", data, off)
         if p_type != PT_LOAD:
             continue
+        if p_filesz > p_memsz:
+            raise ValueError(f"PT_LOAD filesz {p_filesz:#x} exceeds memsz {p_memsz:#x}")
+        if p_offset + p_filesz > len(data):
+            raise ValueError("PT_LOAD file range lies outside the ELF file")
         address = p_paddr or p_vaddr
         segments.append({
             "address": address,
+            "vaddr": p_vaddr,
+            "paddr": p_paddr,
+            "offset": p_offset,
+            "align": p_align,
             "filesz": p_filesz,
             "memsz": p_memsz,
             "flags": p_flags,
@@ -64,6 +84,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true",
                         help="allow overwriting non-zero bytes in the base image")
     args = parser.parse_args(argv)
+
+    for output_path in (args.output / "ffboot.bin", args.output / "ffinit.bin"):
+        for input_path in (args.ffboot, args.ffinit, args.elf):
+            if same_path(output_path, input_path):
+                raise SystemExit(
+                    f"refusing output path {output_path} that aliases input {input_path}"
+                )
+    if args.output.exists() and not args.output.is_dir():
+        raise SystemExit(f"output path {args.output} exists and is not a directory")
 
     base_boot = args.ffboot.read_bytes()
     base_init = args.ffinit.read_bytes()
@@ -117,11 +146,20 @@ def main(argv: list[str] | None = None) -> int:
     new_init = bytearray(base_init)
     struct.pack_into("<I", new_init, FFINIT_CRC_OFFSET, new_crc)
 
-    args.output.mkdir(parents=True, exist_ok=True)
-    boot_out = args.output / "ffboot.bin"
-    init_out = args.output / "ffinit.bin"
-    boot_out.write_bytes(image)
-    init_out.write_bytes(new_init)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".ffboot-build-", dir=str(args.output.parent)))
+    try:
+        (staging / "ffboot.bin").write_bytes(image)
+        (staging / "ffinit.bin").write_bytes(new_init)
+        if args.output.exists():
+            for name in ("ffinit.bin", "ffboot.bin"):
+                os.replace(staging / name, args.output / name)
+            staging.rmdir()
+        else:
+            os.replace(staging, args.output)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
 
     print(f"wrote segments: {', '.join(f'{a:#x}+{n:#x}' for a, n in wrote)}")
     print(f"ffboot.bin: {len(image)} bytes crc32={new_crc:#010x} "

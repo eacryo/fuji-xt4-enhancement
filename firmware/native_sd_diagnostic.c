@@ -19,6 +19,7 @@ static char gfx_sdlog_text[18432] __attribute__((aligned(64)));
 static char gfx_sdlog_path[] = "C:\\AF000001.LOG";
 static volatile unsigned int gfx_sdlog_next, gfx_sdlog_wake_pending, gfx_sdlog_active;
 static volatile unsigned int gfx_sdlog_force;
+static volatile unsigned int gfx_sdlog_emitting;
 static unsigned int gfx_sdlog_started, gfx_sdlog_written_sequence, gfx_sdlog_file_created;
 static unsigned int gfx_sdlog_frequency, gfx_sdlog_poll_count;
 static unsigned int gfx_sdlog_file_index, gfx_sdlog_session, gfx_sdlog_volume, gfx_sdlog_volume_bytes;
@@ -35,6 +36,7 @@ volatile int gfx_sdlog_task_result, gfx_sdlog_last_write_result, gfx_sdlog_last_
 volatile int gfx_sdlog_last_seek_result;
 volatile unsigned int gfx_sdlog_open_result, gfx_sdlog_lost_events, gfx_sdlog_written_bytes;
 volatile unsigned int gfx_sdlog_window_start;
+volatile unsigned int gfx_sdlog_emit_dropped;
 
 /* 方法说明：AFD5使用原厂系统tick；AFD4使用通用计数器，流式格式使用独立BOOT签名。 */
 static unsigned long long gfx_sdlog_clock(void) {
@@ -263,6 +265,11 @@ void gfx_sd_log_init(void) {
 /* 方法说明：原子预留独立事件槽并在字段写完后发布；只在尚未投递唤醒时通知原厂日志任务。 */
 void gfx_sd_log_emit(unsigned int event_id, unsigned int a, unsigned int b, unsigned int c, unsigned int d) {
     if (!gfx_sdlog_active) return;
+    /* A preempted producer must not let another producer wrap and reuse its slot. */
+    if (__atomic_exchange_n(&gfx_sdlog_emitting, 1, __ATOMIC_ACQ_REL)) {
+        __atomic_fetch_add(&gfx_sdlog_emit_dropped, 1, __ATOMIC_RELAXED);
+        return;
+    }
     unsigned int sequence = __atomic_fetch_add(&gfx_sdlog_next, 1, __ATOMIC_RELAXED);
     GfxSdLogEvent *event = &gfx_sdlog_ring[sequence % GFX_LOG_CAPACITY];
     __atomic_store_n(&event->sequence, 0, __ATOMIC_RELEASE);
@@ -272,6 +279,7 @@ void gfx_sd_log_emit(unsigned int event_id, unsigned int a, unsigned int b, unsi
     event->time_hi = (unsigned int)(now >> 32);
     event->a = a; event->b = b; event->c = c; event->d = d;
     __atomic_store_n(&event->sequence, sequence + 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&gfx_sdlog_emitting, 0, __ATOMIC_RELEASE);
     if (__atomic_exchange_n(&gfx_sdlog_wake_pending, 1, __ATOMIC_ACQ_REL) == 0)
         ((int (*)(unsigned int))0x00056164)(GFX_LOG_TASK);
 }

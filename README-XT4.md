@@ -19,10 +19,11 @@
 
 - 已确认 Kailujiang/X-T4-SDboot v1.0 的 `ffinit.bin`/`ffboot.bin` 格式：ffboot 是从地址 0 开始的 70,504,448 字节原始 RAM 镜像；ffinit 的 `+0x4784/+0x4788/+0x478C` 分别存 ffboot 长度、CRC32、64 KiB 对齐跨度；normal 版校验 CRC，fastboot 版跳过。
 - `tools/patch_ffboot.py`：低层离线 patcher，写入 ELF PT_LOAD 段并更新 ffinit CRC32；不解决钩子或运行时落点。
-- `tools/build_xt4_image.py`：当前构建器，加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，可选加载日志变体 `build/af3-log.elf` + `build/logger.elf`，校验原厂站点字节/stub 空槽/BSS 零区，安装功能钩子并写出 `ffboot.bin`、`ffinit.bin`、`build-report.json`。
+- `tools/build_xt4_image.py`：当前构建器，加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，可选加载日志变体 `build/af3-log.elf` + `build/logger.elf`；校验 ELF 类型/段/符号所在可执行区、原厂站点字节、stub 空槽、必需钩子清单、BSS/内存区重叠和日志依赖，安装功能钩子并写出 `ffboot.bin`、`ffinit.bin`、`build-report.json`。
 - `configs/xt4-2.12-hooks.json`：GFX100S 2.12 stock → X-T4 的功能钩子字节级清单（构建器唯一数据源）。
 - 已安装：
   - **10 个 trampoline**：AF3 phase / observe / filter / map_eye_descriptor / map_face / cancelled / complete / accept / prepare，以及眼缺失重试（`gfx_native_eye_missing_retry`，6 参数自定义模板）。
+  - 被覆盖的两条原厂指令若含相对 `BL`（filter / accept / prepare），stub 中按原目标重新编码；其他未支持的 PC 相对指令会被构建器拒绝。
   - **8 个必需直接 `BL`**：init、box、timer_create、3 处 timer_cancel、eye_resample、eye_select。
   - **1 个固定补丁**：眼工作窗 `0x28→0x24`（40→36）。
   - 可选 `fourth` 钩子在 `GFX_AF3_FOURTH` 打开且存在 `gfx_af3_native_fourth` 符号时才安装；当前构建跳过。
@@ -33,7 +34,7 @@
 - 落点候选：
   - 代码：AF `.text @ 0x890000`，stub 槽位 `0x894C00..0x894E80`；眼缺失重试 `0x898000`；眼 flow `0x899000`。
   - BSS：AF `.bss @ 0x00B00000..0x00C8F195`，眼模块 `.bss @ 0x00C90000..0x00C90898`。两段都在 ffboot 镜像内，base 字节全 0，且避开 FujiMod/openfugaku-tools 的 X-T4 固定预留（语言/字体资源 `0x008A0000..0x00B00000`）。运行期是否会被原厂堆/DMA 动态占用仍未验证。
-  - 可选日志器：`.text @ 0x895000`，`.data @ 0x00C9A000`（路径模板 0x10 字节），`.bss @ 0x00C91000..0x00C99890`（0x8890 字节）；`gfx_sd_log_init @ 0x895010`，`gfx_sd_log_emit @ 0x8957EC`。均位于 ffboot 镜像内、基础字节为 0 或未使用空区。
+  - 可选日志器：`.text @ 0x895000`，`.data @ 0x00C9A000`（路径模板 0x10 字节），`.bss @ 0x00C91000..0x00C99890`（0x8890 字节）；`gfx_sd_log_init @ 0x895010`，`gfx_sd_log_emit @ 0x8957EC`。日志 AF ELF 另含 `.logdeps @ 0x893F3C`（16 字节）声明所需日志入口。均位于 ffboot 镜像内、基础字节为 0 或未使用空区。
 
 ### 可选 SD 日志变体（离线）
 
@@ -41,6 +42,7 @@
   - `build/af3-log.elf`：`gfx_af3_native_init` 末尾调用 `gfx_sd_log_init()`，`trace()` 通过 `gfx_sd_log_emit` 写 RAM 事件环；
   - `build/logger.elf`：独立的低优先级写卡任务 + 事件环（不依赖 AF 模块的代码区/BSS）。
 - 未映射的 `GFX_AF3_REQUEST_ID` 在日志中固定记录为 `0`，避免读取未验证的 X-T4 高地址；`GFX_AF3_DATA_ADDRESS` 记录当前 AF BSS 基址 `0x00B00000`。
+- `af3-log.elf` 的 `.logdeps` 区会校验日志器是否配对：缺少 `--logger-elf`、日志器地址不匹配、或给默认无日志 AF ELF 误带日志器时构建器都会拒绝。日志事件发射带并发忙标志，竞争时丢弃并计数，避免预占生产者被覆盖。
 - 生成本地日志实验镜像：
 
   ```sh
@@ -50,7 +52,7 @@
     --output /tmp/xt4-image-log
   ```
 
-- 已验证：日志 ELF 无残留 GFX 地址；日志器事件环在 Unicorn 中能发布记录；日志镜像与 base 的差异全部落在声明的模块/钩子/stub/日志范围内；`ffinit` 仅 CRC 字段变化。
+- 已验证：日志 ELF 的扫描范围无旧 GFX 地址；日志器事件环和忙时丢弃在 Unicorn 中通过；日志镜像与 base 的差异全部落在声明的模块/钩子/stub/日志范围内；`ffinit` 仅 CRC 字段变化。
 - **未验证**：`GFX_LOG_TASK=201` 是否空闲、`gfx_sd_log_init()` 的任务创建、`sd-aflog` 写卡任务、文件 API 返回值、日志路径/卷号、`gfx_sd_log_heap()` 堆统计。不要把带日志镜像当作已在 X-T4 上安全的运行时版本。
 
 ## 构建与检查（离线）
@@ -62,17 +64,19 @@ sh build_arm.sh
 sh tools/run_checks.sh
 ```
 
+`run_checks.sh` 支持 `OUT=/path` 指定统一产物目录和 `PY=/path/to/python` 指定解释器；不设置时使用 `/tmp/xt4-venv/bin/python`（若存在）或 `PATH` 中的 `python3`。
+
 当前（LLVM 23.1.8，Apple Silicon host）检查结果：
 
 - `build/af3.elf`：`.text @ 0x890000` 大小 `0x3e30`，entry `gfx_af3_native_init @ 0x891928`；`.bss @ 0x00B00000` 大小 `0x18f195`；无未定义符号。
-- `build/af3-log.elf`：`.text @ 0x890000` 大小 `0x3f3c`（含日志调用）；`.bss @ 0x00B00000` 仍为 `0x18f195`。
-- `build/logger.elf`：`.text @ 0x895000` 大小 `0xa91`；`.data @ 0x00C9A000` 大小 `0x10`；`.bss @ 0x00C91000` 大小 `0x8890`。
+- `build/af3-log.elf`：`.text @ 0x890000` 大小 `0x3f3c`（含日志调用），`.logdeps @ 0x893f3c` 大小 `0x10`；`.bss @ 0x00B00000` 仍为 `0x18f195`。
+- `build/logger.elf`：`.text @ 0x895000` 大小 `0xae1`；`.data @ 0x00C9A000` 大小 `0x10`；`.bss @ 0x00C91000` 大小 `0x8890`。
 - `build/eye_flow.elf`：`.text @ 0x899000` 大小 `0x65c`，`.bss @ 0x00C90000` 大小 `0x898`。
 - `build/eye_window36.elf`：`.text @ 0x898000` 大小 `0x1aa`。
-- `verify_elf.py`：对 `af3.elf`、`af3-log.elf`、`eye_flow.elf`、`eye_window36.elf`、`logger.elf` 均 PASS（无残留 GFX100S 地址）。
+- `verify_elf.py`：对 `af3.elf`、`af3-log.elf`、`eye_flow.elf`、`eye_window36.elf`、`logger.elf` 均 PASS；结论限于已扫描的 `movw/movt` 常量、PC 相对字面量和直接 `B`/`BL` 目标，并检查 `.text` 解码覆盖率。
 - `emulate_geometry.py`：PASS（几何描述符/area 输出一致）。
-- `verify_xt4_hooks.py`：对 `af3.elf` 和 `af3-log.elf` 两个变体均 PASS（10 个 trampoline、8 个必需直接 `BL`、1 个固定补丁；可选 `fourth` 跳过；10 个 trampoline 包装器的 Unicorn 参数/寄存器/APSR 恢复测试 PASS）。
-- `verify_sd_logger.py`：PASS（RAM 事件环单事件发布测试；任务创建和 SD 文件 I/O 明确标记为 NOT RUN）。
+- `verify_xt4_hooks.py`：对 `af3.elf` 和 `af3-log.elf` 两个变体均 PASS（10 个 trampoline、8 个必需直接 `BL`、1 个固定补丁；可选 `fourth` 跳过；每个 trampoline 的 Unicorn 参数/寄存器/APSR 恢复、重定位尾部执行和 BL 原目标到达检查均 PASS；并含日志依赖/清单/混合段负例测试）。
+- `verify_sd_logger.py`：PASS（RAM 事件环发布 + 并发忙时丢弃测试；任务创建和 SD 文件 I/O 明确标记为 NOT RUN）。
 - 完整日志见 [docs/xt4/evidence/m2-checks.log](docs/xt4/evidence/m2-checks.log)。
 
 ## 生成实验镜像（需要自备 base 对）

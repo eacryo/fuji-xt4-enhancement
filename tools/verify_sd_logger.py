@@ -11,6 +11,7 @@ import struct
 import shutil
 import subprocess
 import sys
+import argparse
 from pathlib import Path
 
 from unicorn import UC_ARCH_ARM, UC_MODE_ARM, Uc
@@ -49,12 +50,16 @@ def symbols(path: Path) -> dict[str, int]:
     return result
 
 
-def main() -> int:
-    elf = ROOT / "build" / "logger.elf"
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--elf", type=Path, default=ROOT / "build" / "logger.elf")
+    args = parser.parse_args(argv)
+    elf = args.elf
     sym = symbols(elf)
     required = (
         "gfx_sd_log_emit", "gfx_sdlog_active", "gfx_sdlog_next",
         "gfx_sdlog_ring", "gfx_sdlog_wake_pending",
+        "gfx_sdlog_emitting", "gfx_sdlog_emit_dropped",
     )
     for name in required:
         if name not in sym:
@@ -64,6 +69,8 @@ def main() -> int:
     nxt = sym["gfx_sdlog_next"]
     ring = sym["gfx_sdlog_ring"]
     wake = sym["gfx_sdlog_wake_pending"]
+    emitting = sym["gfx_sdlog_emitting"]
+    dropped = sym["gfx_sdlog_emit_dropped"]
     stop = 0x0089FF00
     uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     uc.mem_map(0x00890000, 0x10000)
@@ -80,18 +87,21 @@ def main() -> int:
     uc.mem_write(active, struct.pack("<I", 1))
     uc.mem_write(wake, struct.pack("<I", 1))
     uc.mem_write(nxt, struct.pack("<I", 0))
-    sp = 0x0010F000
-    uc.reg_write(UC_ARM_REG_SP, sp)
-    uc.mem_write(sp, struct.pack("<I", 0x44444444))
-    uc.reg_write(UC_ARM_REG_R0, 0x1234)
-    uc.reg_write(UC_ARM_REG_R1, 1)
-    uc.reg_write(UC_ARM_REG_R2, 2)
-    uc.reg_write(UC_ARM_REG_R3, 3)
-    uc.reg_write(UC_ARM_REG_LR, stop)
-    try:
-        uc.emu_start(emit, stop)
-    except Exception as exc:
-        fail(f"unicorn error: {exc}")
+    def call_emit(event: int) -> None:
+        sp = 0x0010F000
+        uc.reg_write(UC_ARM_REG_SP, sp)
+        uc.mem_write(sp, struct.pack("<I", 0x44444444))
+        uc.reg_write(UC_ARM_REG_R0, event)
+        uc.reg_write(UC_ARM_REG_R1, 1)
+        uc.reg_write(UC_ARM_REG_R2, 2)
+        uc.reg_write(UC_ARM_REG_R3, 3)
+        uc.reg_write(UC_ARM_REG_LR, stop)
+        try:
+            uc.emu_start(emit, stop)
+        except Exception as exc:
+            fail(f"unicorn error: {exc}")
+
+    call_emit(0x1234)
     if uc.reg_read(UC_ARM_REG_PC) != stop:
         fail("emit did not return to the stop address")
     if struct.unpack("<I", uc.mem_read(nxt, 4))[0] != 1:
@@ -102,7 +112,18 @@ def main() -> int:
     sequence, event, _time_lo, _time_hi, a, b, c, d = record
     if (sequence, event, a, b, c, d) != (1, 0x1234, 1, 2, 3, 0x44444444):
         fail(f"unexpected ring record {record!r}")
-    print("verify_sd_logger: RAM event ring smoke test PASS")
+    if struct.unpack("<I", uc.mem_read(emitting, 4))[0] != 0:
+        fail("emitting latch was not released")
+    # Simulate a preempted producer: a second producer must drop rather than wrap.
+    uc.mem_write(emitting, struct.pack("<I", 1))
+    call_emit(0x5678)
+    if struct.unpack("<I", uc.mem_read(nxt, 4))[0] != 1:
+        fail("busy emit changed next")
+    if struct.unpack("<I", uc.mem_read(dropped, 4))[0] != 1:
+        fail("busy emit drop was not counted")
+    if struct.unpack("<8I", uc.mem_read(ring, 32)) != record:
+        fail("busy emit modified the ring record")
+    print("verify_sd_logger: RAM event ring + busy-drop smoke test PASS")
     print("verify_sd_logger: task creation and SD file I/O NOT RUN (needs runtime validation)")
     print("verify_sd_logger: PASS")
     return 0

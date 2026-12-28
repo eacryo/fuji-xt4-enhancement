@@ -1,4 +1,4 @@
-build OK -> /Users/ceres/Downloads/fuji-xp4-face/build/af3.elf, /Users/ceres/Downloads/fuji-xp4-face/build/af3-log.elf (SD logging variant)
+build OK -> /Users/ceres/IdeaProjects/fuji-xp4-face/build/af3.elf, /Users/ceres/IdeaProjects/fuji-xp4-face/build/af3-log.elf (SD logging variant)
 ELF af3.elf .text: 0x890000 0x3e30
 decoded coverage: 15716/15920 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
 old GFX100S constants found: none

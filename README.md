@@ -63,7 +63,7 @@ python3 tools/build_xt4_image.py --help
 
 1. 用 v2 在真机上取回屏幕、真人各一份带时间戳的日志，确认 `0xA9/0xA5–0xA7` 是否出现。
 2. 接入 A/C 分类表门槛调整：先定位 X-T4 运行期分类表副本/地址；上游目前只有离线 Rust 模型 `--profile ac48`，不能直接使用 GFX 地址。
-3. 评估原厂菜单“开启增强对焦”开关：需要设置注册表、菜单资源、运行时旁路三层工作；[openfugaku-tools](https://github.com/openfugaku/openfugaku-tools) 的 X100V 65:24 研究和 X-T4 控制模型可作为参考，但不是现成开关。
+3. 评估原厂菜单“开启增强对焦”开关：需要设置注册表、菜单资源、运行时旁路三层工作；[openfugaku-tools](https://github.com/openfugaku/openfugaku-tools) 的 X100V 65:24 研究可作为蓝本，其模拟器已经能用 X-T4 调试键名自动打开/导航原厂菜单，可用于后续菜单 UI 的截图验证；它仍不是现成开关。
 4. 继续做同场景 A/B、各 AF 模式、长时间稳定性、误检和写卡故障验证。
 
 ## 许可与致谢

@@ -155,7 +155,10 @@ python3 tools/build_xt4_image.py \
 
 ## openfugaku-tools 对本项目的参考价值
 
-- `catalog/bodies/xt4/controls.json` 提供 X-T4 的完整物理按键/拨盘/开关定义（34 个控件，包括 Fn1、后拨轮、AF-ON、对焦模式 S/C/M、MENU/OK 等）；当前 openfugaku 的模拟器已有控制输入模型，若更新到对应版本，可用于模拟菜单操作和 AF-ON/快门测试，减少对真机的依赖。
+- `catalog/bodies/xt4/controls.json` 与 `catalog/firmware/xt4/2.12/control-ids.generated.json` 提供 X-T4 的完整物理按键/拨盘/开关定义和固件输入行（34 个控件，包括 Fn1、后拨轮、AF-ON、对焦模式 S/C/M、MENU/OK 等）。
+- **已在当前预编译模拟器中实测**：动作文件里的 `control` 字段要使用 X-T4 固件的调试键名，而不是 `catalog/bodies/xt4/controls.json` 的控件 id（例如应写 `EXE_M`、`UP`、`DOWN`、`LEFT`、`RIGHT`、`DISP_B`、`S1`、`S2`、`FUNCTION`；写 `menu_ok_button` 或 `af_on_button` 会被拒绝）。用 `EXE_M` 已能打开原厂菜单，并用 `LEFT/DOWN/RIGHT/DOWN...` 导航到 `AF/MF SETTING` 第 2 页、进入 `FACE/EYE DETECTION SETTING` 子菜单（截图确认 `FACE DETECTION ON` / `OFF` 选项）。这使“开启增强对焦”菜单项的自动化截图验证成为可能，不必每次都上真机。
+- **当前模拟器限制**：`AF-ON` 没有可用调试键名，`af_on_button`/`menu_ok_button` 作为动作名会被拒绝；`AF-ON` 按钮只能走物理 GPIO/扫描行，而 application-profile 的定时 GPIO 动作不被支持，因此暂时无法通过动作文件按 AF-ON。`S1` 半按动作可被接受，但快速测试没有在日志里产生 AF 请求；在菜单里打开 `FACE DETECTION ON` 后，**未改动的原厂 ffboot 可以正常运行**，而带我们 AF 模块的镜像在模拟器 CPU1 上报告 `Unaligned ARM data-abort diagnosis is unsupported`。因此在解决该模拟器/未对齐访存问题前，openfugaku 还不能替代真机验证我们的 AF 搜索钩子；菜单 UI 验证则已经可用。
+- `crates/recovery/examples/xp4_fast_sd_card.rs` 可以从官方 X-T4 2.12 `FWUP0024.DAT` 生成 base 对（需在干净的 openfugaku checkout 中编译，本机约 2 分 20 秒）。已实测生成 `ffboot.bin`/`ffinit.bin`，并用本项目 `tools/build_xt4_image.py` 成功在其上构建 v2 镜像且在模拟器中启动到拍摄界面。该 base 与当前测试包使用的 base 不相同，不能混用；如果把后续测试包切到这个 base，应先单独做一次真机启动验证。
 - `research/x100v-65-24/` 是 X-Processor 4 上通过 SD 卡扩展原生菜单的完整开源先例：包含新增菜单行、Q/主菜单标签、图标、设置保存和启动后资源重载的注意事项。它与 X-T4 的“开启增强对焦”菜单目标最接近，可作为下一阶段菜单方案的蓝本；但它不是 X-T4 的可直接运行补丁，X-T4 的菜单地址和设置存储仍需单独验证。
 - `catalog/firmware/xt4/2.12/` 的 `control-ids`、`memory-reservations`、`state` 等资料可帮助确认控制输入路径、保留内存区和可安全放置的地址；之前已用其 timer/interval-timer 资料辅助确认 X-T4 日志时钟候选。
 - 它不包含 X-T4 的人脸检测/分类表模型，也不能直接给出 A/C 分类表的运行期地址；A/C 门槛仍需从 X-T4 固件/DAT/RAM 另行定位。

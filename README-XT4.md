@@ -1,120 +1,164 @@
-# X-T4 2.12 AF/眼搜索移植（离线实验版）
+# X-T4 2.12 AF/眼搜索移植（SD 冷启动实验版）
 
-本项目基于 `xlxsui/fuji-xp4-face`，将其 XP4 人脸/人眼对焦增强移植到 **FUJIFILM X-T4 v2.12**，目标是产出可通过 SD 卡冷启动使用的增强固件包（不写机内闪存）。技术细节见 [M2 发现文件](docs/xt4/M2-FINDINGS.md) 和 [移植清单](docs/xt4/PORTING-CHECKLIST.md)。
-模拟器复现步骤见 [docs/xt4/EMULATOR.md](docs/xt4/EMULATOR.md)。
+本项目基于 `xlxsui/fuji-xp4-face`，将 XP4 人脸/人眼对焦增强移植到 **FUJIFILM X-T4 v2.12**。固件通过 **SD 卡冷启动**加载到 RAM，不写机内闪存；关机后重新从原厂固件启动。详细地址/钩子分析见 [PORTING-CHECKLIST.md](docs/xt4/PORTING-CHECKLIST.md) 和 [M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)；模拟器复现见 [EMULATOR.md](docs/xt4/EMULATOR.md)。
 
-> **状态：实验性；模拟器应用启动已验证。** 无日志版和日志版已在 FujiMod 模拟器的 X-T4 2.12 应用启动路径运行到拍摄界面；AF 初始化、日志任务创建和虚拟 SD 写卡已实际执行。**尚未验证** ROM 复位 → `ffinit`/`ffboot` 的完整 SD 冷启动链、AF 搜索钩子的实际调度路径和真机。当前产物仍不应放进相机。
+> **当前状态（2026-12-28）**
+>
+> - **真机已验证**：SD 卡冷启动（Fn1 + 后拨轮）多次成功进入拍摄界面；AF/眼搜索钩子、日志写卡、眼模型日志和空候选补救已在真实 X-T4 2.12 上运行。
+> - **最新代码状态**：`main` / `xt4-2.12-port` 当前包含全量 v2 改动：X-T4 原厂 100Hz tick 时间戳、X-T4 本地第四窗状态、`0xA9/0xA5–0xA7` 日志、`0xA8` 空候选补救、GFX100S 眼排序模型 `accept=7000`。
+> - **v2 尚未上真机**：v2 已通过构建、ELF/钩子检查、Unicorn 第四窗定向测试和模拟器启动；需要真机日志确认第四窗实际触发和真实时间戳。
+> - **尚未接入**：A/C 分类表门槛调整；原厂菜单里的“开启增强对焦”运行时开关。
 
-## 已实现
+## 当前测试包
 
-### M1：AF 模块 X-T4 适配（离线可构建）
+本地构建产物（`artifacts/` 被 `.gitignore` 忽略，不随仓库提交）：
 
-- 用 X-T4 2.12 地址替换 GFX100S 的函数/数据引用：timer、mutex、fdet init、眼 sin/cos/select/search、任务、内存池、SDK 转换/读取、几何辅助等。
-- 14 处几何字段偏移改为 X-T4 的 `0x59C / 0x70 / 0x6A / 0x9F / 0xAD / 0x9B / 0x9C / 0x9D / 0x9E`；默认表改为 X-T4 `0x024D6A8C`，几何辅助改为 `0x012AA320`。
-- 互斥量 ID 改为 X-T4 的 `0x8C / 0x8F`。
-- 默认 `af3.elf` 未定义 `GFX_AF3_LOG_EMIT` 时 `trace()` 是空操作，避免读取未验证的 GFX 高地址日志区。
-- X-T4 SD 日志器源码（`firmware/native_sd_diagnostic.c/.h`）已可构建；默认 `af3.elf` 仍不含日志，另提供可选的 `af3-log.elf` + `logger.elf` 离线变体（见下文）。
-- `configs/xt4-2.12-runtime.json` 默认只开启 `GFX_AF3_REARM`；`GFX_AF3_FOURTH` 关闭，日志由构建脚本的可选变体开启。
+`artifacts/xt4-2.12-af-full-log-v2-experimental/`（及同名 `.zip`）是当前全量实验包：
 
-### M2：SD 启动镜像与功能钩子
+- `ffboot.bin` SHA-256：`44e31dc9810f6cdcb9ac16d9efb7e42c4af1f05a40e17f2bc72d358893b64542`
+- `ffinit.bin` SHA-256：`c334e70e4a12f506f3621e831f176e347a95f934dd055eb31fb5dbd55212d8a7`
+- ZIP SHA-256：`523f28306ad1c65ef6a6e648946b5709e864fce7b01c244130fc35bd1203a305`
 
-- 已确认 Kailujiang/X-T4-SDboot v1.0 的 `ffinit.bin`/`ffboot.bin` 格式：ffboot 是从地址 0 开始的 70,504,448 字节原始 RAM 镜像；ffinit 的 `+0x4784/+0x4788/+0x478C` 分别存 ffboot 长度、CRC32、64 KiB 对齐跨度；normal 版校验 CRC，fastboot 版跳过。
-- `tools/patch_ffboot.py`：低层离线 patcher，写入 ELF PT_LOAD 段并更新 ffinit CRC32；不解决钩子或运行时落点。
-- `tools/build_xt4_image.py`：当前构建器，加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，可选加载日志变体 `build/af3-log.elf` + `build/logger.elf`；校验 ELF 类型/段/符号所在可执行区、`.modulemeta` 版本与日志开关、必需钩子清单、原厂站点字节、stub 空槽、BSS/内存区重叠和日志依赖，并拒绝任何模块带可写初始化段。`ffboot` 之外的 BSS 只有在模块 ELF 带 `.zerobss` 元数据（精确声明 BSS 起止地址）时才允许；模块必须自己在初始化时清零该范围。安装功能钩子并写出 `ffboot.bin`、`ffinit.bin`、`rollback.json`、`build-report.json`。输出目录必须尚不存在，成功后在临时目录写完再整体改名发布。
-- `configs/xt4-2.12-hooks.json`：GFX100S 2.12 stock → X-T4 的功能钩子字节级清单（构建器唯一数据源）。
-- 已安装：
-  - **10 个 trampoline**：AF3 phase / observe / filter / map_eye_descriptor / map_face / cancelled / complete / accept / prepare，以及眼缺失重试（`gfx_native_eye_missing_retry`，6 参数自定义模板）。
-  - 被覆盖的两条原厂指令若含相对 `BL`（filter / accept / prepare），stub 中按原目标重新编码；其他未支持的 PC 相对指令会被构建器拒绝。
-  - **8 个必需直接 `BL`**：init、box、timer_create、3 处 timer_cancel、eye_resample、eye_select。
-  - **1 个固定补丁**：眼工作窗 `0x28→0x24`（40→36）。
-  - 可选 `fourth` 钩子在 `GFX_AF3_FOURTH` 打开且存在 `gfx_af3_native_fourth` 符号时才安装；当前构建跳过。
-- 眼搜索模块：
-  - `build/eye_flow.elf` 放在 `0x899000`（`gfx_eye_resample`、`gfx_eye_select` 等）；当前 `gfx_eye_rank_model` 是零初始化空模型，`gfx_eye_select` 因此只执行原厂选择逻辑。
-  - `build/eye_window36.elf` 放在 `0x898000`，stub 在 `0x898400`。
-- 钩子站点从 **GFX100S 2.12 stock**（`GXUP0004-212.DAT`）重新映射，而不是此前误用的 GFX2.13 应用层；旧 GFX2.13 `eye.json` 诊断站点表和对应 X-T4 地址已从映射文件中删除。诊断/事件包装器未移植；SD 日志器作为可选变体接入，日志路径在模块自己的 BSS。
-- 落点（模拟器验证后）：
-  - 代码：AF `.text @ 0x890000`，stub 槽位 `0x894C00..0x894E80`；眼缺失重试 `0x898000`；眼 flow `0x899000`。ffboot 中 `0x890000..0x89FD0C` 在模拟器 40 秒原厂运行中保持为零。
-  - AF `.bss @ 0x004340000..0x044CF195`，位于 ffboot 镜像之外；`gfx_af3_native_init()` 在调用原厂 init 之前先清零整段 BSS。模块 ELF 的 `.zerobss` 元数据精确声明该范围，构建器会校验。
-  - 眼模块 `.bss @ 0x0089B000..0x0089B898`，仍在 ffboot 镜像内，基础字节为零。
-  - 可选日志器：`.text @ 0x895000`（`0xbb0`），外部 `.bss @ 0x0044D0000..0x044D8890`（0x8890 字节），`gfx_sd_log_init @ 0x895010`、`gfx_sd_log_emit @ 0x8958A8`；`.bss.guard` 中只保留 `started/active` 两个预初始化保护字，位于镜像内 `0x0089C000..0x0089C008`。`gfx_sd_log_init()` 先清零外部 BSS，再启动任务。日志器没有可写 `.data`：路径模板是只读常量，运行期路径缓冲在 BSS，由 `gfx_sd_log_init()` 复制。日志 AF ELF 另含 `.logdeps @ 0x893F7C`（16 字节）声明所需日志入口。
-  - 原 `0x00B00000..0x00C8F195` 位置不可用：模拟器的原厂基线和我们的旧构建都把它写成相同的非零运行期数据（1,634,709 字节中 1,602,631 字节非零）。openfugaku 的 X-T4 recovery recipe 也列明 stock kernel0/module3/module4/section5/section6 的 BSS，说明“镜像里为零”不等于运行期空闲。
+上一版全量 v1（真机已测）保留在 `artifacts/xt4-2.12-af-full-log-experimental/`，用于行为对照；它没有 v2 的 tick 时间戳，且第四窗读取的 GFX 高位地址在 X-T4 上无效。
 
-### 可选 SD 日志变体（离线）
+## 当前版本能力
 
-- 默认构建保持无日志；`sh build_arm.sh` 同时生成：
-  - `build/af3-log.elf`：`gfx_af3_native_init` 末尾调用 `gfx_sd_log_init()`，`trace()` 通过 `gfx_sd_log_emit` 写 RAM 事件环；
-  - `build/logger.elf`：独立的低优先级写卡任务 + 事件环（不依赖 AF 模块的代码区/BSS）。
-- 未映射的 `GFX_AF3_REQUEST_ID` 在日志中固定记录为 `0`，避免读取未验证的 X-T4 高地址；`GFX_AF3_DATA_ADDRESS` 记录当前 AF BSS 基址 `0x04340000`。
-- 默认 `af3.elf` 与日志 `af3-log.elf` 都含 `.modulemeta`（magic `MDOM`、版本 1、日志开关、日志接口版本）；缺少元数据的旧 ELF 会被构建器拒绝并要求重新构建。`af3-log.elf` 的 `.logdeps` 区再校验日志器是否配对：缺少 `--logger-elf`、日志器地址不匹配、或给默认无日志 AF ELF 误带日志器时构建器都会拒绝。
-- 日志器用原子槽位锁同时保护生产者和消费者：生产者竞争时丢弃并计数；消费者复制单条事件期间生产者不会覆盖该槽，复制完成后再格式化/写卡。
-- 构建器拒绝所有“文件字节非空且可写”的模块段：可变状态只能放 BSS，避免重演 X-T3 笔记里可写 `.data` 撞运行期校验区的风险。
-- 生成本地日志实验镜像：
+### AF/眼搜索增强
 
-  ```sh
-  python3 tools/build_xt4_image.py \
-    --ffboot /path/to/base/ffboot.bin --ffinit /path/to/base/ffinit.bin \
-    --elf build/af3-log.elf --logger-elf build/logger.elf \
-    --output /tmp/xt4-image-log
-  ```
+- 190 主链、AF 区域几何、三窗局部搜索、trust/recovery 和坐标回映。
+- 快速眼重采样、36 窗缺眼补搜和缺失眼重试。
+- GFX100S 眼排序模型：12 棵树、`accept=7000`、`margin=0`，只读数据在 `0x0089A000`，代码在 `0x00899000`。
+- 空候选补救：原厂候选池为空时，从原厂原始候选中选择满足 `threshold + 1/8 threshold` 余量的最高分候选，写回一个种子；事件 `0xA8`。
+- 第四窗：全量构建启用，使用 X-T4 拥有的 AF BSS 占位状态，不读取 GFX100S 的 `0x0490xxxx` 高位地址。由于外部眼事件环生产者尚未移植，`stock_pair` 快速路径安全跳过，track/hold 时由第四窗自己的眼搜索路径完成复核。
 
-- 已验证（离线 + 模拟器）：日志 ELF 的扫描范围无旧 GFX 地址；日志器事件环发布/忙时丢弃在 Unicorn 中通过；日志镜像与 base 的差异全部落在声明的模块/钩子/stub/日志范围内；`ffinit` 仅 CRC 字段变化。模拟器应用启动中任务创建返回 `0`，`gfx_sdlog_active=1`，打开/创建/定位/写入/关闭均返回正常值，虚拟 SD 卡 FAT32 目录出现 `AF000001.LOG`，文件大小 1024 字节，内容含 `#AFLOG,00000001,00000000,41464434,03B9ACA0` 会话头和一条事件记录。
-- 每个镜像同时输出 `rollback.json`（记录所有变更区间的原始/新字节）；按 `orig` 写回 ffboot/ffinit 已验证可逐字节还原到 base。
-- **仍未验证**：`gfx_sd_log_heap()` 堆统计、真实硬件上的任务/文件/卷行为、长期写卡和卡故障路径。模拟器用的是虚拟 SD 卡和简化的任务模型；不要把带日志镜像当作已在真机上安全的版本。
+### 日志
 
-## 构建与检查（离线）
+测试包默认带日志。日志器使用 X-T4 原厂 `0x0127EC30` 100Hz tick；`0x0127ED08` 会把 tick 差乘 10 得到毫秒。日志头格式为 `AFD5`，频率字段 `00000064`。每条事件里的 `time_lo/time_hi` 是 64 位 tick（低位在前），**不是毫秒**：
 
-需要带 ARM target 的 LLVM 和 `ld.lld`（macOS：`brew install llvm lld`）；`tools/run_checks.sh` 还需要 Capstone 与 Unicorn（默认优先使用 `/tmp/xt4-venv/bin/python`）。
+```
+秒数 = (time_hi << 32 | time_lo) / 100
+毫秒 = tick 差 * 10
+```
+
+事件列表：
+
+| 事件 | 含义 | 关键字段 |
+|---|---|---|
+| `0xA0` | AF accept | a=accept 请求 ID（`s->requests+1`），b=local/index，c/d=窗口坐标和尺寸 |
+| `0xA2` | AF prepare | a=请求 ID，b=scalar/主链 tone，c=输入地址，d=预算 |
+| `0xA1` | AF complete | a=请求 ID，b=raw/sdk/lane，c=预算，d=miss 计数 |
+| `0xA3` | 初始化上下文 | BSS 地址/大小 |
+| `0xA4` | 取消且人脸检测关闭 | 请求计数 |
+| `0xA8` | 空候选补救成功 | a=候选索引+1，b=scale，c=pose，d=score |
+| `0xA9` | 进入第四窗尝试 | a=请求 ID，b=roi_index/recovery.empty/scene.active/scene.age，c=track/hold/reported/miss/stock，d=预算 |
+| `0xA5` | 第四窗眼搜索尝试 | a=请求 ID，b=k/stage/cx/cy/guided/interrupted，c/d=眼点坐标 |
+| `0xA6` | 第四窗候选写入池 | a=第四窗 ID，b=脸中心，c=窗口宽，d=stage/保持状态 |
+| `0xA7` | 第四窗公开匹配 | a=第四窗 ID，b=当前请求 ID，c/d=匹配脸中心/尺寸 |
+| `0xAA` | 眼排序模型评估 | a=eye/mode/changed，b=count/best+1，c=score，d=原眼点 |
+| `0xAB` | 眼排序模型改选 | a/b=新眼点，c=second score，d=best/count |
+
+`0xA5/0xA6/0xA7` 只有在第四窗真正被进入并成功写出/匹配时才会出现；`0xA9` 是它的门控入口事件。
+
+### 构建与钩子
+
+全量构建安装：
+
+- 10 个 trampoline；
+- 9 个直接 BL（init、box、timer_create、3 个 timer_cancel、eye_resample、eye_select、fourth）；
+- 1 个固定补丁（眼工作窗 40→36）。
+
+布局（全量 v2）：
+
+- AF `.text @ 0x890000`，大小 `0x4bcc`；AF `.eye4 @ 0x897200`，大小 `0xd84`；AF `.bss @ 0x04340000`，大小 `0x18f500`，在 ffboot 之外并由 `gfx_af3_native_init()` 清零；`.zerobss` 精确声明该范围。
+- 眼模块 `.text @ 0x899000`，模型 `.eye_model @ 0x89A000`；眼缺眼补搜 `.text @ 0x898000`。
+- 日志器 `.text @ 0x895000`（`0xc38`），外部 BSS `0x044D0000..0x044D8890`，guard 在 `0x0089C000`。
+- 元数据 `0x89A900/0x89A910/0x89A920`，避开第一个 trampoline 槽 `0x894C00`。
+
+## 真机测试结果
+
+### 全量 v1 真机日志
+
+全量 v1（`xt4-2.12-af-full-log-experimental`，第四窗 + 空候选补救 + 眼模型 accept=7000）在真机上产生日志：
+
+| 日志 | 场景 | 完成请求 | SDK 命中 | 命中率 | 最长连续命中 | 眼模型评估 | 眼模型改选 | 空候选补救 `0xA8` | 第四窗 `0xA5–0xA7` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `AF000001-5.LOG` | 屏幕 | 8,020 | 3,795 | 47.3% | 653 | 1,620 | 332 | 5 | 0 |
+| `AF000001-6.LOG` | 真人 | 2,055 | 1,210 | 58.9% | 738 | 1,519 | 150 | 2 | 0 |
+
+- 用户体感：v1 拍屏幕的成功率远好于前几版；拍真人已经和原厂一样准确。
+- v1 的第四窗事件为 0：当时读取 GFX100S 高位地址，在 X-T4 上无效。v2 改为 X-T4 本地状态后，Unicorn 定向测试已能产生 `0xA9` 和 `0xA5`（stage=3）。
+- v1 日志时间戳全为 0（CP15 通用定时器在真机上无效）；v2 改用原厂 tick，模拟器已确认时间字段非 0。
+- 眼模型在 v1 中多数改选是“补齐缺失眼点”；未出现大量眼点乱跳。
+
+### v2 已完成的验证
+
+- `sh tools/run_checks.sh`：默认构建、ELF 扫描、几何测试、钩子包装器测试和 logger 事件环/RTOS 时间戳测试全部 PASS。
+- `GFX_AF3_FULL=1 sh build_arm.sh`：全量构建通过；`verify_xt4_hooks.py` 确认 10 个 trampoline、9 个直接 BL、0 个跳过可选钩子。
+- Unicorn 直接调用 `gfx_af3_native_fourth`：在空候选池、`recovery.empty=7` 条件下发出 `0xA9` 和 `0xA5`（stage=3）。
+- 模拟器启动到拍摄界面，无 failure；SD 卡上出现日志头 `#AFLOG,00000001,00000000,41464435,00000064`，首条事件 `time_lo=157`。
+
+### 仍然需要真机确认
+
+- v2 的第四窗 `0xA9/0xA5–0xA7` 在真实 X-T4 上是否出现、stage 如何推进；
+- v2 的真实 tick 时间戳在长时间运行和写卡后的表现；
+- 第四窗每次重复复核都走自己的眼搜索路径，CPU 占用和总体验证；
+- 长时间、AF-S/AF-C 切换、低光、连拍、录像、误检、写卡卡故障等。
+
+## 未完成
+
+- **A/C 分类表门槛调整**：上游只在离线 Rust 检测模型 `prepare_model.py --profile ac48` 中把 A/C 组门槛减 48；X-T4 的运行期分类表地址/加载副本尚未定位，GFX 的 `0x0287xxxx` 表地址和 `0x0491xxxx` 缓冲不能直接当作 X-T4 地址写入，因此 v2 没有改动 X-T4 分类表。
+- **原厂菜单开关“开启增强对焦”**：尚未实现。新增原厂菜单项需要设置注册表、菜单布局、文本/图标、设置存储和 AF 运行时旁路；当前增强逻辑是按编译时开关接入多个钩子的，简单加一个 UI 项并不等于能可靠还原原厂行为。
+- **完整菜单 UI 验证**：openfugaku-tools 的 X100V 65:24 研究给出了在 XP4 SD 卡上新增原生菜单行/文本/图标/保存链的参考，但 X-T4 的菜单资源、可用性数组和设置 RAM 还没有按该流程逐层验证。
+
+## 构建与检查
 
 ```sh
-sh build_arm.sh
 sh tools/run_checks.sh
 ```
 
-`run_checks.sh` 支持 `OUT=/path` 指定统一产物目录和 `PY=/path/to/python` 指定解释器；不设置时使用 `/tmp/xt4-venv/bin/python`（若存在）或 `PATH` 中的 `python3`。
+默认构建输出：
 
-当前（LLVM 23.1.8，Apple Silicon host）检查结果：
+- `build/af3.elf`：不含日志的默认对照。
+- `build/af3-log.elf`：日志 AF 变体（调用 `gfx_sd_log_init`，trace 写入 `gfx_sd_log_emit`）。
+- `build/logger.elf`：独立日志器和事件环；已启用 `GFX_SD_LOG_RTOS_CLOCK`。
+- `build/eye_flow.elf`、`build/eye_window36.elf`：眼模块。
 
-- `build/af3.elf`：`.text @ 0x890000` 大小 `0x3e5c`，entry `gfx_af3_native_init @ 0x891928`；`.modulemeta @ 0x893e5c` 大小 `0x10`；`.bss @ 0x004340000` 大小 `0x18f195`；`.zerobss` 声明同一范围。
-- `build/af3-log.elf`：`.text @ 0x890000` 大小 `0x3f6c`（含日志调用），`.modulemeta @ 0x893f6c` 大小 `0x10`，`.logdeps @ 0x893f7c` 大小 `0x10`；`.bss @ 0x004340000` 仍为 `0x18f195`。
-- `build/logger.elf`：`.text @ 0x895000` 大小 `0xbb0`；`.bss @ 0x0044D0000` 大小 `0x8890`；`.bss.guard @ 0x0089C000` 大小 `0x8`；**无可写 `.data`**。
-- `build/eye_flow.elf`：`.text @ 0x899000` 大小 `0x65c`，`.bss @ 0x0089B000` 大小 `0x898`。
-- `build/eye_window36.elf`：`.text @ 0x898000` 大小 `0x1aa`。
-- `verify_elf.py`：对 `af3.elf`、`af3-log.elf`、`eye_flow.elf`、`eye_window36.elf`、`logger.elf` 均 PASS；结论限于已扫描的 `movw/movt` 常量、PC 相对字面量、所有条件/无条件直接分支目标及跳过数据中的 32 位字，并分别报告成功解码、跳过数据和尾部残余字节。
-- `emulate_geometry.py`：PASS（几何描述符/area 输出一致）。
-- `verify_xt4_hooks.py`：对 `af3.elf` 和 `af3-log.elf` 两个变体均 PASS（10 个 trampoline、8 个必需直接 `BL`、1 个固定补丁；可选 `fourth` 跳过；每个 trampoline 的 Unicorn 参数/寄存器/APSR 恢复、重定位尾部执行和 BL 原目标到达检查均 PASS；并含日志依赖/清单/混合段负例测试）。
-- `verify_sd_logger.py`：PASS（迁移后的 RAM 事件环发布 + 并发忙时丢弃测试；脚本本身不执行任务创建和 SD 文件 I/O）。
-- 完整日志见 [docs/xt4/evidence/m2-checks.log](docs/xt4/evidence/m2-checks.log)。
+全量构建：
 
-## 生成实验镜像（需要自备 base 对）
+```sh
+GFX_AF3_FULL=1 OUT=/tmp/xt4-full-build sh build_arm.sh
+```
 
-仓库不附带 Kailujiang/X-T4-SDboot v1.0 的 `ffinit.bin`/`ffboot.bin`。从该 release 取得 base 对后：
+全量构建在 `GFX_AF3_REARM` 之外定义 `GFX_AF3_FOURTH` 和 `GFX_AF3_EMPTY_RESCUE`，并链接 `firmware/native_xp4_empty_rescue.c`；链接脚本为 `configs/xt4-2.12-full.ld`。
+
+当前眼排序模型 ELF（accept=7000）是通过 `configs/eye-ranker.json` 生成并注入 `accept` 的实验变体，尚未固化为 `build_arm.sh` 的自动步骤；测试包里的实际文件和哈希以包内 `README.txt` / `SHA256SUMS` 为准。
+
+生成镜像（需要自备 X-T4-SDboot v1.0 格式的 base 对）：
 
 ```sh
 python3 tools/build_xt4_image.py \
-  --ffboot /path/to/base/ffboot.bin \
-  --ffinit /path/to/base/ffinit.bin \
-  --elf build/af3.elf \
-  --output /tmp/xt4-image
+  --ffboot /path/to/base/ffboot.bin --ffinit /path/to/base/ffinit.bin \
+  --elf /tmp/xt4-full-build/af3-log.elf --logger-elf /tmp/xt4-full-build/logger.elf \
+  --eye-flow-elf /path/to/eye_flow_model_log.elf \
+  --eye-window36-elf /tmp/xt4-full-build/eye_window36.elf \
+  --output /tmp/xt4-image-full
 ```
 
-输出目录包含 `ffboot.bin`、`ffinit.bin`、`rollback.json` 和 `build-report.json`。当前构建的离线测试记录见 [docs/xt4/evidence/m2-hooks-image.txt](docs/xt4/evidence/m2-hooks-image.txt)。输出仍明确标记为 experimental。
+`build_xt4_image.py` 要求输出目录尚不存在；成功后会写出 `ffboot.bin`、`ffinit.bin`、`rollback.json`、`build-report.json`，并把所有改动限定在模块/钩子/日志声明范围内。仓库不附带固件二进制，构建依赖用户自己的 X-T4 2.12 base 对。
 
-构建器现在要求 `--output` 目录**尚不存在**（避免覆盖已有镜像造成不匹配）；重复构建请使用新目录或先移除旧目录。
+## 安全边界与恢复
 
-日志变体的离线构建记录见 [docs/xt4/evidence/m2-logging-image.txt](docs/xt4/evidence/m2-logging-image.txt)；模拟器运行记录见 [docs/xt4/evidence/m2-emulator.txt](docs/xt4/evidence/m2-emulator.txt)。
+- 只使用 **SD 卡冷启动**：按住 Fn1 + 后拨轮开机；启动约 65 秒。
+- 不刷写机内闪存，不生成机内更新文件。
+- 如果黑屏、死机或异常重启：先拔电池，再拔 SD 卡，正常开机回到原厂；确认稳定后再重试。
+- 该版本仍是实验性版本，可能因实验钩子、眼模型或第四窗路径产生未预期行为；不要用于重要拍摄。
 
-X-T3 移植笔记里对 X-T4 有效的教训、已修正项和仍需运行期验证的部分见 [docs/xt4/XT3-LESSONS.md](docs/xt4/XT3-LESSONS.md) 与 [docs/xt4/evidence/xt3-lessons.txt](docs/xt4/evidence/xt3-lessons.txt)。
+## openfugaku-tools 对本项目的参考价值
 
-## 尚未完成 / 不能声称可用
-
-- **完整 SD 冷启动链**：模拟器应用启动路径已把补丁后的 `ffboot` 作为应用镜像加载并运行到拍摄界面；但缺少 X-T4 boot ROM 文件，尚未执行 ROM 复位 → `ffinit.bin` → SD 卡的完整路径。`ffinit` 的 CRC/跨度校验和实际 SD 读取仍只做了静态/离线检查。
-- **AF 搜索钩子运行期**：模拟器已确认 `gfx_af3_native_init` 执行，初始化后的 AF BSS 在 40 秒运行中保持不变；但该模拟器版本的 X-T4 控制输入/对焦动作尚未实现，phase/observe/filter/accept 等搜索钩子和眼选择/重采样钩子尚未在实际对焦调度中被触发验证。
-- **真机与硬件内存权限**：新的 `0x04340000` BSS 和 `0x044D0000` 日志 BSS 是模拟器证据（镜像外 RAM，在原厂 40 秒运行中未被触碰），仍需在真机上确认不被堆/DMA/缓存或更高权限要求占用；还要确认是否需要固件 map API。
-- **参数标定**：检测模型、阈值、640×480 YYUV 输入布局与几何仍来自 GFX100S 适配，需要按 X-T4 固件提取/重新标定。
-- **眼排序模型**：`gfx_eye_rank_model` 目前为空（`gfx_eye_select` 退化为原厂选择逻辑）；重采样/36 窗/缺眼重试已移植。
-- **第四窗与诊断包装器**：`GFX_AF3_FOURTH` 关闭；需要验证的 `0x0490xxxx` 高地址未确认；`eye.json` 诊断/事件包装器未移植。
-- **SD 日志器运行时**：模拟器已确认任务创建、打开/创建/定位/写入/关闭和虚拟 SD 卡文件 `AF000001.LOG`（1024 字节）；真实 X-T4 硬件上的任务/文件 I/O、`gfx_sd_log_heap()` 和卡故障路径仍未验证；`GFX_AF3_REQUEST_ID` 目前记录为 0。运行时可能崩溃/冻屏（RAM-only，重启可恢复），在真机可恢复测试前不要上机。
-- **没有真机测试**。如果后续上真机，只走 SD 卡冷启动，绝不写机内闪存；失败先拔电池/拔卡恢复原厂。
+- `catalog/bodies/xt4/controls.json` 提供 X-T4 的完整物理按键/拨盘/开关定义（34 个控件，包括 Fn1、后拨轮、AF-ON、对焦模式 S/C/M、MENU/OK 等）；当前 openfugaku 的模拟器已有控制输入模型，若更新到对应版本，可用于模拟菜单操作和 AF-ON/快门测试，减少对真机的依赖。
+- `research/x100v-65-24/` 是 X-Processor 4 上通过 SD 卡扩展原生菜单的完整开源先例：包含新增菜单行、Q/主菜单标签、图标、设置保存和启动后资源重载的注意事项。它与 X-T4 的“开启增强对焦”菜单目标最接近，可作为下一阶段菜单方案的蓝本；但它不是 X-T4 的可直接运行补丁，X-T4 的菜单地址和设置存储仍需单独验证。
+- `catalog/firmware/xt4/2.12/` 的 `control-ids`、`memory-reservations`、`state` 等资料可帮助确认控制输入路径、保留内存区和可安全放置的地址；之前已用其 timer/interval-timer 资料辅助确认 X-T4 日志时钟候选。
+- 它不包含 X-T4 的人脸检测/分类表模型，也不能直接给出 A/C 分类表的运行期地址；A/C 门槛仍需从 X-T4 固件/DAT/RAM 另行定位。
 
 ## 许可与来源
 

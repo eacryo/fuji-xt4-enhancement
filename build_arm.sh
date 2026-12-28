@@ -20,6 +20,9 @@ DEFINES=""
 # Keep this list in sync with configs/xt4-2.12-runtime.json.
 # (A tiny Python helper would add a dependency; this build has one flag today.)
 DEFINES="$DEFINES -DGFX_AF3_REARM"
+if [ "${GFX_AF3_TONE_TEST:-0}" = 1 ]; then
+  DEFINES="$DEFINES -DGFX_AF3_TEST_TONE_0_10"
+fi
 
 # Runtime core. -Os as in the GFX100S build.
 # shellcheck disable=SC2086

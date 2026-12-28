@@ -293,6 +293,14 @@ void gfx_af3_native_prepare(af3_u8 *request) {
 #endif
         gfx_170_prepare(&s->main_policy,request,stage,position,s->base_scalar);
         trust_prepare(&s->main_policy,request,confirming,input);
+#ifdef GFX_AF3_TEST_TONE_0_10
+        /* Temporary A/B build: keep the main lane on tone 0 or 10 only. */
+        if (s->main_policy.last_tone != 0u && s->main_policy.last_tone != 10u) {
+            s->main_policy.last_tone=0;
+            s->main_policy.phase_x=0;
+            s->main_policy.phase_y=0;
+        }
+#endif
 #ifdef GFX_AF3_FOURTH
         /* 原厂阶段4也可能连续空扫，换图后以本轮实际发布和复核状态为准。 */
         if(scene.active && !confirming && !trust.seen && !trust.retry){

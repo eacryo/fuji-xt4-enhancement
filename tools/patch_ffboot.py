@@ -75,6 +75,20 @@ def load_segments(path: Path) -> list[dict]:
     return segments
 
 
+def check_zero_tail(image: bytes | bytearray, start: int, length: int) -> bool:
+    """Reject nonzero in-image bytes even when the tail crosses the image end.
+
+    Returns True when part of the zero-init tail lies outside the image.
+    """
+    end = start + length
+    inside_end = min(end, len(image))
+    if start < inside_end and any(image[start:inside_end]):
+        raise ValueError(
+            f"BSS/zero tail {start:#x}..{end:#x} contains non-zero bytes inside the image"
+        )
+    return end > len(image)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffboot", type=Path, required=True, help="base ffboot.bin")
@@ -149,14 +163,14 @@ def main(argv: list[str] | None = None) -> int:
 
     for start, length in zero_tails:
         end = start + length
-        if end > len(image):
+        try:
+            outside = check_zero_tail(image, start, length)
+        except ValueError as exc:
+            raise SystemExit(f"refusing: {exc}") from exc
+        if outside:
             print(f"warning: BSS/zero tail {start:#x}..{end:#x} ({length:#x} bytes) "
                   "is OUTSIDE ffboot image; the loader does not zero it automatically",
                   file=sys.stderr)
-        elif any(image[start:end]):
-            raise SystemExit(
-                f"refusing: BSS/zero tail {start:#x}..{end:#x} contains non-zero bytes"
-            )
         else:
             print(f"warning: BSS/zero tail {start:#x}..{end:#x} ({length:#x} bytes) "
                   "is inside ffboot image and zero; runtime freedom is still unverified",

@@ -54,6 +54,7 @@ from build_xt4_image import (  # noqa: E402
     validate_manifest,
     validate_symbol_targets,
 )
+from patch_ffboot import check_zero_tail  # noqa: E402
 
 REG_IDS = {
     "r0": UC_ARM_REG_R0, "r1": UC_ARM_REG_R1, "r2": UC_ARM_REG_R2,
@@ -77,7 +78,7 @@ def fail(message: str) -> None:
 def expect_error(fn, label: str) -> None:
     try:
         fn()
-    except BuildError:
+    except (BuildError, ValueError):
         return
     fail(f"{label}: expected BuildError was not raised")
 
@@ -254,6 +255,21 @@ def main(argv: list[str] | None = None) -> int:
         lambda: relocate_displaced_instruction(0xE79F0001, 0x01000000, 0x02000000),
         "PC-relative register load with PC base",
     )
+    expect_error(
+        lambda: relocate_displaced_instruction(0xED9F0B00, 0x1000, 0x2000),
+        "VFP PC-relative load in displaced tail",
+    )
+    expect_error(
+        lambda: relocate_displaced_instruction(0xE580F000, 0x1000, 0x2000),
+        "PC stored as data in displaced tail",
+    )
+    crossing = bytearray(0x1000)
+    crossing[0xFFF] = 1
+    expect_error(lambda: check_zero_tail(crossing, 0xFF0, 0x20),
+                 "non-zero cross-boundary zero tail")
+    zero_tail_image = bytearray(0x1000)
+    if check_zero_tail(zero_tail_image, 0xFF0, 0x20) is not True:
+        fail("cross-boundary zero tail was not reported as partially outside")
     broken = copy.deepcopy(manifest)
     for hook in broken["direct_bl_hooks"]:
         if hook["name"] == "init":

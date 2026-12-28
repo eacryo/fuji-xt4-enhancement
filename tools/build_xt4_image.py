@@ -469,15 +469,23 @@ def relocate_displaced_instruction(word: int, original_address: int,
             raise BuildError("unsupported unconditional/BLX branch in displaced instructions")
         target = decode_branch_target(original_address, word)
         return encode_arm_branch(condition, link, new_address, target)
-    if (word & 0x0E000000) == 0x04000000 and ((word >> 16) & 0xF) == 0xF:
-        raise BuildError("PC-relative load/store in displaced instructions is not supported")
-    if (word & 0x0E000000) == 0x06000000 and (
-            ((word >> 16) & 0xF) == 0xF or (word & 0xF) == 0xF):
-        raise BuildError("PC-relative register load/store in displaced instructions is not supported")
+    if (word & 0x0E000000) == 0x0C000000:
+        raise BuildError("coprocessor/VFP instruction in displaced instructions is not supported")
+    if (word & 0x0E000000) == 0x04000000:
+        rn = (word >> 16) & 0xF
+        rd = (word >> 12) & 0xF
+        if rn == 0xF or rd == 0xF:
+            raise BuildError("PC-relative load/store in displaced instructions is not supported")
+    if (word & 0x0E000000) == 0x06000000:
+        rn = (word >> 16) & 0xF
+        rd = (word >> 12) & 0xF
+        if rn == 0xF or rd == 0xF or (word & 0xF) == 0xF:
+            raise BuildError("PC-relative register load/store in displaced instructions is not supported")
     if (word & 0x0C000000) == 0:
         rn = (word >> 16) & 0xF
+        rd = (word >> 12) & 0xF
         uses_pc_rm = ((word >> 25) & 1) == 0 and (word & 0xF) == 0xF
-        if rn == 0xF or uses_pc_rm:
+        if rn == 0xF or rd == 0xF or uses_pc_rm:
             raise BuildError("PC-relative data-processing instruction in displaced instructions is not supported")
     if (word & 0x0FFFFFF0) in (0x012FFF10, 0x012FFF30) and (word & 0xF) == 0xF:
         raise BuildError("BX/BLX with PC in displaced instructions is not supported")

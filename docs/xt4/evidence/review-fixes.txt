@@ -85,6 +85,20 @@ The second review's remaining findings were MEDIUM edge cases; all listed
 changes above were implemented and the checks/negative tests re-run. Runtime
 task creation, SD-card writes and memory freedom remain NOT RUN/unverified.
 
+Third review round (same Codex session) found no BLOCKER or HIGH issues and
+confirmed the previous HIGH and all major fixes. It raised two MEDIUM edge
+cases, which were then fixed:
+- patch_ffboot.py now checks the in-image prefix of a zero tail that crosses
+  the image end and rejects nonzero bytes there; the out-of-image remainder is
+  still warned about. Negative tests cover nonzero and all-zero cross-boundary
+  tails.
+- the displaced-instruction relocator now rejects coprocessor/VFP instructions
+  and any load/store/data-processing use of PC (including `vldr d0,[pc,#0]`
+  and `str pc,[r0]`), in addition to unsupported BX/BLX-with-PC forms.
+The final run of `tools/run_checks.sh` passes the scoped ELF scan,
+geometry test, both hook variants with negative tests, and the logger
+ring/busy-drop smoke test. No hardware/runtime logging validation was done.
+
 Final verification
 ------------------
 sh tools/run_checks.sh:

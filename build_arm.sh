@@ -23,7 +23,13 @@ DEFINES="$DEFINES -DGFX_AF3_REARM"
 FULL=0
 if [ "${GFX_AF3_FULL:-0}" = 1 ]; then
   FULL=1
+  # Use the hardware-validated v1 FULL feature set. The v2 X-T4-local fourth
+  # window state made try_fourth active and froze a real camera at the first
+  # local->main transition, so these v1 high-address defines are retained.
   DEFINES="$DEFINES -DGFX_AF3_FOURTH -DGFX_AF3_EMPTY_RESCUE"
+  DEFINES="$DEFINES -DGFX_EYE_RING=76574812u -DGFX_EYE_CURSOR=76574808u"
+  DEFINES="$DEFINES -DGFX_EYE_BEGIN=76609860u -DGFX_EYE_END=76609864u"
+  DEFINES="$DEFINES -DGFX_AF3_REQUEST_ID=76609848u"
 fi
 if [ "${GFX_AF3_TONE_TEST:-0}" = 1 ]; then
   DEFINES="$DEFINES -DGFX_AF3_TEST_TONE_0_10"

@@ -1,6 +1,6 @@
 # fuji-xp4-face
 
-> X-T4 2.12 移植分支（实验，当前离线编译阶段）：见 [README-XT4.md](README-XT4.md)。
+> X-T4 2.12 移植分支（实验，离线编译与镜像格式研究阶段）：见 [README-XT4.md](README-XT4.md) 和 [docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)。
 
 复刻富士XP4人脸检测流程，提供图片／视频检测CLI，以及人脸、人眼优化C代码。
 

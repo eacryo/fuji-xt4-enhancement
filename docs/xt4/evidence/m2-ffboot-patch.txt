@@ -1,0 +1,16 @@
+M2 offline test (2026-12-28) — no camera involved
+Base pair: Kailujiang/X-T4-SDboot v1.0 release assets (not redistributed in repo)
+  base ffinit.bin: 43112 bytes, sha256 437e7555362a4493adbad21f1d87ecbe6a0cdb11b556f755d0c0392f6a08989b
+  base ffboot.bin: 70504448 bytes, sha256 9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163
+  base ffboot crc32: a67e3d98
+  base ffinit header fields: len@0x4784=0x0433d000 crc@0x4788=0xa67e3d98 span@0x478c=0x04340000
+Module ELF: build/af3.elf (.text @0x890000 size 0x3e30; .bss @0x4930000 size 0x18f195)
+Command: python3 tools/patch_ffboot.py --ffboot <base ffboot> --ffinit <base ffinit> --elf build/af3.elf --output /tmp/xt4-image-test
+Warning: NOBITS/BSS 0x4930000..0x4abf195 (0x18f195 bytes) is OUTSIDE ffboot image; loader does not zero module BSS automatically
+Wrote segments: 0x890000+0x3e30
+Output ffboot.bin: 70504448 bytes, crc32=0x28c5b44d, sha256 79fb307e49d339b0e6c4968b20a48fa34ab37d949a9bdcc2c6f472b2fc4be155
+Output ffinit.bin: 43112 bytes, sha256 8674aba5f4bea627e8aff4f9a18c0c9bc93691ec1c33f4588a1390c60f685df4
+Checks: bytes at ffboot[0x890000:0x893e30] match ELF .text: PASS
+        ffinit differs from base only at 0x4788..0x478b (new CRC32): PASS
+        output ffboot crc32 == ffinit[0x4788]: PASS
+NOT FOR CAMERA: functional AF hooks are not installed and placement/BSS are unvalidated.

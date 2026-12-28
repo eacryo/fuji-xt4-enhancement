@@ -160,6 +160,8 @@ GFX100S 的 eye 模块（`assets/modules/eye.json`）在这些地址写跳板/�
 | 0x025B5060 | 0x024D5AA8 | |
 | 0x025B5118 | 0x024D5B60 | |
 
+> **M2 更正/补充：** 上表来自 GFX100S `eye.json` 的 26 个 site。进一步分析（见 `docs/xt4/M2-FINDINGS.md`）表明其中 **23 个 8 字节跳板是诊断/日志包装器**（跳到 0x896xxx/0x897xxx 的事件桩，再调用 0x88AFE0 事件分发器），不是 AF 逻辑钩子；只有 3 个小补丁是眼搜索逻辑（`0x025A78C0` BL→`gfx_eye_resample`、`0x025A797C` BL→`gfx_eye_select`、`0x025A7A90` 把窗口数 0x28 改为 0x24）。真正的功能钩子（调用 `gfx_af3_native_*`、执行被覆盖的原指令并返回）位于 GFX100S 的 v25 `baseline-edits.json.gz` 和 v34 `layout.json` edits 中（桩在 0x894xxx 一带），尚未移植到 X-T4。所以上表的 26 个映射只覆盖完整钩子层的一部分。
+
 未被映射的 GFX 记录 `0x04905000`（24 B，写入 `"C:\\AF000001.LOG"`）是 GFX 扩展自己的日志路径缓冲，不是函数钩子；X-T4 需要另行处理（或第一版关闭 SD 日志）。
 
 ## 7. 尚未确定 / 下一步验证项
@@ -188,6 +190,8 @@ GFX 扩展的布局是 `.text` @ `0x890000`、`.eye4` @ `0x897200`、`.bss` @ `0
 - `xt4-212-patcher` 只有固定成品 delta，不提供通用“改代码 → 重压缩 FFLZ → 7 段校验 → 生成镜像”的工具；需要基于 `gfx100s-firmware` 的 `gfx_sd` 思路为 X-T4 编写构建器/重压缩器，或取得上游的 X-T4 构建工具。
 - `X-T4-SDboot` 只有 README + 发行包，没有构建源码；A 方案是联系作者/上游取得 SD 打包工具；B 方案是从 `xt4-212-patcher` 的镜像出发先做刷机实验（风险高，不推荐）、或自己补 SD cold boot 布局。
 - 26 个钩子点的原指令、跳板、返回代码都要按 X-T4 重新生成；目前只确认了地址和钩子类型，尚未生成补丁字节。
+
+M2 补充：已分析 X-T4-SDboot v1.0 的 `ffinit.bin`/`ffboot.bin`。`ffboot.bin`（70,504,448 B）是从地址 0 开始的原始 RAM 镜像，四个 X-T4 2.12 解码段在各自加载地址逐字节吻合；`ffinit.bin` 的 `+0x4784/+0x4788/+0x478C` 分别存 ffboot 长度、CRC32 和 64 KiB 对齐跨度（normal 版会校验 CRC，fastboot 版跳过校验调用）。`tools/patch_ffboot.py` 可把 ELF 的 PT_LOAD 内容写入用户提供的 ffboot 并重算 ffinit CRC；但当前模块 `.bss`（0x4930000..0x4ABF195）**在 ffboot 镜像范围（0..0x433D000）之外**，loader 不会清零它，仍是未解决的风险。
 
 ### 7.4 参数标定
 

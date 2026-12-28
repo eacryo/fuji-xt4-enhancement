@@ -16,10 +16,12 @@ Findings and resolution
    continuation.
 
 2. HIGH — logging AF ELF could be packed without a logger.
-   Fixed with a 16-byte .logdeps section (magic GLDS, version 1, logger init and
-   emit addresses) in af3-log.elf. The builder requires a matching
-   --logger-elf, rejects missing/mismatched loggers and rejects a logger with
-   the default logging-free AF ELF. Negative tests were added.
+   Fixed with .modulemeta in both AF variants (magic MDOM, version 1, logging
+   flag and interface version) plus a 16-byte .logdeps section (magic GLDS,
+   version 1, logger init and emit addresses) in af3-log.elf. The builder
+   rejects old/unversioned AF ELFs, requires a matching --logger-elf for the
+   logging variant and rejects a logger with the default logging-free AF ELF.
+   Negative tests were added.
 
 3. HIGH — mixed PT_LOAD BSS tails bypassed zero/overlap checks.
    Fixed: every PT_LOAD is split into file bytes and zero-init tail
@@ -41,24 +43,47 @@ Findings and resolution
 
 6. MEDIUM — output could alias inputs or leave mixed files on interruption.
    Fixed in both build_xt4_image.py and patch_ffboot.py: same-file aliasing is
-   rejected and outputs are written to a staging directory before replacement.
+   rejected, the output directory must not already exist, and all files are
+   written in a staging directory that is atomically renamed into place.
 
 7. MEDIUM — SD logger ring could be corrupted by concurrent/preempted
-   producers wrapping the ring.
-   Fixed with an atomic emitting latch: concurrent emitters drop and increment
-   gfx_sdlog_emit_dropped instead of reusing an owned slot. verify_sd_logger.py
-   now tests busy-drop behavior in addition to ring publication. Runtime task
-   creation and SD file I/O remain unverified/NOT RUN.
+   producers or by a consumer racing a wrapping producer.
+   Fixed with one atomic slot latch shared by producers and the consumer:
+   concurrent producers drop and increment gfx_sdlog_emit_dropped; the consumer
+   acquires the same latch while copying one slot, then releases it before
+   formatting/writing. verify_sd_logger.py tests busy-drop in addition to ring
+   publication. Runtime task creation and SD file I/O remain unverified/NOT RUN.
 
-8. MEDIUM — verify_elf PASS overstated address coverage.
-   Fixed: it now scans direct B/BL targets and logging-dependency mappings,
-   reports decoded .text coverage, and explicitly scopes the PASS to scanned
-   movw/movt constants, PC-relative literals and direct branches.
+8. MEDIUM — verify_elf PASS overstated address coverage and missed conditional
+   branches.
+   Fixed: it uses Capstone jump groups (including conditional branches), scans
+   logging-dependency mappings and 32-bit words in skipped data, and separately
+   reports decoded code bytes, skipped data bytes and trailing residual bytes.
+   PASS is explicitly scoped to those scanned forms.
 
 9. MEDIUM — OUT could make checks use stale build/ products; PY=command names
    were mishandled.
    Fixed: run_checks.sh propagates OUT through build and every verifier, and
    resolves PY as an explicit path or a command from PATH.
+
+Second review round (same Codex session) confirmed the original BLOCKER as
+RESOLVED and raised follow-up items that were then addressed:
+- both AF variants now carry .modulemeta; old AF/logging ELFs without metadata
+  are rejected by the builder (verified with a stale-ELF negative test);
+- output directories must be new; staging is renamed atomically instead of
+  replacing files one by one (verified existing-output rejection);
+- the SD logger's slot latch now covers both producers and the consumer;
+- verify_elf distinguishes decoded code from skipped data and scans
+  conditional jump groups and skipped-data words;
+- only `fourth` may be optional in the hook manifest; required hooks cannot be
+  turned into optional ones; word alignment is enforced;
+- the relocator rejects `ldr r0,[pc,r1]` and other PC-base register forms;
+- the low-level patch_ffboot.py now handles mixed PT_LOAD zero tails (bounds,
+  zero bytes, overlap) and requires a new output directory.
+
+The second review's remaining findings were MEDIUM edge cases; all listed
+changes above were implemented and the checks/negative tests re-run. Runtime
+task creation, SD-card writes and memory freedom remain NOT RUN/unverified.
 
 Final verification
 ------------------

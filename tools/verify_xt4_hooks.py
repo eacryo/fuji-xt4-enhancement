@@ -250,6 +250,16 @@ def main(argv: list[str] | None = None) -> int:
         lambda: relocate_displaced_instruction(0xE59F0000, 0x01000000, 0x02000000),
         "PC-relative literal load in displaced tail",
     )
+    expect_error(
+        lambda: relocate_displaced_instruction(0xE79F0001, 0x01000000, 0x02000000),
+        "PC-relative register load with PC base",
+    )
+    broken = copy.deepcopy(manifest)
+    for hook in broken["direct_bl_hooks"]:
+        if hook["name"] == "init":
+            hook["optional"] = True
+            hook["target"] = "missing_symbol"
+    expect_error(lambda: validate_manifest(broken), "required hook marked optional")
     scratch = bytearray(0x200)
     wrote, zero_ranges = apply_elf_segments(
         scratch,
@@ -290,20 +300,32 @@ def main(argv: list[str] | None = None) -> int:
         expect_error(lambda: validate_log_dependencies(wrong),
                      "logger address mismatch")
         del logger_module
+        stale = copy.deepcopy(modules)
+        for module in stale:
+            if module["role"] == "af":
+                module["modulemeta"] = None
+        expect_error(lambda: validate_log_dependencies(stale),
+                     "logging AF without modulemeta")
     else:
         # Default AF plus a logger ELF must be rejected as a mixed configuration.
         try:
             log_modules = load_modules([
-                ("af", ROOT / "build" / "af3-log.elf"),
+                ("af", args.elf.parent / "af3-log.elf"),
                 ("eye_flow", args.eye_flow_elf),
                 ("eye_window36", args.eye_window36_elf),
-                ("logger", ROOT / "build" / "logger.elf"),
+                ("logger", args.elf.parent / "logger.elf"),
             ])[2]
         except BuildError as exc:
             fail(f"negative-test fixture could not load logging modules: {exc}")
         default_plus_logger = modules + [m for m in log_modules if m["role"] == "logger"]
         expect_error(lambda: validate_log_dependencies(default_plus_logger),
                      "default AF with logger")
+        stale = copy.deepcopy(modules)
+        for module in stale:
+            if module["role"] == "af":
+                module["modulemeta"] = None
+        expect_error(lambda: validate_log_dependencies(stale),
+                     "default AF without modulemeta")
 
     clobber = struct.pack("<4I", 0xE3A00055, 0xE3A01066, 0xE3B02000, 0xE12FFF1E)
     for applied in report["trampoline_hooks"]:

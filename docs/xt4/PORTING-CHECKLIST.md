@@ -233,7 +233,7 @@ M2 补充：`ffboot.bin`（70,504,448 B）是从地址 0 开始的原始 RAM 镜
 
 仍需注意：`GFX_LOG_TASK=201` 在 X-T4 上是否空闲、盘符/卷号返回值、文件句柄与写卡返回码、tick 来源、任务栈/事件环放在哪块 X-T4 RAM，都需要模拟器或真机验证。日志路径缓冲不再是固定的 `0x04905000`，而是我们注入模块自己的数据段地址。
 
-**M2 后续（可选日志变体）：** `build_arm.sh` 已额外生成 `af3-log.elf` + `logger.elf`：`af3-log.elf` 在 `gfx_af3_native_init` 末尾调用 `gfx_sd_log_init()`，`trace()` 通过 `gfx_sd_log_emit` 写 RAM 事件环；其 `.logdeps` 区声明日志入口地址，构建器要求与 `--logger-elf` 配对。`logger.elf` 放在 `0x895000`（text `0xae1`）、`0x00C91000..0x00C99890`（BSS）、`0x00C9A000`（data）；日志器带并发忙时丢弃保护。默认 `af3.elf` 仍无日志。Unicorn 已通过事件环发布/忙时丢弃测试，且日志镜像与 base 的差异仅限声明范围；但任务 ID 201 创建、`sd-aflog` 写卡任务、文件/卷 API、`gfx_sd_log_heap()` 和实际写卡行为均尚未验证。未映射的 `GFX_AF3_REQUEST_ID` 在日志中记录为 0。
+**M2 后续（可选日志变体）：** `build_arm.sh` 已额外生成 `af3-log.elf` + `logger.elf`：`af3-log.elf` 在 `gfx_af3_native_init` 末尾调用 `gfx_sd_log_init()`，`trace()` 通过 `gfx_sd_log_emit` 写 RAM 事件环；默认和日志 AF ELF 的 `.modulemeta` 声明日志开关，日志版的 `.logdeps` 区声明日志入口地址，构建器要求与 `--logger-elf` 配对并拒绝旧的无元数据 ELF。`logger.elf` 放在 `0x895000`（text `0xb49`）、`0x00C91000..0x00C99890`（BSS）、`0x00C9A000`（data）；日志器用原子槽位锁保护生产者和消费者，忙时丢弃并计数。默认 `af3.elf` 仍无日志。Unicorn 已通过事件环发布/忙时丢弃测试，且日志镜像与 base 的差异仅限声明范围；但任务 ID 201 创建、`sd-aflog` 写卡任务、文件/卷 API、`gfx_sd_log_heap()` 和实际写卡行为均尚未验证。未映射的 `GFX_AF3_REQUEST_ID` 在日志中记录为 0。
 
 X-T4 原厂固件自身也含有日志设施线索：ThreadX 内核段带 `syslog Ver 2.3`，sec0/sec1 里有 `XLOG_LOG_WRITE_START/COMPLETE`、`BLOG_WRITE_CARD`、`BLOG_SMALL_WRITE_CARD`、`TSK_LOG`、`UI_LOG_RECORD_*`、`UILIB_SUB_SCR_CAMERA_LOG_TRANSFER` 等相机日志/传输相关字符串。但这些属于原厂内部日志系统，没有公开的接口和格式；要把我们的 AF 事件接进去需要额外逆向其 ABI 与落盘/传输流程，成本高于直接移植已开源的 SD 日志器。现有第三方 X-T4 固件也没有利用它们。
 
@@ -276,7 +276,7 @@ X-T4 原厂固件自身也含有日志设施线索：ThreadX 内核段带 `syslo
 - `tools/verify_elf.py`：编译产物中没有残留任何 GFX100S 映射地址，新映射函数/数据地址存在 → PASS。
 - `tools/emulate_geometry.py`：用 Unicorn 构造 X-T4 输入结构（`0x01AF2808`）、默认表（`0x024D6A8C`）和几何 helper 桩，执行编译后的 `gfx_af3_native_area()`；捕获的 28 字节描述符与 X-T4 字段偏移（`0x59C/0x70/0x6A/0x9F/0xAD/0x9B/0x9C/0x9D/0x9E`）逐字节一致，结果回传也正确 → PASS。日志在 `docs/xt4/evidence/m1-checks.log`。
 - 眼搜索模块 `native_eye_flow.c` / `native_eye_window36.c` 已按映射编译并链接（`build/eye_flow.elf @ 0x899000`、`build/eye_window36.elf @ 0x898000`），M2 已安装对应钩子。
-- SD 日志器 `native_sd_diagnostic.c` 已按第 7.5 节的 X-T4 文件 API / 任务 API 映射，并链接为可选 `build/logger.elf`（`.text` 0xa91、`.bss` 0x8890、`.data` 0x10）+ `build/af3-log.elf`；默认 `af3.elf` 仍无日志。`gfx_sd_log_heap()` 暂为空实现（X-T4 堆头与锁号未映射）。Unicorn 事件环发布测试通过；任务创建、写卡任务和文件/卷 API 运行期未验证。
+- SD 日志器 `native_sd_diagnostic.c` 已按第 7.5 节的 X-T4 文件 API / 任务 API 映射，并链接为可选 `build/logger.elf`（`.text` 0xb49、`.bss` 0x8890、`.data` 0x10）+ `build/af3-log.elf`；默认 `af3.elf` 仍无日志。`gfx_sd_log_heap()` 暂为空实现（X-T4 堆头与锁号未映射）。Unicorn 事件环发布/忙时丢弃测试通过；任务创建、写卡任务和文件/卷 API 运行期未验证。
 - 一键复现：`tools/run_checks.sh`（构建 + ELF 地址检查 + 几何模拟器测试）。
 
 M2 之后仍未完成的关键项：

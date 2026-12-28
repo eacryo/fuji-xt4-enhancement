@@ -51,6 +51,8 @@ POP_ALL = 0xE8BD5FFF       # pop {r0-r12, lr}
 
 LOG_DEPS_MAGIC = 0x53444C47
 LOG_DEPS_VERSION = 1
+MODULE_META_MAGIC = 0x4D4F444D
+MODULE_META_VERSION = 1
 
 REQUIRED_TRAMPOLINE_HOOKS = {
     "phase", "observe", "filter", "map_eye_descriptor", "map_face",
@@ -186,6 +188,25 @@ def load_symbols(path: Path) -> dict[str, int]:
     return symbols
 
 
+def parse_modulemeta(raw: bytes | None) -> dict | None:
+    if raw is None:
+        return None
+    if len(raw) != 16:
+        raise BuildError("ELF .modulemeta section must be 16 bytes")
+    magic, version, logging, log_interface = struct.unpack("<4I", raw)
+    if magic != MODULE_META_MAGIC or version != MODULE_META_VERSION:
+        raise BuildError("ELF .modulemeta section has an unsupported magic/version")
+    if logging not in (0, 1):
+        raise BuildError("ELF .modulemeta logging flag must be 0 or 1")
+    if logging and log_interface != LOG_DEPS_VERSION:
+        raise BuildError("ELF .modulemeta log interface version is unsupported")
+    return {
+        "version": version,
+        "logging": logging,
+        "log_interface": log_interface,
+    }
+
+
 def parse_logdeps(raw: bytes | None) -> dict | None:
     if raw is None:
         return None
@@ -232,6 +253,8 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
                 raise BuildError(f"{path.name}: inconsistent PT_LOAD address")
         raw_logdeps = read_section(path, ".logdeps")
         logdeps = parse_logdeps(raw_logdeps) if raw_logdeps is not None else None
+        raw_meta = read_section(path, ".modulemeta")
+        modulemeta = parse_modulemeta(raw_meta) if raw_meta is not None else None
         segments.extend(segs)
         modules.append({
             "role": role,
@@ -240,6 +263,7 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
             "segments": segs,
             "symbols": syms,
             "logdeps": logdeps,
+            "modulemeta": modulemeta,
         })
     return symbols, segments, modules
 
@@ -260,39 +284,52 @@ def _in_exec_segment(module: dict, value: int) -> bool:
 
 
 def validate_log_dependencies(modules: list[dict]) -> dict | None:
+    af_modules = [m for m in modules if m["role"] == "af"]
+    if len(af_modules) != 1:
+        raise BuildError("expected exactly one AF module")
+    af = af_modules[0]
+    meta = af.get("modulemeta")
+    if meta is None:
+        raise BuildError(
+            "AF ELF lacks .modulemeta; rebuild it with the current build scripts "
+            "(refusing an unversioned/old AF ELF)"
+        )
     log_modules = [m for m in modules if m.get("logdeps") is not None]
     logger_modules = [m for m in modules if m["role"] == "logger"]
     if len(logger_modules) > 1:
         raise BuildError("multiple logger modules were supplied")
     if len(log_modules) > 1:
         raise BuildError("multiple modules contain a .logdeps section")
-    if log_modules:
-        module = log_modules[0]
-        if module["role"] != "af":
-            raise BuildError("only the AF module may declare logging dependencies")
-        if not logger_modules:
+    if log_modules and log_modules[0] is not af:
+        raise BuildError("only the AF module may declare logging dependencies")
+    if meta["logging"] == 0:
+        if af.get("logdeps") is not None:
+            raise BuildError("non-logging AF ELF unexpectedly contains .logdeps")
+        if logger_modules:
             raise BuildError(
-                "logging AF ELF requires --logger-elf; refusing to create an "
-                "image that calls an uninstalled logger"
+                "--logger-elf was supplied but the AF ELF is not a logging build"
             )
-        deps = module["logdeps"]
-        logger = logger_modules[0]
-        for name, expected in (("gfx_sd_log_init", deps["init"]),
-                               ("gfx_sd_log_emit", deps["emit"])):
-            actual = logger["symbols"].get(name)
-            if actual != expected:
-                raise BuildError(
-                    f"logger mismatch: AF expects {name} at {expected:#x}, "
-                    f"supplied logger has {actual if actual is not None else 'no symbol'}"
-                )
-            if not _in_exec_segment(logger, actual):
-                raise BuildError(f"logger {name} at {actual:#x} is not in executable code")
-        return deps
-    if logger_modules:
+        return None
+    if not logger_modules:
         raise BuildError(
-            "--logger-elf was supplied but the AF ELF is not a logging build"
+            "logging AF ELF requires --logger-elf; refusing to create an image "
+            "that calls an uninstalled logger"
         )
-    return None
+    deps = af.get("logdeps")
+    if deps is None:
+        raise BuildError("logging AF ELF is missing its .logdeps section")
+    logger = logger_modules[0]
+    for name, expected in (("gfx_sd_log_init", deps["init"]),
+                           ("gfx_sd_log_emit", deps["emit"])):
+        actual = logger["symbols"].get(name)
+        if actual != expected:
+            raise BuildError(
+                f"logger mismatch: AF expects {name} at {expected:#x}, "
+                f"supplied logger has {actual if actual is not None else 'no symbol'}"
+            )
+        if not _in_exec_segment(logger, actual):
+            raise BuildError(f"logger {name} at {actual:#x} is not in executable code")
+    return deps
 
 
 def validate_manifest(manifest: dict) -> None:
@@ -323,9 +360,11 @@ def validate_manifest(manifest: dict) -> None:
         for field in ("gfx_site", "xt4_site", "stub", "target"):
             if field not in hook:
                 raise BuildError(f"{name}: missing {field}")
-        as_int(hook["gfx_site"], f"{name}.gfx_site")
-        as_int(hook["xt4_site"], f"{name}.xt4_site")
-        as_int(hook["stub"], f"{name}.stub")
+        gfx_site = as_int(hook["gfx_site"], f"{name}.gfx_site")
+        xt4_site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        stub = as_int(hook["stub"], f"{name}.stub")
+        if gfx_site & 3 or xt4_site & 3 or stub & 3:
+            raise BuildError(f"{name}: trampoline site/stub must be word aligned")
         _hex_bytes(hook, "stock_bytes", 8)
         slot_size = as_int(hook.get("slot_size", STUB_SLOT_SIZE), f"{name}.slot_size")
         if slot_size <= 0:
@@ -337,16 +376,25 @@ def validate_manifest(manifest: dict) -> None:
         for field in ("gfx_site", "xt4_site", "target"):
             if field not in hook:
                 raise BuildError(f"{name}: missing {field}")
-        as_int(hook["gfx_site"], f"{name}.gfx_site")
-        as_int(hook["xt4_site"], f"{name}.xt4_site")
+        gfx_site = as_int(hook["gfx_site"], f"{name}.gfx_site")
+        xt4_site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        if gfx_site & 3 or xt4_site & 3:
+            raise BuildError(f"{name}: direct BL site must be word aligned")
+        optional = hook.get("optional", False)
+        if not isinstance(optional, bool):
+            raise BuildError(f"{name}: optional must be true or false")
+        if optional and name != "fourth":
+            raise BuildError(f"{name}: only the fourth hook may be optional")
         _hex_bytes(hook, "stock_bytes", 4)
     for hook in lists["fixed_patches"]:
         name = hook["name"]
         for field in ("gfx_site", "xt4_site"):
             if field not in hook:
                 raise BuildError(f"{name}: missing {field}")
-        as_int(hook["gfx_site"], f"{name}.gfx_site")
-        as_int(hook["xt4_site"], f"{name}.xt4_site")
+        gfx_site = as_int(hook["gfx_site"], f"{name}.gfx_site")
+        xt4_site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        if gfx_site & 3 or xt4_site & 3:
+            raise BuildError(f"{name}: fixed patch site must be word aligned")
         expected = _hex_bytes(hook, "stock_bytes")
         patched = _hex_bytes(hook, "patched_bytes")
         if not expected or len(expected) != len(patched) or len(expected) > 16:
@@ -423,7 +471,8 @@ def relocate_displaced_instruction(word: int, original_address: int,
         return encode_arm_branch(condition, link, new_address, target)
     if (word & 0x0E000000) == 0x04000000 and ((word >> 16) & 0xF) == 0xF:
         raise BuildError("PC-relative load/store in displaced instructions is not supported")
-    if (word & 0x0E000000) == 0x06000000 and (word & 0xF) == 0xF:
+    if (word & 0x0E000000) == 0x06000000 and (
+            ((word >> 16) & 0xF) == 0xF or (word & 0xF) == 0xF):
         raise BuildError("PC-relative register load/store in displaced instructions is not supported")
     if (word & 0x0C000000) == 0:
         rn = (word >> 16) & 0xF
@@ -758,8 +807,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise SystemExit(
                     f"refusing output path {output_path} that aliases input {input_path}"
                 )
-    if args.output.exists() and not args.output.is_dir():
-        raise SystemExit(f"output path {args.output} exists and is not a directory")
+    if args.output.exists():
+        raise SystemExit(
+            f"output path {args.output} already exists; choose a new directory"
+        )
 
     base_boot = args.ffboot.read_bytes()
     base_init = args.ffinit.read_bytes()
@@ -905,12 +956,7 @@ def main(argv: list[str] | None = None) -> int:
         (staging / "build-report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n", "utf-8"
         )
-        if args.output.exists():
-            for name in ("ffinit.bin", "ffboot.bin", "build-report.json"):
-                os.replace(staging / name, args.output / name)
-            staging.rmdir()
-        else:
-            os.replace(staging, args.output)
+        os.replace(staging, args.output)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise

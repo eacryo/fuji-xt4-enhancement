@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
+from capstone import CS_ARCH_ARM, CS_GRP_JUMP, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
 from capstone.arm import ARM_OP_IMM, ARM_OP_MEM, ARM_REG_PC
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,11 +51,18 @@ for entry in mapping.get("logging_dependencies_gfx100s_to_xt4", {}).values():
         new_funcs.add(int(entry[1], 16))
 old_all, new_all = old_funcs | old_data, new_funcs | new_data
 state, consts, lits, branch_targets = {}, [], [], []
+skipped_values = []
 decoded_bytes = 0
+skipped_bytes = 0
+covered_bytes = 0
 for ins in md.disasm(code, text_addr):
-    decoded_bytes += ins.size
+    covered_bytes += ins.size
     if ins.id == 0 or ins.mnemonic.startswith(".byte"):
+        skipped_bytes += ins.size
+        for off in range(0, len(ins.bytes) - 3, 4):
+            skipped_values.append(int.from_bytes(ins.bytes[off:off + 4], "little"))
         continue
+    decoded_bytes += ins.size
     if ins.mnemonic == "movw":
         for r in ins.regs_write:
             state.pop(r, None)
@@ -77,7 +84,7 @@ for ins in md.disasm(code, text_addr):
                     lits.append(int.from_bytes(code[off:off + 4], "little"))
         for r in ins.regs_write:
             state.pop(r, None)
-    elif ins.mnemonic in ("b", "bl", "blx"):
+    elif ins.group(CS_GRP_JUMP):
         if ins.operands and ins.operands[0].type == ARM_OP_IMM:
             branch_targets.append(ins.operands[0].imm)
         for r in ins.regs_write:
@@ -88,14 +95,19 @@ for ins in md.disasm(code, text_addr):
 vals = set(consts) | set(lits)
 old_found = sorted(vals & old_all)
 old_branches = [t for t in branch_targets if t in old_all]
+old_skipped = sorted(set(skipped_values) & old_all)
 mapped = sorted(vals & (old_all | new_all))
 other_like = sorted(v for v in vals if v not in old_all | new_all and
                     ((0x01000000 <= v < 0x04A00000) or (0xFFF7C000 <= v <= 0xFFF7CFFF)))
 print(f"ELF {ELF_PATH.name} .text:", hex(text_addr), hex(text_size))
-residual = text_size - decoded_bytes
-print(f"decoded coverage: {decoded_bytes}/{text_size} bytes (residual {residual})")
+residual = text_size - covered_bytes
+print(f"decoded coverage: {decoded_bytes}/{text_size} bytes; skipped data: "
+      f"{skipped_bytes} bytes; residual/padding: {residual} bytes")
 print("old GFX100S constants found:", [hex(v) for v in old_found] or "none")
-print("old GFX100S direct branch targets found:", [hex(v) for v in old_branches] or "none")
+print("old GFX100S direct branch targets found:",
+      [hex(v) for v in sorted(set(old_branches))] or "none")
+print("old GFX100S words in skipped data found:",
+      [hex(v) for v in old_skipped] or "none")
 print("mapped address constants:")
 for v in mapped:
     tag = ("NEW_FUNC" if v in new_funcs else "NEW_DATA" if v in new_data
@@ -105,6 +117,6 @@ if other_like:
     print("other address-like constants:")
     for v in other_like:
         print(f"  0x{v:08X} OTHER")
-if old_found or old_branches or residual < 0 or residual >= 4:
+if old_found or old_branches or old_skipped or residual < 0 or residual >= 4:
     sys.exit(1)
 print("verify_elf: PASS (scanned constants/literals/direct branches only)")

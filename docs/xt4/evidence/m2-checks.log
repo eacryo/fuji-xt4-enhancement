@@ -1,8 +1,9 @@
 build OK -> /Users/ceres/Downloads/fuji-xp4-face/build/af3.elf, /Users/ceres/Downloads/fuji-xp4-face/build/af3-log.elf (SD logging variant)
 ELF af3.elf .text: 0x890000 0x3e30
-decoded coverage: 15920/15920 bytes (residual 0)
+decoded coverage: 15716/15920 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
 old GFX100S constants found: none
 old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
 mapped address constants:
   0x011C83A8 NEW_FUNC
   0x0125C690 NEW_FUNC
@@ -29,9 +30,10 @@ other address-like constants:
   0xFFF7C338 OTHER
 verify_elf: PASS (scanned constants/literals/direct branches only)
 ELF af3-log.elf .text: 0x890000 0x3f3c
-decoded coverage: 16188/16188 bytes (residual 0)
+decoded coverage: 15984/16188 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
 old GFX100S constants found: none
 old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
 mapped address constants:
   0x011C83A8 NEW_FUNC
   0x0125C690 NEW_FUNC
@@ -59,18 +61,20 @@ other address-like constants:
   0xFFF7C338 OTHER
 verify_elf: PASS (scanned constants/literals/direct branches only)
 ELF eye_flow.elf .text: 0x899000 0x65c
-decoded coverage: 1628/1628 bytes (residual 0)
+decoded coverage: 1628/1628 bytes; skipped data: 0 bytes; residual/padding: 0 bytes
 old GFX100S constants found: none
 old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
 mapped address constants:
   0x024C221C NEW_FUNC
   0x024C6E94 NEW_FUNC
   0x03861F70 NEW_DATA
 verify_elf: PASS (scanned constants/literals/direct branches only)
 ELF eye_window36.elf .text: 0x898000 0x1aa
-decoded coverage: 424/426 bytes (residual 2)
+decoded coverage: 424/426 bytes; skipped data: 0 bytes; residual/padding: 2 bytes
 old GFX100S constants found: none
 old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
 mapped address constants:
   0x024C4C0C NEW_FUNC
   0x024C87E4 NEW_FUNC
@@ -78,10 +82,11 @@ mapped address constants:
 other address-like constants:
   0x028F5C29 OTHER
 verify_elf: PASS (scanned constants/literals/direct branches only)
-ELF logger.elf .text: 0x895000 0xae1
-decoded coverage: 2784/2785 bytes (residual 1)
+ELF logger.elf .text: 0x895000 0xb49
+decoded coverage: 2884/2889 bytes; skipped data: 4 bytes; residual/padding: 1 bytes
 old GFX100S constants found: none
 old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
 mapped address constants:
   0x0004C1E0 NEW_FUNC
   0x0005199C NEW_FUNC

@@ -9,6 +9,7 @@
 PHDRS { code PT_LOAD FLAGS(5); data PT_LOAD FLAGS(6); extra PT_LOAD FLAGS(5); }
 SECTIONS {
  .text 0x890000 : { *(.text*) *(.rodata*) } :code
+ .modulemeta : { *(.modulemeta*) } :code
  .logdeps : { *(.logdeps*) } :code
 
  .eye4 0x897200 : { *(.eye4) } :extra

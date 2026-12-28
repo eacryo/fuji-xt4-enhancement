@@ -166,13 +166,17 @@ static int gfx_sdlog_flush(const char *data, unsigned int bytes) {
     return gfx_sdlog_file_created;
 }
 
-/* 方法说明：只格式化已提交且读取期间未被覆盖的一个事件，检测线程不等待文件I/O。 */
+/* 方法说明：先取得槽位所有权再复制已提交事件，检测线程不等待文件I/O。 */
 static char *gfx_sdlog_format(char *out, GfxSdLogEvent *event, unsigned int sequence) {
-    if (__atomic_load_n(&event->sequence, __ATOMIC_ACQUIRE) != sequence + 1) return out;
+    if (__atomic_exchange_n(&gfx_sdlog_emitting, 1, __ATOMIC_ACQ_REL)) return out;
+    if (__atomic_load_n(&event->sequence, __ATOMIC_ACQUIRE) != sequence + 1) {
+        __atomic_store_n(&gfx_sdlog_emitting, 0, __ATOMIC_RELEASE);
+        return out;
+    }
     char *first = out;
     unsigned int values[8] = {sequence, event->event, event->time_lo, event->time_hi,
                                event->a, event->b, event->c, event->d};
-    if (__atomic_load_n(&event->sequence, __ATOMIC_ACQUIRE) != sequence + 1) return first;
+    __atomic_store_n(&gfx_sdlog_emitting, 0, __ATOMIC_RELEASE);
     for (unsigned int field = 0; field < 8; ++field) {
         out = gfx_sdlog_hex(out, values[field]);
         *out++ = field == 7 ? '\n' : ',';
@@ -265,7 +269,7 @@ void gfx_sd_log_init(void) {
 /* 方法说明：原子预留独立事件槽并在字段写完后发布；只在尚未投递唤醒时通知原厂日志任务。 */
 void gfx_sd_log_emit(unsigned int event_id, unsigned int a, unsigned int b, unsigned int c, unsigned int d) {
     if (!gfx_sdlog_active) return;
-    /* A preempted producer must not let another producer wrap and reuse its slot. */
+    /* The same latch keeps a producer from overwriting a slot being copied by the consumer. */
     if (__atomic_exchange_n(&gfx_sdlog_emitting, 1, __ATOMIC_ACQ_REL)) {
         __atomic_fetch_add(&gfx_sdlog_emit_dropped, 1, __ATOMIC_RELAXED);
         return;

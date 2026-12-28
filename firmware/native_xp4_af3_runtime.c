@@ -3,6 +3,21 @@
 #include "native_xp4_170.h"
 #include "native_xp4_af3_live.h"
 
+#ifndef GFX_AF3_MODULE_ABI_VERSION
+#define GFX_AF3_MODULE_ABI_VERSION 1u
+#endif
+#define GFX_AF3_LOG_INTERFACE_VERSION 1u
+
+__attribute__((used, section(".modulemeta")))
+static const unsigned int gfx_af3_module_meta[4] = {
+    0x4D4F444Du, GFX_AF3_MODULE_ABI_VERSION,
+#ifdef GFX_AF3_SD_LOG
+    1u, GFX_AF3_LOG_INTERFACE_VERSION
+#else
+    0u, 0u
+#endif
+};
+
 typedef unsigned short u16;
 #define BYTE(at) (*(volatile af3_u8 *)(at))
 #define WORD(at) (*(volatile af3_u32 *)(at))
@@ -67,7 +82,7 @@ static void trace(af3_u32 event,af3_u32 a,af3_u32 b,af3_u32 c,af3_u32 d) {
 #endif
 __attribute__((used, section(".logdeps")))
 static const unsigned int gfx_af3_log_deps[4] = {
-    0x53444C47u, 1u, GFX_AF3_LOG_INIT, GFX_AF3_LOG_EMIT
+    0x53444C47u, GFX_AF3_LOG_INTERFACE_VERSION, GFX_AF3_LOG_INIT, GFX_AF3_LOG_EMIT
 };
 #endif
 

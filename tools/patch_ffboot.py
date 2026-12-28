@@ -91,8 +91,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise SystemExit(
                     f"refusing output path {output_path} that aliases input {input_path}"
                 )
-    if args.output.exists() and not args.output.is_dir():
-        raise SystemExit(f"output path {args.output} exists and is not a directory")
+    if args.output.exists():
+        raise SystemExit(
+            f"output path {args.output} already exists; choose a new directory"
+        )
 
     base_boot = args.ffboot.read_bytes()
     base_init = args.ffinit.read_bytes()
@@ -112,32 +114,53 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     image = bytearray(base_boot)
-    bss = []
+    zero_tails = []
+    full_ranges = []
     wrote = []
     for segment in load_segments(args.elf):
         address, filesz, memsz = segment["address"], segment["filesz"], segment["memsz"]
-        if filesz == 0:
-            bss.append((address, memsz))
-            continue
-        if address + filesz > len(image):
-            raise SystemExit(
-                f"segment {address:#x}..{address + filesz:#x} lies outside base ffboot "
-                f"(0..{len(image):#x})"
-            )
-        old = bytes(image[address:address + filesz])
-        if old != segment["payload"] and any(old) and not args.force:
-            raise SystemExit(
-                f"refusing to overwrite non-zero bytes at {address:#x} "
-                "(pass --force to override)"
-            )
-        image[address:address + filesz] = segment["payload"]
-        wrote.append((address, filesz))
+        if address < 0 or memsz < filesz:
+            raise SystemExit(f"invalid PT_LOAD range at {address:#x}")
+        full_ranges.append((address, address + memsz))
+        if filesz:
+            if address + filesz > len(image):
+                raise SystemExit(
+                    f"segment {address:#x}..{address + filesz:#x} lies outside base ffboot "
+                    f"(0..{len(image):#x})"
+                )
+            old = bytes(image[address:address + filesz])
+            if old != segment["payload"] and any(old) and not args.force:
+                raise SystemExit(
+                    f"refusing to overwrite non-zero bytes at {address:#x} "
+                    "(pass --force to override)"
+                )
+            image[address:address + filesz] = segment["payload"]
+            wrote.append((address, filesz))
+        if memsz > filesz:
+            zero_tails.append((address + filesz, memsz - filesz))
 
-    for address, memsz in bss:
-        end = address + memsz
-        status = "inside ffboot image" if end <= len(image) else "OUTSIDE ffboot image"
-        print(f"warning: NOBITS/BSS {address:#x}..{end:#x} ({memsz:#x} bytes) is {status}; "
-              "the loader does not zero this module BSS automatically", file=sys.stderr)
+    for index, (start, end) in enumerate(full_ranges):
+        for other_start, other_end in full_ranges[index + 1:]:
+            if start < other_end and other_start < end:
+                raise SystemExit(
+                    f"PT_LOAD ranges overlap: {start:#x}..{end:#x} and "
+                    f"{other_start:#x}..{other_end:#x}"
+                )
+
+    for start, length in zero_tails:
+        end = start + length
+        if end > len(image):
+            print(f"warning: BSS/zero tail {start:#x}..{end:#x} ({length:#x} bytes) "
+                  "is OUTSIDE ffboot image; the loader does not zero it automatically",
+                  file=sys.stderr)
+        elif any(image[start:end]):
+            raise SystemExit(
+                f"refusing: BSS/zero tail {start:#x}..{end:#x} contains non-zero bytes"
+            )
+        else:
+            print(f"warning: BSS/zero tail {start:#x}..{end:#x} ({length:#x} bytes) "
+                  "is inside ffboot image and zero; runtime freedom is still unverified",
+                  file=sys.stderr)
 
     if len(image) != len(base_boot):
         raise SystemExit("internal error: image size changed")
@@ -151,12 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         (staging / "ffboot.bin").write_bytes(image)
         (staging / "ffinit.bin").write_bytes(new_init)
-        if args.output.exists():
-            for name in ("ffinit.bin", "ffboot.bin"):
-                os.replace(staging / name, args.output / name)
-            staging.rmdir()
-        else:
-            os.replace(staging, args.output)
+        os.replace(staging, args.output)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise

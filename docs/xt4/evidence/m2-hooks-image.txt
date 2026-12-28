@@ -5,21 +5,21 @@ Base pair: Kailujiang/X-T4-SDboot v1.0 release assets (not redistributed in repo
 Modules: build/af3.elf, build/eye_flow.elf, build/eye_window36.elf (no logger)
 Builder: python3 tools/build_xt4_image.py --ffboot /tmp/xt4-sdboot/normal/ffboot.bin --ffinit /tmp/xt4-sdboot/normal/ffinit.bin --elf build/af3.elf --output /tmp/xt4-image-hooks
 --- builder output ---
-wrote module segments: 0x890000+0x3e30, 0x899000+0x65c, 0x898000+0x1aa
+wrote module segments: 0x890000+0x3e40, 0x899000+0x65c, 0x898000+0x1aa
 installed trampoline hooks: 10
 installed direct BL hooks: 8
 installed fixed patches: 1
 skipped optional hooks: fourth (symbol gfx_af3_native_fourth not present (optional))
-ffboot.bin: 70504448 bytes crc32=0x72f41362 sha256=92e0dcd1f5e7df5790e8d71e26b6735f535ccbfd4dcf0b202b27a790ddb1c328
-ffinit.bin: 43112 bytes sha256=1e05f385b526854d07f4f10d68fadeff337cb05239aeeeaa86f383cbcb5d59c6
+ffboot.bin: 70504448 bytes crc32=0x9a8a6043 sha256=820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760
+ffinit.bin: 43112 bytes sha256=12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276
 EXPERIMENTAL OUTPUT ONLY: BSS placement and hook behaviour are unvalidated on X-T4. Do not place this card in a camera.
 --- independent output checks ---
 PASS base ffinit length/CRC/span match base ffboot 
 PASS output ffboot length unchanged 70504448 bytes
 PASS output ffinit size/span unchanged 
-PASS output ffinit CRC matches ffboot crc32=0x72f41362
+PASS output ffinit CRC matches ffboot crc32=0x9a8a6043
 PASS output ffinit differs only at CRC field ['0x4788', '0x4789', '0x478a', '0x478b']
-PASS af payload at 0x890000 matches ELF 0x3e30 bytes
+PASS af payload at 0x890000 matches ELF 0x3e40 bytes
 PASS eye_flow payload at 0x899000 matches ELF 0x65c bytes
 PASS eye_window36 payload at 0x898000 matches ELF 0x1aa bytes
 PASS af BSS 0xb00000..0xc8f195 inside ffboot and zero 
@@ -64,14 +64,14 @@ PASS direct BL eye_resample
 PASS direct BL eye_select 
 PASS fixed patch eye_window_count 
 PASS all ffboot changes confined to declared module/hook/stub ranges 32 allowed ranges
-changed ffboot bytes: 16113
-modules: [('af', [('0x890000', '0x3e30', '0x3e30'), ('0xb00000', '0x0', '0x18f195')]), ('eye_flow', [('0x899000', '0x65c', '0x65c'), ('0xc90000', '0x0', '0x898')]), ('eye_window36', [('0x898000', '0x1aa', '0x1aa')])]
-allowed write ranges: 0x890000..0x893e30, 0x894c00..0x894c34, 0x894c40..0x894c74, 0x894c80..0x894cb4, 0x894cc0..0x894cf0, 0x894d00..0x894d30, 0x894d40..0x894d74, 0x894d80..0x894db0, 0x894dc0..0x894df0, 0x894e00..0x894e34, 0x898000..0x8981aa, 0x898400..0x898454, 0x899000..0x89965c, 0x24c8864..0x24c8868, 0x24c8920..0x24c8924, 0x24c8a34..0x24c8a38, 0x24c8ad8..0x24c8ae0, 0x24cae1c..0x24cae24, 0x24d19bc..0x24d19c0, 0x24d467c..0x24d4684, 0x24d485c..0x24d4864, 0x24d48c4..0x24d48cc, 0x24d4a7c..0x24d4a84, 0x24d53b0..0x24d53b4, 0x24d540c..0x24d5414, 0x24d5470..0x24d5474, 0x24d5774..0x24d577c, 0x24d57e8..0x24d57ec, 0x24d5814..0x24d5818, 0x24d58c4..0x24d58c8, 0x24d5ab0..0x24d5ab8, 0x24d5b30..0x24d5b38
-ffboot sha256 92e0dcd1f5e7df5790e8d71e26b6735f535ccbfd4dcf0b202b27a790ddb1c328
-ffinit sha256 1e05f385b526854d07f4f10d68fadeff337cb05239aeeeaa86f383cbcb5d59c6
+changed ffboot bytes: 16118
+modules: [('af', [('0x890000', '0x3e40', '0x3e40'), ('0xb00000', '0x0', '0x18f195')]), ('eye_flow', [('0x899000', '0x65c', '0x65c'), ('0xc90000', '0x0', '0x898')]), ('eye_window36', [('0x898000', '0x1aa', '0x1aa')])]
+allowed write ranges: 0x890000..0x893e40, 0x894c00..0x894c34, 0x894c40..0x894c74, 0x894c80..0x894cb4, 0x894cc0..0x894cf0, 0x894d00..0x894d30, 0x894d40..0x894d74, 0x894d80..0x894db0, 0x894dc0..0x894df0, 0x894e00..0x894e34, 0x898000..0x8981aa, 0x898400..0x898454, 0x899000..0x89965c, 0x24c8864..0x24c8868, 0x24c8920..0x24c8924, 0x24c8a34..0x24c8a38, 0x24c8ad8..0x24c8ae0, 0x24cae1c..0x24cae24, 0x24d19bc..0x24d19c0, 0x24d467c..0x24d4684, 0x24d485c..0x24d4864, 0x24d48c4..0x24d48cc, 0x24d4a7c..0x24d4a84, 0x24d53b0..0x24d53b4, 0x24d540c..0x24d5414, 0x24d5470..0x24d5474, 0x24d5774..0x24d577c, 0x24d57e8..0x24d57ec, 0x24d5814..0x24d5818, 0x24d58c4..0x24d58c8, 0x24d5ab0..0x24d5ab8, 0x24d5b30..0x24d5b38
+ffboot sha256 820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760
+ffinit sha256 12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276
 RESULT PASS
 --- applied summary from build-report.json ---
-modules: [('af', [{'address': '0x890000', 'filesz': '0x3e30', 'memsz': '0x3e30', 'flags': 5}, {'address': '0xb00000', 'filesz': '0x0', 'memsz': '0x18f195', 'flags': 6}]), ('eye_flow', [{'address': '0x899000', 'filesz': '0x65c', 'memsz': '0x65c', 'flags': 5}, {'address': '0xc90000', 'filesz': '0x0', 'memsz': '0x898', 'flags': 6}]), ('eye_window36', [{'address': '0x898000', 'filesz': '0x1aa', 'memsz': '0x1aa', 'flags': 5}])]
+modules: [('af', [{'address': '0x890000', 'filesz': '0x3e40', 'memsz': '0x3e40', 'flags': 5}, {'address': '0xb00000', 'filesz': '0x0', 'memsz': '0x18f195', 'flags': 6}], None, None), ('eye_flow', [{'address': '0x899000', 'filesz': '0x65c', 'memsz': '0x65c', 'flags': 5}, {'address': '0xc90000', 'filesz': '0x0', 'memsz': '0x898', 'flags': 6}], None, None), ('eye_window36', [{'address': '0x898000', 'filesz': '0x1aa', 'memsz': '0x1aa', 'flags': 5}], None, None)]
 trampolines: 10 ['phase', 'observe', 'filter', 'map_eye_descriptor', 'map_face', 'cancelled', 'complete', 'accept', 'prepare', 'eye_missing_retry']
 displaced relocated tail bytes:
   filter 8c00a0e3dca527eb
@@ -81,5 +81,5 @@ direct BLs: 8 ['init', 'box', 'timer_create', 'timer_cancel_a', 'timer_cancel_b'
 fixed patches: ['eye_window_count']
 skipped: [{'name': 'fourth', 'reason': 'symbol gfx_af3_native_fourth not present (optional)'}]
 bss notes: ['BSS 0xb00000..0xc8f195 (0x18f195 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified', 'BSS 0xc90000..0xc90898 (0x898 bytes) is inside ffboot image and the base bytes are zero; runtime freedom is still unverified']
-output identity: {'ffboot.bin': {'bytes': 70504448, 'crc32': '0x72f41362', 'sha256': '92e0dcd1f5e7df5790e8d71e26b6735f535ccbfd4dcf0b202b27a790ddb1c328'}, 'ffinit.bin': {'bytes': 43112, 'sha256': '1e05f385b526854d07f4f10d68fadeff337cb05239aeeeaa86f383cbcb5d59c6'}}
+output identity: {'ffboot.bin': {'bytes': 70504448, 'crc32': '0x9a8a6043', 'sha256': '820b253c449dda67140df0bf00a4f91cc12599370473a916f317b9eafe1b4760'}, 'ffinit.bin': {'bytes': 43112, 'sha256': '12e0c6c1fdebf3fd06193f9e2461af34a46048582f0b362f8b76776c9d3f6276'}}
 NOT FOR CAMERA: BSS/runtime freedom and hook behaviour are still unverified on X-T4.

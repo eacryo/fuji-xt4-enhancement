@@ -71,7 +71,7 @@ python3 tools/verify_hotswap.py \
 
 1. 真机复测 xt4-212 重定基包（冷启动、新布局下的热更新、AF/眼稳定性、无线日志拉取），验证 SD_OTA 相机端写卡（成功、CRC 不符、断电/断网等失败路径、写入后冷启动加载新 base），并测量 fast `ffinit` 的实际启动耗时；单独验证热更新与 `LUT.CUB` 同时使用。SD_OTA 服务端协议已本地模拟通过，但相机侧尚未真机验证。
 2. 继续验证长时间/反复热更新、退出 TETHER 模式后拍摄、断线重连和坏容器拒绝，以及 SD_OTA 的写入耗时、失败后不重启可重试、从 Mac 恢复卡文件；保持明文网络仅用于可信局域网。
-3. 处理 AFC 平移时的画面缩放抽搐：先补切窗原因日志，做同场景 A/B，不要直接沿用未证实的场景重捕归因；同时修复独立审查遗留的 HIGH/MEDIUM。
+3. 处理 AFC 平移时的画面缩放抽搐：先补切窗原因日志，做同场景 A/B，不要直接沿用未证实的场景重捕归因；同时处理已知的待修问题。
 4. 接入 A/C 分类表门槛调整；评估原厂菜单“开启增强对焦”运行时开关。
 5. 第四窗不再默认启用（v2 本地第四窗真机卡死）；如要恢复，需单独定位卡点后再验证。
 
@@ -87,4 +87,3 @@ python3 tools/verify_hotswap.py \
 - [nice-winter/fuji-xt4-firmware-reverse](https://github.com/nice-winter/fuji-xt4-firmware-reverse)（未声明许可证，仅参考）——X-T4 固件结构与逆向笔记。
 - [openfugaku/openfugaku-tools](https://github.com/openfugaku/openfugaku-tools)（GPL-2.0）——XP4 模拟器、控制模型、SD 启动/恢复工具链参考。
 - [XT4-research/XT4-research](https://github.com/XT4-research/XT4-research)（未声明许可证，仅参考）——固件研究方法与证据边界参考。
-- [eacryo/oh-my-tab](https://github.com/eacryo/oh-my-tab)（MIT）——独立 Codex 审查流程（`tools/agent-review.sh`，任务级会话、模型/推理强度配置、逐轮归档）参考。

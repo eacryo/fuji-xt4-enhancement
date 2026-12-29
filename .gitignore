@@ -28,4 +28,11 @@ __pycache__/
 
 # local ARM build outputs
 build/
+
+# local code-review tooling and reports (not part of the firmware project)
+/agent-review.toml
+/tools/agent-review.sh
+/licenses/oh-my-tab-MIT.txt
+/docs/xt4/reviews/
+/docs/xt4/evidence/review-fixes.txt
 .agent-review/

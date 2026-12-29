@@ -228,7 +228,7 @@ python3 tools/test_lut_emulator.py --ffboot /tmp/xt4-lut-image/ffboot.bin \
 
 | 文件 | 变更 |
 |---|---|
-| `firmware/native_lut.c` | 新增：读卡任务、流式 CUB 解析/重采样、7 个钩子处理函数（含审查修复：有限时休眠、单次 open、挂载检查、fs_dead、三态卡锁毒化、无状态路由、严格解析、确定性错误不重试） |
+| `firmware/native_lut.c` | 新增：读卡任务、流式 CUB 解析/重采样、7 个钩子处理函数（有限时休眠、单次 open、挂载检查、fs_dead、三态卡锁毒化、无状态路由、严格解析、确定性错误不重试） |
 | `firmware/card_lock.h` | 新增：日志器/LUT 共用的单文件 CAS 锁（`0x00897F78`） |
 | `firmware/native_sd_diagnostic.c` | 日志器 `gfx_sdlog_flush` 接入共享锁；拿不到锁跳过本批 |
 | `configs/xt4-2.12-lut.ld` | 新增：LUT 模块代码/元数据/guard/BSS 布局 |
@@ -240,7 +240,6 @@ python3 tools/test_lut_emulator.py --ffboot /tmp/xt4-lut-image/ffboot.bin \
 | `tools/test_lut_emulator.py` | 新增：模拟器读卡/解析/LUT 钩子自动测试 |
 | `docs/xt4/mappings.json` | 新增 `sd_lut_phase1_xt4` 地址表与验证记录 |
 | `tools/gen_bw_lut.py`、`luts/BW.CUB` | 新增：33³ 黑白测试 LUT 与生成器 |
-| `tools/agent-review.sh`、`agent-review.toml`、`licenses/oh-my-tab-MIT.txt` | 新增：参考 oh-my-tab 的独立 Codex 审查流程（MIT 许可声明） |
 
 ## 5. 下一步（Phase 2 建议）
 

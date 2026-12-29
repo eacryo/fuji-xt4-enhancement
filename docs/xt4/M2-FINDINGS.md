@@ -140,5 +140,4 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 - `docs/xt4/evidence/m2-checks.log`：`run_checks.sh` 的当前输出。
 - `docs/xt4/evidence/m2-bss-placement.txt`：迁移后的 BSS 落点、模拟器内存冲突/未占用证据和静态扫描摘要。
 - `docs/xt4/evidence/m2-emulator.txt`：FujiMod 模拟器的 X-T4 2.12 应用启动运行：原 BSS 覆盖证据、迁移后 40 秒状态保持、日志任务与虚拟 SD 文件内容。
-- `docs/xt4/evidence/review-fixes.txt`：独立 Codex 审查发现（含 BLOCKER）及对应修复和负例验证摘要。
 - `docs/xt4/XT3-LESSONS.md` 与 `docs/xt4/evidence/xt3-lessons.txt`：X-T3 移植笔记中可借鉴的风险/方法、已落实修正（日志器去 `.data`、`rollback.json`、可写初始化段拒绝）以及仍需运行期验证的项。

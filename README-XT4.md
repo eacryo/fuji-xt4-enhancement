@@ -7,9 +7,8 @@
 > - **真机已验证**：SD 卡冷启动（Fn1 + 后拨轮）多次成功进入拍摄界面；AF/眼搜索钩子、日志写卡、眼模型日志和空候选补救已在真实 X-T4 2.12 上运行。
 > - **v2 真机结果**：全量 v2（X-T4 本地第四窗状态）在真机上于第 26 个 AF accept 后卡死，镜头无法对焦；v2 包已移除，根因高度怀疑是 `try_fourth` 第一次真正执行后卡在内部眼搜索调用。
 > - **0748 真机结果**：安全版初版在完成 92 个请求后、人脸框首次出现时卡死；根因是眼模型 ELF 仍调用旧日志入口 `0x8958A8`，而 RTOS 日志器入口为 `0x8958BC`。已用正确入口重建眼模型 ELF。
-> - **2026-12-29 独立审查**：`gpt-6.3-astra` 在 `6fed2a0` 上报告 2 个 BLOCKER、6 个 HIGH、7 个 MEDIUM、2 个 LOW，结论是当时版本不建议作为安全版本发布。完整报告见 [docs/xt4/reviews/2026-12-29-gpt-6.3-astra.md](docs/xt4/reviews/2026-12-29-gpt-6.3-astra.md)。
 > - **P0 修复（当前代码）**：安全 FULL 构建已彻底移除主动第四窗搜索和 5 个 GFX100S 高地址宏，只保留原厂眼结果调用 + 独立空候选补救；所有注入模块增加 `.modulemeta` 版本元数据，眼模型由 `tools/build_eye_model.py` 从当前 `logger.elf` 自动生成并校验 `.logdeps`；构建器拒绝旧版/无版本眼模型、错误日志地址和 AF/眼模型日志混配。当前综合测试包为 `xt4-2.12-hotswap-experimental`（在 P0 安全 FULL 基础上加入热更新/无线拉日志/SD_OTA，见下）。
-> - **0824 真机结果**：整体可用性较高；切 AFC、半按快门连续对焦并前后平移相机时，画面出现整个缩放的抽搐。日志有大量稳定命中后的 local↔main 切换，但审查指出正常三窗反馈本身也能在 `sdk>0` 后双向切窗，日志又没有切窗原因事件，**不能把抽搐全部归因于场景重捕**。P0 安全包不含场景策略和主动第四窗，不能当作抽搐修复版；AFC 抽搐仍需后续单独验证。
+> - **0824 真机结果**：整体可用性较高；切 AFC、半按快门连续对焦并前后平移相机时，画面出现整个缩放的抽搐。日志有大量稳定命中后的 local↔main 切换，但正常三窗反馈本身也能在 `sdk>0` 后双向切窗，日志又没有切窗原因事件，**不能把抽搐全部归因于场景重捕**。P0 安全包不含场景策略和主动第四窗，不能当作抽搐修复版；AFC 抽搐仍需后续单独验证。
 > - **尚未接入**：A/C 分类表门槛调整；原厂菜单里的“开启增强对焦”运行时开关。
 > - **快速启动实验版（2026-12-29，openfugaku Fast SD read）**：官方 stock 2.12 fast-read base（`ffinit` 偏移 `0x2000` 装 fast-read 程序，SD 主机 CMD18+SDMA 读 70.5 MB `ffboot`）已用于构建带安全 FULL AF/日志/LUT 的镜像；该包在模拟器 application-start 验证通过（warm、BW、只按快门；view 0/1 均匹配 LUT）。其 fast-read 路径已在此前官方 stock fast base 的热更新真机验证中完成冷启动，但**启动耗时未测量**；该 base 不含 xt4-212-patcher 附加功能。历史包：`artifacts/xt4-2.12-lut-fastboot-experimental/`，详见 [docs/xt4/SD-BOOT-SPEED.md](docs/xt4/SD-BOOT-SPEED.md)。
 > - **SD 卡 LUT（2026-12-29，Phase 1 原型）**：新增独立 `lut.elf` 模块，固定从卡根目录 `A:\LUT.CUB` 自动加载 3D LUT，不新增菜单。已在 FujiMod X-T4 2.12 application-start 模拟器里验证读卡、流式解析/重采样、原厂 LUT 查询取用自定义表，以及**只按快门（S1 半按/S2 全按）不碰菜单**时拍照/录制目标（view 0）与监视/应用目标（view 1）两个 32 KiB 缓冲区都收到该表；静置不做动作时表已读入但不触发重建。**未在真机验证**。详见 [docs/xt4/SD-LUT-PHASE1.md](docs/xt4/SD-LUT-PHASE1.md)。
@@ -205,7 +204,7 @@ LUT Phase 1 原型实验包（安全 FULL + 日志 + `lut.elf`，**模拟器验�
 - 共 16,804 条事件，序列连续；5,277 个完成请求里 SDK 命中 1,956 次（37.1%）。
 - 事件类型：`0xA0` 5,330、`0xA2` 5,317、`0xA1` 5,277、`0xAA` 733、`0xAB` 143、`0xA8` 2；没有 `0xA5–0xA7` 或 `0xA9`（第四窗本地状态未启用）。
 - 143 次眼模型改选全部是 `same` 或 `zero->new`，没有 `nonzero->diff`；眼模型没有把已有眼点改到另一个位置，因此不是这次抽搐的来源。
-- 在已经连续 SDK 命中的阶段，仍有大量 `local↔main` 切换：37 次 `local→main` 和 46 次 `main→local` 发生在上一帧 `SDK>0` 之后。先前曾把全部切换归因于 `scene_plan`（换人重捕），但独立审查指出：正常三窗反馈在连续 `raw=0,sdk>0` 时也能双向切窗，日志又没有记录切窗原因，因此**抽搐根因尚未证实**，不能认定 `scene_plan` 是唯一来源。
+- 在已经连续 SDK 命中的阶段，仍有大量 `local↔main` 切换：37 次 `local→main` 和 46 次 `main→local` 发生在上一帧 `SDK>0` 之后。先前曾把全部切换归因于 `scene_plan`（换人重捕），但正常三窗反馈在连续 `raw=0,sdk>0` 时也能双向切窗，日志又没有记录切窗原因，因此**抽搐根因尚未证实**，不能认定 `scene_plan` 是唯一来源。
 - 取景显示本身没有被我们的代码缩放；切换检测输入窗口可能改变人脸框/眼点的稳定性，AF-C 连续对焦时镜头来回找焦可能产生对焦呼吸，表现为整个画面缩放抽搐，但这一因果链仍需同场景 A/B 验证。
 - 上一轮基于场景重捕推测构建的 AFC 稳定实验包属于 P0 前版本，既未证明能消除抽搐，又保留了 BLOCKER-01 的第四窗路径，已清理。P0 安全包把场景策略和主动第四窗一起编译掉，只用于安全与回归验证；AFC 抽搐修复需要后续单独加切窗原因日志、修正三窗/探测窗状态机并做 A/B。
 
@@ -236,7 +235,7 @@ LUT Phase 1 原型实验包（安全 FULL + 日志 + `lut.elf`，**模拟器验�
 - **原厂菜单开关“开启增强对焦”**：尚未实现。新增原厂菜单项需要设置注册表、菜单布局、文本/图标、设置存储和 AF 运行时旁路；当前增强逻辑是按编译时开关接入多个钩子的，简单加一个 UI 项并不等于能可靠还原原厂行为。
 - **完整菜单 UI 验证**：openfugaku-tools 的 X100V 65:24 研究给出了在 XP4 SD 卡上新增原生菜单行/文本/图标/保存链的参考，但 X-T4 的菜单资源、可用性数组和设置 RAM 还没有按该流程逐层验证。
 - **第四窗安全启用**：v2 的本地第四窗路径在真机卡死，当前已回退；后续需要在明确卡点、增加 flush 诊断并修复内部眼搜索调用后再单独启用。
-- **AFC 抽搐与审查遗留 P1**：切窗原因日志、场景/508 探测状态机、`s->sdk` 可信判断、上下文锁覆盖、定时器句柄生命周期、输入尺寸校验、DMA cache line 清理、日志尾批/丢失统计等 HIGH/MEDIUM 问题尚未修复；在完成同场景 A/B 前，P0 安全包不能视为 AFC 抽搐修复版。
+- **AFC 抽搐与已知待修问题**：切窗原因日志、场景/508 探测状态机、`s->sdk` 可信判断、上下文锁覆盖、定时器句柄生命周期、输入尺寸校验、DMA cache line 清理、日志尾批/丢失统计等问题尚未修复；在完成同场景 A/B 前，P0 安全包不能视为 AFC 抽搐修复版。
 
 ## 构建与检查
 
@@ -336,33 +335,6 @@ python3 tools/test_hotswap_emulator.py \
 
 `verify_hotswap.py` 检查镜像/控制器/容器一致性、AF/眼钩子跳转表和 Slot A 字节一致性；`test_hotswap_emulator.py` 使用本机已有的 `/tmp/xt4-emu-run` 官方 NOR/handoff，验证容器写入 Slot B、跳转表切换和探针/XN 检查（`active_slot=1`、`commits=1`）。`--no-file`、`--bad-crc`、`--net-config` 可测无文件、坏 CRC 和网络配置下的负向路径。该模拟器回归覆盖热更新/探针/XN；**相机侧 SD_OTA 写卡路径尚未在模拟器或真机验证，只有服务端协议经过 Python 客户端本地模拟。**
 
-## 独立 Codex 审查（参考 oh-my-tab）
-
-- `agent-review.toml`：`reviewer = "codex"`、`model = "gpt-6.3-astra"`、`fast = false`、
-  `reasoning_effort = "high"`。
-- `tools/agent-review.sh`：改编自 [eacryo/oh-my-tab](https://github.com/eacryo/oh-my-tab) 的
-  `scripts/agent-review.sh`（MIT）；按 `--task <slug>` 保存 reviewer 会话、锁、轮数和归档到
-  `.agent-review/tasks/<slug>/`，只读审查当前工作树，强制最后一行给出
-  `REVIEW-STATUS: PASS` 或 `REVIEW-STATUS: FINDINGS`。需要 `codex` CLI 已登录、Python ≥ 3.11。
-- 用法：
-
-```sh
-bash tools/agent-review.sh --task sd-lut-phase1 --timeout 1800 \
-  --note "本次审查范围是工作树里未提交的 Phase 0/1 SD 卡 LUT 改动，新文件为 untracked；请用 git status 列出并读取。"
-```
-
-  修复后在同一任务下再次运行（`--task` 不变）会 `codex exec resume` 同一会话做复审；
-  `--tasks` 列出会话，`--finish` 结束当前任务。
-
-**已执行结果（2026-12-29，任务 `sd-lut-phase1`，模型 `gpt-6.3-astra`）**：共 4 轮审查，
-发现数依次为 1 BLOCKER+4 HIGH+8 MEDIUM+2 LOW → 3 HIGH+7 MEDIUM+1 LOW →
-2 HIGH+2 MEDIUM+1 LOW → **REVIEW-STATUS: PASS**（23 项历史发现全部 RESOLVED；2 条新增
-LOW 仅为注释/文档与后续回归测试建议，其中注释/文档已同步）。最终报告存档在
-[docs/xt4/reviews/2026-12-29-gpt-6.3-astra-lut-phase1.md](docs/xt4/reviews/2026-12-29-gpt-6.3-astra-lut-phase1.md)，
-`.agent-review/` 运行目录已加入 `.gitignore`。审查范围为工作树未提交改动（含 untracked 新文件）；
-通过只代表代码/静态与已有模拟器证据通过，故障注入、静置开机自动生效、真机 ISP/缓存/
-句柄容量仍待真机验证（快门触发照片+监视两条目标缓冲区已在模拟器最终包上验证）。
-
 ## 安全边界与恢复
 
 - 只使用 **SD 卡冷启动**：按住 Fn1 + 后拨轮开机。常规 v1 全镜像约 65 秒；当前热更新包使用 fast `ffinit`，实际启动耗时尚未测量。
@@ -383,4 +355,4 @@ LOW 仅为注释/文档与后续回归测试建议，其中注释/文档已同�
 
 ## 许可与来源
 
-派生自 GPL-2.0-only 的 `fuji-xp4-face`（见 `LICENSE`、`UPSTREAM.md`）和 GPL-2.0-only 的 `gfx100s-firmware`（SD 日志器源码）。LUT 模块的 SD 读取状态机与流式 CUB 解析/重采样移植自 GPL-2.0-only 的 [kevin-hoomes/GFX100S-3000LUT](https://github.com/kevin-hoomes/GFX100S-3000LUT)。独立 Codex 审查脚本 `tools/agent-review.sh` 参考 MIT 许可的 [eacryo/oh-my-tab](https://github.com/eacryo/oh-my-tab)。致谢与参考仓库列表见根目录 [README.md](README.md)。X-T4 移植改动：2026-12-28。
+派生自 GPL-2.0-only 的 `fuji-xp4-face`（见 `LICENSE`、`UPSTREAM.md`）和 GPL-2.0-only 的 `gfx100s-firmware`（SD 日志器源码）。LUT 模块的 SD 读取状态机与流式 CUB 解析/重采样移植自 GPL-2.0-only 的 [kevin-hoomes/GFX100S-3000LUT](https://github.com/kevin-hoomes/GFX100S-3000LUT)。致谢与参考仓库列表见根目录 [README.md](README.md)。X-T4 移植改动：2026-12-28。

@@ -5,9 +5,9 @@ Scans movw/movt constants, PC-relative literal loads and direct B/BL targets in
 the ELF's .text section. "PASS" means none of the mapped old GFX100S addresses
 appeared in those scanned forms; it is not a proof about every possible byte.
 """
+import argparse
 import json
-import shutil
-import subprocess
+import struct
 import sys
 from pathlib import Path
 
@@ -15,27 +15,44 @@ from capstone import CS_ARCH_ARM, CS_GRP_JUMP, CS_MODE_ARM, CS_MODE_LITTLE_ENDIA
 from capstone.arm import ARM_OP_IMM, ARM_OP_MEM, ARM_REG_PC
 
 ROOT = Path(__file__).resolve().parent.parent
-ELF_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build" / "af3.elf"
+sys.path.insert(0, str(ROOT / "tools"))
+from build_xt4_image import elf_sections, load_symbols_bytes  # noqa: E402
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("elf", nargs="?", type=Path, default=ROOT / "build" / "af3.elf")
+parser.add_argument("--expect-af3-flags", type=lambda value: int(value, 0), default=None,
+                    help="require exact .af3features flags for the AF ELF")
+parser.add_argument("--allow-experimental-fourth", action="store_true",
+                    help="explicitly allow an experimental GFX_AF3_FOURTH ELF")
+args = parser.parse_args()
+ELF_PATH = args.elf
 MAPPING_PATH = ROOT / "docs" / "xt4" / "mappings.json"
-
-
-def tool(name):
-    for cand in (shutil.which(name), f"/opt/homebrew/opt/llvm/bin/{name}"):
-        if cand and Path(cand).exists():
-            return cand
-    raise SystemExit(f"missing tool: {name}")
+HIGH_ADDRESSES = {
+    0x0490705C,  # GFX_EYE_RING
+    0x04907058,  # GFX_EYE_CURSOR
+    0x0490F944,  # GFX_EYE_BEGIN
+    0x0490F948,  # GFX_EYE_END
+    0x0490F938,  # GFX_AF3_REQUEST_ID
+}
+AF3_FEATURE_FOURTH = 1 << 1
 
 
 elf = ELF_PATH.read_bytes()
-readelf = subprocess.check_output([tool("llvm-readelf"), "-S", "--wide", str(ELF_PATH)], text=True)
-text_addr = text_off = text_size = None
-for line in readelf.splitlines():
-    if "] .text " in line:
-        p = line.split()
-        idx = p.index(".text")
-        text_addr, text_off, text_size = int(p[idx + 2], 16), int(p[idx + 3], 16), int(p[idx + 4], 16)
-if text_size is None:
+sections = elf_sections(elf)
+text_section = next((section for section in sections if section["name"] == ".text"), None)
+if text_section is None:
     raise SystemExit("no .text section")
+text_addr, text_off, text_size = (text_section["addr"], text_section["offset"],
+                                  text_section["size"])
+if text_off + text_size > len(elf):
+    raise SystemExit("verify_elf: .text section lies outside the file")
+feature_section = next(
+    (section for section in sections if section["name"] == ".af3features"), None)
+eye4_section = next(
+    (section for section in sections if section["name"] == ".eye4"), None)
+eye4_size = eye4_section["size"] if eye4_section is not None else 0
+symbols = load_symbols_bytes(elf, ELF_PATH.name)
+is_af = "gfx_af3_native_init" in symbols
 code = elf[text_off:text_off + text_size]
 md = Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN)
 md.detail = True
@@ -117,6 +134,50 @@ if other_like:
     print("other address-like constants:")
     for v in other_like:
         print(f"  0x{v:08X} OTHER")
-if old_found or old_branches or old_skipped or residual < 0 or residual >= 4:
+safe_scan_failed = False
+if feature_section is not None and not is_af:
+    sys.exit("verify_elf: non-AF ELF contains .af3features")
+if is_af:
+    if feature_section is None:
+        sys.exit("verify_elf: AF ELF lacks .af3features; refusing an unversioned/old AF ELF")
+    feature_off, feature_size = feature_section["offset"], feature_section["size"]
+    if feature_size != 16 or feature_off + 16 > len(elf):
+        sys.exit("verify_elf: invalid .af3features section")
+    magic, version, flags, reserved = struct.unpack_from("<4I", elf, feature_off)
+    if magic != 0x46454154 or version != 1 or reserved:
+        sys.exit("verify_elf: unsupported .af3features section")
+    print(f"AF3 features: flags=0x{flags:08x}")
+    if args.expect_af3_flags is not None and flags != args.expect_af3_flags:
+        sys.exit(f"verify_elf: AF3 features are 0x{flags:08x}, expected "
+                 f"0x{args.expect_af3_flags:08x}")
+    if (flags & AF3_FEATURE_FOURTH) and not args.allow_experimental_fourth:
+        sys.exit("verify_elf: experimental GFX_AF3_FOURTH feature present; "
+                 "pass --allow-experimental-fourth only for a deliberate experimental build")
+    if flags & AF3_FEATURE_FOURTH:
+        print("AF3 fourth window: EXPERIMENTAL flag set; high-address scan skipped")
+    else:
+        high_found = sorted(vals & HIGH_ADDRESSES)
+        high_branches = sorted(t for t in branch_targets if t in HIGH_ADDRESSES)
+        high_skipped = sorted(set(skipped_values) & HIGH_ADDRESSES)
+        high_symbol = "gfx_af3_native_fourth" in symbols
+        if eye4_size:
+            print(f"AF3 safe check: non-empty .eye4 section ({eye4_size} bytes)")
+            safe_scan_failed = True
+        if high_symbol:
+            print("AF3 safe check: gfx_af3_native_fourth symbol present")
+            safe_scan_failed = True
+        if high_found or high_branches or high_skipped:
+            print("AF3 high-address constants found:",
+                  [hex(v) for v in high_found] or "none")
+            print("AF3 high-address branch targets found:",
+                  [hex(v) for v in high_branches] or "none")
+            print("AF3 high-address words in skipped data found:",
+                  [hex(v) for v in high_skipped] or "none")
+            safe_scan_failed = True
+        else:
+            print("AF3 high-address scan: none; active fourth-window symbol: none")
+elif args.expect_af3_flags is not None:
+    sys.exit("verify_elf: --expect-af3-flags requires an AF ELF")
+if old_found or old_branches or old_skipped or residual < 0 or residual >= 4 or safe_scan_failed:
     sys.exit(1)
 print("verify_elf: PASS (scanned constants/literals/direct branches only)")

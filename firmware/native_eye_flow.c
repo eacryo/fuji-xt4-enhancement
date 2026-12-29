@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* 中文模块说明：原厂局部眼搜索的等结果重采样与小整数区域排序模块。 */
+#include "module_meta.h"
+
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef signed short i16;
@@ -31,6 +33,25 @@ typedef struct {
 
 /* 中文说明：构建时写入固定模型，运行时仅读取；独立评测可在每图前装载场次留出模型。 */
 volatile EyeRankModel gfx_eye_rank_model = {0};
+
+__attribute__((used, section(".modulemeta")))
+static const u32 gfx_eye_module_meta[4] = {
+    GFX_MODULE_META_MAGIC, GFX_MODULE_ABI_VERSION,
+#ifdef GFX_EYE_LOG_EMIT
+    1u, GFX_LOG_INTERFACE_VERSION
+#else
+    0u, 0u
+#endif
+};
+#ifdef GFX_EYE_LOG_EMIT
+#ifndef GFX_EYE_LOG_INIT
+#error "GFX_EYE_LOG_EMIT requires GFX_EYE_LOG_INIT"
+#endif
+__attribute__((used, section(".logdeps")))
+static const u32 gfx_eye_log_deps[4] = {
+    GFX_LOG_DEPS_MAGIC, GFX_LOG_INTERFACE_VERSION, GFX_EYE_LOG_INIT, GFX_EYE_LOG_EMIT
+};
+#endif
 
 /* 方法说明：保持原厂负数向零取整的Q12坐标变换。 */
 static i32 truncate_q12(i32 value) {

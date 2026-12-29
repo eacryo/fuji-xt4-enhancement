@@ -7,15 +7,57 @@
 #define GFX_AF3_MODULE_ABI_VERSION 1u
 #endif
 #define GFX_AF3_LOG_INTERFACE_VERSION 1u
+#define GFX_AF3_FEATURE_MAGIC 0x46454154u
+#define GFX_AF3_FEATURE_REARM 4u
+#define GFX_AF3_FEATURE_EMPTY_RESCUE 1u
+#define GFX_AF3_FEATURE_FOURTH 2u
+
+#if defined(GFX_AF3_TARGET_XT4) && defined(GFX_AF3_LOG_EMIT) && !defined(GFX_AF3_SD_LOG)
+#error "X-T4 AF logging requires GFX_AF3_SD_LOG; standalone GFX_AF3_LOG_EMIT is not allowed"
+#endif
+
+#if !defined(GFX_AF3_FOURTH) && \
+    (defined(GFX_EYE_RING) || defined(GFX_EYE_CURSOR) || defined(GFX_EYE_BEGIN) || \
+     defined(GFX_EYE_END) || defined(GFX_AF3_REQUEST_ID))
+#error "GFX100S fourth-window address macros require GFX_AF3_FOURTH"
+#endif
+#if defined(GFX_AF3_FOURTH) && \
+    !(defined(GFX_EYE_RING) && defined(GFX_EYE_CURSOR) && defined(GFX_EYE_BEGIN) && \
+      defined(GFX_EYE_END) && defined(GFX_AF3_REQUEST_ID))
+#error "GFX_AF3_FOURTH requires all GFX100S eye-window and request-id macros"
+#endif
 
 __attribute__((used, section(".modulemeta")))
 static const unsigned int gfx_af3_module_meta[4] = {
     0x4D4F444Du, GFX_AF3_MODULE_ABI_VERSION,
 #ifdef GFX_AF3_SD_LOG
     1u, GFX_AF3_LOG_INTERFACE_VERSION
+#elif defined(GFX_AF3_LOG_EMIT)
+    1u, 0u
 #else
     0u, 0u
 #endif
+};
+
+__attribute__((used, section(".af3features")))
+static const unsigned int gfx_af3_features[4] = {
+    GFX_AF3_FEATURE_MAGIC, 1u,
+#ifdef GFX_AF3_REARM
+    GFX_AF3_FEATURE_REARM |
+#else
+    0u |
+#endif
+#ifdef GFX_AF3_EMPTY_RESCUE
+    GFX_AF3_FEATURE_EMPTY_RESCUE |
+#else
+    0u |
+#endif
+#ifdef GFX_AF3_FOURTH
+    GFX_AF3_FEATURE_FOURTH
+#else
+    0u
+#endif
+    , 0u
 };
 
 typedef unsigned short u16;
@@ -258,6 +300,18 @@ static af3_u32 route_budget(const af3_u8 *request) {
 #include "native_xp4_trust.h"
 #ifdef GFX_AF3_FOURTH
 #include "native_xp4_fourth.h"
+/* The stock eye-result call reaches the active fourth window plus empty rescue. */
+void gfx_af3_native_eye_result(af3_u8 *pool,const af3_u32 *work) {
+    gfx_af3_native_fourth(pool,work);
+}
+#elif defined(GFX_AF3_EMPTY_RESCUE)
+extern af3_u32 gfx_xp4_empty_rescue(af3_u8 *pool, const void *work, af3_u32 enabled);
+/* Safe FULL keeps the stock call and only adds the empty-candidate rescue. */
+void gfx_af3_native_eye_result(af3_u8 *pool,const af3_u32 *work) {
+    ((void (*)(af3_u8 *,const af3_u32 *))0x024CC948)(pool,work);
+    af3_u32 rescued=gfx_xp4_empty_rescue(pool,work,1u);
+    if(rescued) trace(168,rescued,pool[4],pool[5],*(const af3_u32 *)(pool+8));
+}
 #endif
 
 /* 方法说明：原厂请求生成后接入190输入策略或局部发现，当前帧地址仍由原调用方提供。 */

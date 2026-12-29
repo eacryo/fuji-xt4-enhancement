@@ -2,6 +2,8 @@
 
 状态：仅离线分析与构建；没有把任何产物放进相机或写入机内闪存。
 
+> **2026-12-29 P0 更新**：安全 FULL 已不再定义 `GFX_AF3_FOURTH` 和 5 个 GFX100S 高地址，原厂眼结果调用点改由 `gfx_af3_native_eye_result` 接管（原厂调用 + 空候选补救）；主动第四窗只在 `GFX_AF3_EXPERIMENTAL_FOURTH=1` 实验构建中启用。所有注入模块带 `.modulemeta`，眼模型由 `build_eye_model.py` 自动生成并校验 `.logdeps`。下文部分构建/钩子启用状态描述的是 P0 前版本，最新状态以 `README-XT4.md` 和 `build-report.json` 为准。
+
 ## 1. X-T4-SDboot v1.0（Kailujiang）镜像格式
 
 检查的是公开 release 资产（本仓库不附带固件二进制）：
@@ -32,7 +34,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 ### 1.1 离线镜像工具
 
 - `tools/patch_ffboot.py`：低层工具，只把 ELF 的 PT_LOAD 文件段写入调用者提供的 base ffboot，并更新 `ffinit+0x4788`；会拒绝 base 头不匹配、非 ELF 和覆盖非零字节。
-- `tools/build_xt4_image.py`：当前构建器。加载 `build/af3.elf`、`build/eye_flow.elf`、`build/eye_window36.elf`，日志变体再加载 `build/af3-log.elf` + `build/logger.elf`；校验 ARM ET_EXEC、PT_LOAD 边界/地址、全局函数符号和可执行区、AF `.modulemeta` 版本/日志开关、必需钩子清单与只允许 `fourth` 可选、base 原厂字节、stub 空槽、完整内存/BSS 区间重叠和日志 `.logdeps` 配对，并拒绝任何“文件字节非空且可写”的模块段。`ffboot` 外的 BSS 只允许带 ` .zerobss` 元数据的模块，且元数据必须精确匹配该 BSS 范围（模块负责初始化清零）。然后安装功能钩子、更新 CRC，并写出 `ffboot.bin`、`ffinit.bin`、`rollback.json`、`build-report.json`。`--force` 只允许覆盖模块放置范围内的非零字节，不能绕过钩子站点/槽位检查；输出路径不允许别名覆盖输入，且输出目录必须尚不存在；先在临时目录写完再整体改名发布。
+- `tools/build_xt4_image.py`：当前构建器。加载 AF、眼模型、眼缺眼补搜和可选 logger 模块；校验 ARM ET_EXEC、PT_LOAD 边界/地址、全局函数符号和可执行区、所有模块的 `.modulemeta` 版本/日志开关、AF `.af3features`（安全构建不得含 `.eye4`/第四窗符号）、必需钩子清单与只允许 `eye_result` 可选、base 原厂字节、stub 空槽、完整内存/BSS 区间重叠和逐模块 `.logdeps` 与当前 logger 的地址配对，并拒绝任何“文件字节非空且可写”的模块段。`ffboot` 外的 BSS 只允许带 `.zerobss` 元数据的模块，且元数据必须精确匹配该 BSS 范围（模块负责初始化清零）。然后安装功能钩子、更新 CRC，并写出 `ffboot.bin`、`ffinit.bin`、`rollback.json`、`build-report.json`。`--force` 只允许覆盖模块放置范围内的非零字节，不能绕过钩子站点/槽位检查；输出路径不允许别名覆盖输入，且输出目录必须尚不存在；先在临时目录写完再整体改名发布。
 - `tools/verify_xt4_hooks.py`：合成 stock 镜像自检：验证每个 trampoline/直接 `BL`/固定补丁的编码和原指令；用 Unicorn 执行每个 trampoline 包装器、重定位后的尾部到返回地址，并核验原厂 `BL` 目的地在移动后仍被到达。还测试清单/日志依赖/混合段负例。对无日志和日志变体都运行。
 - `tools/verify_sd_logger.py`：Unicorn 日志事件环烟测（单事件发布 + 并发忙时丢弃/计数；生产者和消费者共用原子槽位锁）；不运行任务创建或 SD 文件 I/O。
 
@@ -44,7 +46,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 - AF `.bss @ 0x004340000..0x044CF195`（`0x18f195` 字节），在 ffboot 之外；`gfx_af3_native_init()` 入口首先清零整段，`.zerobss` 元数据声明同一范围。
 - 眼模块 `.bss @ 0x0089B000..0x0089B898`（`0x898` 字节），在 ffboot 内；`0x89A000..0x8A0000` 在模拟器 40 秒运行中保持为零。
 - 默认 AF ELF 的 `.modulemeta @ 0x893E5C`（`0x10` 字节）声明日志关闭，`.zerobss @ 0x893E6C`；日志 AF ELF 的 `.modulemeta @ 0x893F6C`（`0x10` 字节）声明日志开启，`.logdeps @ 0x893F7C`（`0x10` 字节）保存日志入口地址和 magic/version，`.zerobss @ 0x893F8C`。
-- 可选日志器：`gfx_sd_log_init @ 0x895010`、`gfx_sd_log_emit @ 0x8958A8`，`.text @ 0x895000`（`0xbb0` 字节）；外部 `.bss @ 0x0044D0000..0x044D8890`（`0x8890` 字节），`.bss.guard @ 0x0089C000..0x0089C008`（`started`/`active`）。没有可写 `.data`：路径模板只读，运行期路径缓冲在 BSS 并由 `gfx_sd_log_init()` 复制；初始化先清外部 BSS。
+- 可选日志器（历史 P0 前布局）：`gfx_sd_log_init @ 0x895010`、`gfx_sd_log_emit @ 0x8958A8`（**已废弃**；当前 P0 RTOS 日志器的 emit 为 `0x8958BC`），`.text @ 0x895000`（`0xbb0` 字节）；外部 `.bss @ 0x0044D0000..0x044D8890`（`0x8890` 字节），`.bss.guard @ 0x0089C000..0x0089C008`（`started`/`active`）。没有可写 `.data`：路径模板只读，运行期路径缓冲在 BSS 并由 `gfx_sd_log_init()` 复制；初始化先清外部 BSS。
 
 **模拟器发现的落点冲突（2026-12-28）**：原 AF BSS `0x00B00000..0x00C8F195`、眼 BSS `0x00C90000` 和日志 BSS `0x00C91000` 在 FujiMod X-T4 2.12 模拟器的应用启动运行中全部被原厂运行期数据覆盖。原厂基线与未修复补丁运行在同一时刻的 `0x00B00000..0x00C8F195` 逐字节相同，其中 1,602,631/1,634,709 字节非零；眼/日志 BSS 区域为 `0xFF` 填充。openfugaku `catalog/recovery/recipes.generated.json` 的 X-T4 `plan.bss` 也列出 kernel0 `0x5B0C0..0x834C0`、module3 `0xE44460..0xE82DA0`、module4 `0xF44460..0xF82DA0`、section5 `0x17349F8..0x1E0E3F8`、section6 `0x270F000..0x3979000`。因此镜像内所有零间隙都不能仅凭“基镜像为 0”或静态无引用当成空闲区。
 
@@ -88,8 +90,8 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 | timer_cancel_b | `0x025B4910` | `0x024D5470` | `gfx_af3_native_timer_cancel` | |
 | timer_cancel_c | `0x025B4CB4` | `0x024D5814` | `gfx_af3_native_timer_cancel` | |
 | eye_resample | `0x025A779C` | `0x024C8864` | `gfx_eye_resample` | |
-| eye_select | `0x025A7858` | `0x024C8920` | `gfx_eye_select` | |
-| fourth（可选） | `0x025B4AE4` | `0x024D5644` | `gfx_af3_native_fourth` | 当前 `GFX_AF3_FOURTH` 关闭，符号不存在，构建器跳过 |
+| eye_select | `0x025A7858` | `0x024C8920` | `gfx_eye_select` | 眼排序模型 accept=7000 |
+| eye_result（可选） | `0x025B4AE4` | `0x024D5644` | `gfx_af3_native_eye_result` | 默认构建跳过；安全 FULL 安装原厂眼结果 + 空候选补救；主动第四窗仅实验开关 |
 
 ### 2.3 固定字节补丁
 
@@ -102,7 +104,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 ### 2.4 可选 SD 日志变体
 
 - `build_arm.sh` 默认仍生成无日志 `af3.elf`；另生成 `af3-log.elf`（`GFX_AF3_SD_LOG`，init 末尾调用 `gfx_sd_log_init`，`trace()` 指向 `gfx_sd_log_emit`）和独立 `logger.elf`。
-- 日志器放置：`.text @ 0x895000`（`0xbb0`）、外部 `.bss @ 0x0044D0000..0x044D8890`（`0x8890`）、镜像内 `.bss.guard @ 0x0089C000`（8 字节）。没有可写 `.data`；`gfx_sdlog_path` 位于 BSS，`gfx_sd_log_init()` 先清外部 BSS 再从只读模板复制路径。默认和日志 AF ELF 都含 `.modulemeta`（magic `MDOM`、版本 1、日志开关/接口版本）；日志 AF 的 `.logdeps` 再记录所需日志入口地址。构建器会拒绝缺少元数据的旧 ELF、缺少日志器、日志器地址不匹配或默认无日志 AF 误带日志器。
+- 日志器放置（历史 P0 前布局，当前 P0 增加了 `.modulemeta`，且 emit 为 `0x8958BC`）：`.text @ 0x895000`（`0xbb0`）、外部 `.bss @ 0x0044D0000..0x044D8890`（`0x8890`）、镜像内 `.bss.guard @ 0x0089C000`（8 字节）。没有可写 `.data`；`gfx_sdlog_path` 位于 BSS，`gfx_sd_log_init()` 先清外部 BSS 再从只读模板复制路径。默认和日志 AF ELF 都含 `.modulemeta`（magic `MDOM`、版本 1、日志开关/接口版本）；日志 AF 的 `.logdeps` 再记录所需日志入口地址。构建器会拒绝缺少元数据的旧 ELF、缺少日志器、日志器地址不匹配或默认无日志 AF 误带日志器。
 - 日志事件环发布已用 Unicorn 验证：写入 `sequence/event/a/b/c/d` 正确，`next` 递增，`wake_pending` 保持；并发忙时丢弃会递增计数且不修改 ring。生产者和消费者通过同一原子槽位锁串行访问槽位，避免消费者复制期间被绕环生产者覆盖。**模拟器应用启动**中任务创建返回 `0`，`gfx_sdlog_active=1`，虚拟卡上出现 `AF000001.LOG`（1024 字节，FAT32 目录项大小字段也为 1024），文件内容含会话头和一条 `AFD4` 事件。
 - 未映射的 `GFX_AF3_REQUEST_ID` 不读取任何高地址，日志中记录为 `0`；`GFX_AF3_DATA_ADDRESS` 记录 `0x04340000`。
 - 日志镜像独立校验：所有 ffboot 改动都在声明的模块/钩子/stub/日志范围内，`ffinit` 只有 CRC 字段变化；详见 `docs/xt4/evidence/m2-logging-image.txt`。
@@ -115,7 +117,7 @@ normal loader 会校验 ffboot CRC；fastboot 版跳过该校验调用。修改 
 - module 构建通过；
 - `verify_elf.py`：PASS（在已扫描的 `movw/movt` 常量、PC 相对字面量、所有条件/无条件直接分支目标及跳过数据中的 32 位字中未发现旧 GFX 地址；分别报告成功解码、跳过数据和尾部残余字节；不是对所有字节的绝对证明）；
 - `emulate_geometry.py`：PASS（几何描述符与 `area` 输出一致）；
-- `verify_xt4_hooks.py`：`af3.elf` 和 `af3-log.elf` 两个变体均安装 10 个 trampoline、8 个直接 `BL`、1 个固定补丁；可选 `fourth` 因符号不存在被跳过；10 个 trampoline 包装器的 Unicorn 参数/寄存器/APSR 恢复、重定位尾部到 continuation、原厂 `BL` 目的地到达测试全部 PASS；并含清单/日志依赖/混合段负例。
+- `verify_xt4_hooks.py`：默认变体安装 10 个 trampoline、8 个直接 `BL`、1 个固定补丁（可选 `eye_result` 跳过）；安全 FULL 变体安装 10 个 trampoline、9 个直接 `BL`、1 个固定补丁。10 个 trampoline 包装器的 Unicorn 参数/寄存器/APSR 恢复、重定位尾部到 continuation、原厂 `BL` 目的地到达测试全部 PASS；并含清单、`.modulemeta`/`.logdeps`、旧眼模型、错误日志地址和安全特征负例。
 - `verify_elf.py` 还检查 `eye_flow.elf`、`eye_window36.elf`、`logger.elf`，均 PASS（扫描范围同上）。
 - `verify_sd_logger.py`：RAM 事件环发布 + 忙时丢弃测试 PASS（生产者/消费者槽位锁）；脚本本身不运行任务创建和 SD 文件 I/O。
 

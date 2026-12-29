@@ -1,5 +1,5 @@
 {
-  "description": "X-T4 2.12 mapped runtime defines. The default af3.elf keeps fourth-window and SD diagnostic logging disabled; build_arm.sh also emits an optional af3-log.elf that defines GFX_AF3_SD_LOG, routes trace() to logger.elf, and calls gfx_sd_log_init() at native init.",
+  "description": "X-T4 2.12 mapped runtime defines. Default builds use GFX_AF3_REARM only. GFX_AF3_FULL=1 adds the safe GFX_AF3_EMPTY_RESCUE feature (stock eye result plus rescue, no fourth window or GFX100S high addresses); GFX_AF3_EXPERIMENTAL_FOURTH=1 additionally enables GFX_AF3_FOURTH and the five unvalidated high-address macros. build_arm.sh also emits af3-log.elf/logger.elf and reproducible eye_flow_model[_log].elf; logging eye models derive .logdeps from the logger in the same build.",
   "defines": [
     "GFX_AF3_REARM"
   ]

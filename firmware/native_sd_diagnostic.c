@@ -1,5 +1,6 @@
 /* 中文模块说明：GFX100S 2.13 SD诊断写卡器，检测线程只写RAM事件，独立任务用原厂文件接口落盘。 */
 #include "native_sd_diagnostic.h"
+#include "module_meta.h"
 #ifdef GFX_NATIVE_AF_SNAPSHOT
 #include "native_af_snapshot.h"
 static unsigned int gfx_sdlog_binary_index;
@@ -36,6 +37,10 @@ static const unsigned int gfx_sdlog_zero_bss[4] = {
     0x5A45524Fu, 1u,
     (unsigned int)(unsigned long)__logger_bss_start,
     (unsigned int)(unsigned long)__logger_bss_end,
+};
+__attribute__((used, section(".modulemeta")))
+static const unsigned int gfx_sdlog_module_meta[4] = {
+    GFX_MODULE_META_MAGIC, GFX_MODULE_ABI_VERSION, 0u, 0u
 };
 
 enum { GFX_LOG_VOLUME_BYTES = 64u * 1024u * 1024u, GFX_LOG_BATCH_EVENTS = 240 };

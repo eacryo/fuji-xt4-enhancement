@@ -1,5 +1,5 @@
 {
-  "description": "v34 迁移前 ARM 模块编译参数",
+  "description": "v34 迁移前 ARM 模块编译参数（GFX100S 独立日志入口；不可直接用于 X-T4 镜像打包）",
   "defines": [
     "GFX_AF3_FOURTH",
     "GFX_EYE_RING=76574812u",

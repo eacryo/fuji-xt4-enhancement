@@ -7,11 +7,14 @@ Inputs:
   * optionally build/af3-log.elf and build/logger.elf for the logging variant,
   * configs/xt4-2.12-hooks.json (verified stock site bytes, stub slots and targets).
 
-The builder validates ELF type/segments/symbols, base hook bytes, stub slots,
-memory ranges and optional logging dependencies before changing the base image.
-It writes the module PT_LOAD segments, installs the functional AF/eye hook
-trampolines, direct BL hooks and fixed patches, and updates the loader's
-ffinit CRC32 field.
+The builder validates ELF type/segments/symbols, per-module .modulemeta ABI
+versions, AF .af3features safety flags, base hook bytes, stub slots, memory
+ranges and per-module logging dependencies before changing the base image. It
+refuses safe AF images that still contain active .eye4/GFX100S fourth-window
+paths, and refuses unversioned eye models or .logdeps that do not match the
+supplied logger. It writes the module PT_LOAD segments, installs the functional
+AF/eye hook trampolines, direct BL hooks and fixed patches, and updates the
+loader's ffinit CRC32 field.
 
 BSS inside the ffboot image is checked to be zero in the base bytes. BSS above
 the image is allowed only for a module whose .zerobss metadata exactly names
@@ -39,7 +42,7 @@ from patch_ffboot import (  # noqa: E402
     FFINIT_SIZE_OFFSET,
     FFINIT_SPAN_OFFSET,
     align_up,
-    load_segments,
+    parse_segments,
 )
 
 STUB_SLOT_SIZE = 0x40
@@ -55,6 +58,18 @@ LOG_DEPS_MAGIC = 0x53444C47
 LOG_DEPS_VERSION = 1
 MODULE_META_MAGIC = 0x4D4F444D
 MODULE_META_VERSION = 1
+AF3_FEATURES_MAGIC = 0x46454154
+AF3_FEATURES_VERSION = 1
+AF3_FEATURE_EMPTY_RESCUE = 1 << 0
+AF3_FEATURE_FOURTH = 1 << 1
+AF3_FEATURE_REARM = 1 << 2
+GFX100S_FOURTH_ADDRESSES = {
+    0x0490705C,  # GFX_EYE_RING
+    0x04907058,  # GFX_EYE_CURSOR
+    0x0490F944,  # GFX_EYE_BEGIN
+    0x0490F948,  # GFX_EYE_END
+    0x0490F938,  # GFX_AF3_REQUEST_ID
+}
 SELFZERO_MAGIC = 0x5A45524F
 SELFZERO_VERSION = 1
 
@@ -64,7 +79,7 @@ REQUIRED_TRAMPOLINE_HOOKS = {
 }
 REQUIRED_DIRECT_BL_HOOKS = {
     "init", "box", "timer_create", "timer_cancel_a", "timer_cancel_b",
-    "timer_cancel_c", "eye_resample", "eye_select", "fourth",
+    "timer_cancel_c", "eye_resample", "eye_select", "eye_result",
 }
 REQUIRED_FIXED_PATCHES = {"eye_window_count"}
 
@@ -130,19 +145,21 @@ def elf_sections(data: bytes) -> list[dict]:
     return sections
 
 
-def read_section(path: Path, name: str) -> bytes | None:
-    data = path.read_bytes()
+def read_section_bytes(data: bytes, name: str, label: str = "ELF") -> bytes | None:
     for section in elf_sections(data):
         if section["name"] == name:
             if section["offset"] + section["size"] > len(data):
-                raise BuildError(f"{path.name}: section {name} lies outside the file")
+                raise BuildError(f"{label}: section {name} lies outside the file")
             return data[section["offset"]:section["offset"] + section["size"]]
     return None
 
 
-def load_symbols(path: Path) -> dict[str, int]:
-    """Return unique defined global/weak function symbols from an ARM ELF."""
-    data = path.read_bytes()
+def read_section(path: Path, name: str) -> bytes | None:
+    return read_section_bytes(path.read_bytes(), name, path.name)
+
+
+def load_symbols_bytes(data: bytes, label: str = "ELF") -> dict[str, int]:
+    """Return unique defined global/weak function symbols from an ARM ELF snapshot."""
     if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
         raise BuildError("expected a 32-bit little-endian ELF")
     e_type = struct.unpack_from("<H", data, 0x10)[0]
@@ -185,11 +202,15 @@ def load_symbols(path: Path) -> dict[str, int]:
             previous = symbols.get(name)
             if previous is not None and previous != st_value:
                 raise BuildError(
-                    f"{path.name}: duplicate global symbol {name} at "
+                    f"{label}: duplicate global symbol {name} at "
                     f"{previous:#x} and {st_value:#x}"
                 )
             symbols[name] = st_value
     return symbols
+
+
+def load_symbols(path: Path) -> dict[str, int]:
+    return load_symbols_bytes(path.read_bytes(), path.name)
 
 
 def parse_modulemeta(raw: bytes | None) -> dict | None:
@@ -204,6 +225,8 @@ def parse_modulemeta(raw: bytes | None) -> dict | None:
         raise BuildError("ELF .modulemeta logging flag must be 0 or 1")
     if logging and log_interface != LOG_DEPS_VERSION:
         raise BuildError("ELF .modulemeta log interface version is unsupported")
+    if not logging and log_interface != 0:
+        raise BuildError("non-logging ELF .modulemeta log interface must be zero")
     return {
         "version": version,
         "logging": logging,
@@ -222,6 +245,27 @@ def parse_logdeps(raw: bytes | None) -> dict | None:
     if not init_addr or not emit_addr:
         raise BuildError("ELF .logdeps section has empty logger entry addresses")
     return {"init": init_addr, "emit": emit_addr}
+
+
+def parse_features(raw: bytes | None) -> dict | None:
+    if raw is None:
+        return None
+    if len(raw) != 16:
+        raise BuildError("ELF .af3features section must be 16 bytes")
+    magic, version, flags, reserved = struct.unpack("<4I", raw)
+    if magic != AF3_FEATURES_MAGIC or version != AF3_FEATURES_VERSION:
+        raise BuildError("ELF .af3features section has an unsupported magic/version")
+    if flags & ~(AF3_FEATURE_EMPTY_RESCUE | AF3_FEATURE_FOURTH | AF3_FEATURE_REARM):
+        raise BuildError(f"ELF .af3features has unknown flags {flags:#x}")
+    if reserved:
+        raise BuildError("ELF .af3features reserved field must be zero")
+    return {
+        "version": version,
+        "flags": flags,
+        "empty_rescue": bool(flags & AF3_FEATURE_EMPTY_RESCUE),
+        "fourth": bool(flags & AF3_FEATURE_FOURTH),
+        "rearm": bool(flags & AF3_FEATURE_REARM),
+    }
 
 
 def parse_zerobss(raw: bytes | None) -> dict | None:
@@ -256,7 +300,10 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
     for role, path in items:
         if not path.exists():
             raise BuildError(f"{role}: ELF not found: {path}")
-        syms = load_symbols(path)
+        # One immutable byte snapshot per module: symbols, loadable segments,
+        # ABI metadata and the reported hash must all describe the same file.
+        data = path.read_bytes()
+        syms = load_symbols_bytes(data, path.name)
         for name, value in syms.items():
             previous = symbols.get(name)
             if previous is not None and previous != value:
@@ -266,7 +313,7 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
                 )
             symbols[name] = value
         try:
-            segs = load_segments(path)
+            segs = parse_segments(data)
         except ValueError as exc:
             raise BuildError(f"{path.name}: {exc}") from exc
         for seg in segs:
@@ -284,22 +331,27 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
                 )
             if seg["address"] != (seg["paddr"] or seg["vaddr"]):
                 raise BuildError(f"{path.name}: inconsistent PT_LOAD address")
-        raw_logdeps = read_section(path, ".logdeps")
+        raw_logdeps = read_section_bytes(data, ".logdeps", path.name)
         logdeps = parse_logdeps(raw_logdeps) if raw_logdeps is not None else None
-        raw_meta = read_section(path, ".modulemeta")
+        raw_meta = read_section_bytes(data, ".modulemeta", path.name)
         modulemeta = parse_modulemeta(raw_meta) if raw_meta is not None else None
-        raw_zerobss = read_section(path, ".zerobss")
+        raw_zerobss = read_section_bytes(data, ".zerobss", path.name)
         zerobss = parse_zerobss(raw_zerobss) if raw_zerobss is not None else None
+        raw_features = read_section_bytes(data, ".af3features", path.name)
+        features = parse_features(raw_features) if raw_features is not None else None
+        eye4 = read_section_bytes(data, ".eye4", path.name)
         segments.extend(segs)
         modules.append({
             "role": role,
             "path": str(path),
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(data).hexdigest(),
             "segments": segs,
             "symbols": syms,
             "logdeps": logdeps,
             "modulemeta": modulemeta,
             "zerobss": zerobss,
+            "features": features,
+            "eye4_bytes": len(eye4) if eye4 is not None else 0,
         })
     return symbols, segments, modules
 
@@ -319,25 +371,113 @@ def _in_exec_segment(module: dict, value: int) -> bool:
     return False
 
 
-def validate_log_dependencies(modules: list[dict]) -> dict | None:
+def scan_high_addresses(module: dict) -> list[int]:
+    """Conservatively scan executable segments for the five GFX100S addresses."""
+    found: set[int] = set()
+    for segment in module["segments"]:
+        if not segment["filesz"] or not (segment["flags"] & 1):
+            continue
+        data = segment["payload"]
+        lows: dict[int, int] = {}
+        for off in range(0, len(data) - 3, 4):
+            word = struct.unpack_from("<I", data, off)[0]
+            if word in GFX100S_FOURTH_ADDRESSES:
+                found.add(word)
+            if (word >> 28) == 0xF:
+                continue
+            if (word & 0x0FF00000) == 0x03000000:  # movw
+                reg = (word >> 12) & 0xF
+                lows[reg] = ((word >> 4) & 0xF000) | (word & 0xFFF)
+            elif (word & 0x0FF00000) == 0x03400000:  # movt
+                reg = (word >> 12) & 0xF
+                if reg in lows:
+                    value = (((word >> 4) & 0xF000) | (word & 0xFFF)) << 16 | lows[reg]
+                    if value in GFX100S_FOURTH_ADDRESSES:
+                        found.add(value)
+    return sorted(found)
+
+
+def validate_af_features(modules: list[dict], allow_experimental_fourth: bool = False) -> dict:
     af_modules = [m for m in modules if m["role"] == "af"]
     if len(af_modules) != 1:
         raise BuildError("expected exactly one AF module")
     af = af_modules[0]
-    meta = af.get("modulemeta")
-    if meta is None:
+    features = af.get("features")
+    if features is None:
         raise BuildError(
-            "AF ELF lacks .modulemeta; rebuild it with the current build scripts "
+            "AF ELF lacks .af3features; rebuild it with the current build scripts "
             "(refusing an unversioned/old AF ELF)"
         )
-    log_modules = [m for m in modules if m.get("logdeps") is not None]
+    if features["fourth"] and not allow_experimental_fourth:
+        raise BuildError(
+            "AF ELF enables experimental GFX_AF3_FOURTH; pass "
+            "--allow-experimental-fourth only for a deliberate experimental build"
+        )
+    has_eye_result = "gfx_af3_native_eye_result" in af["symbols"]
+    wants_eye_result = features["empty_rescue"] or features["fourth"]
+    if wants_eye_result != has_eye_result:
+        raise BuildError(
+            "AF .af3features disagrees with gfx_af3_native_eye_result presence "
+            f"(features={features['flags']:#x}, symbol={'present' if has_eye_result else 'absent'})"
+        )
+    if not features["fourth"]:
+        if af.get("eye4_bytes", 0):
+            raise BuildError(
+                "AF ELF without the GFX_AF3_FOURTH feature contains active .eye4 code"
+            )
+        if "gfx_af3_native_fourth" in af["symbols"]:
+            raise BuildError(
+                "AF ELF without the GFX_AF3_FOURTH feature defines gfx_af3_native_fourth"
+            )
+        high_addresses = scan_high_addresses(af)
+        if high_addresses:
+            raise BuildError(
+                "safe AF ELF contains GFX100S fourth-window high addresses: "
+                + ", ".join(f"{value:#x}" for value in high_addresses)
+            )
+    elif not af.get("eye4_bytes", 0):
+        raise BuildError(
+            "AF ELF declares the GFX_AF3_FOURTH feature but has no .eye4 code"
+        )
+    return features
+
+
+def validate_log_dependencies(modules: list[dict],
+                              allow_experimental_fourth: bool = False) -> dict | None:
+    af_modules = [m for m in modules if m["role"] == "af"]
+    if len(af_modules) != 1:
+        raise BuildError("expected exactly one AF module")
+    af = af_modules[0]
+    validate_af_features(modules, allow_experimental_fourth)
+    for module in modules:
+        if module.get("modulemeta") is None:
+            raise BuildError(
+                f"{module['role']} ELF lacks .modulemeta; rebuild it with the current "
+                "build scripts (refusing an unversioned/old ELF)"
+            )
+    meta = af["modulemeta"]
     logger_modules = [m for m in modules if m["role"] == "logger"]
     if len(logger_modules) > 1:
         raise BuildError("multiple logger modules were supplied")
-    if len(log_modules) > 1:
-        raise BuildError("multiple modules contain a .logdeps section")
-    if log_modules and log_modules[0] is not af:
-        raise BuildError("only the AF module may declare logging dependencies")
+    if logger_modules:
+        logger = logger_modules[0]
+        if logger["modulemeta"]["logging"] != 0:
+            raise BuildError("logger ELF must not declare itself a logging client")
+        if logger.get("logdeps") is not None:
+            raise BuildError("logger ELF unexpectedly contains .logdeps")
+    logging_modules = [m for m in modules
+                       if m["role"] != "logger" and m["modulemeta"]["logging"] == 1]
+    for module in modules:
+        if module["role"] == "logger":
+            continue
+        if module["modulemeta"]["logging"] == 0 and module.get("logdeps") is not None:
+            raise BuildError(
+                f"non-logging {module['role']} ELF unexpectedly contains .logdeps"
+            )
+        if module["modulemeta"]["logging"] == 1 and module.get("logdeps") is None:
+            raise BuildError(
+                f"logging {module['role']} ELF is missing its .logdeps section"
+            )
     if meta["logging"] == 0:
         if af.get("logdeps") is not None:
             raise BuildError("non-logging AF ELF unexpectedly contains .logdeps")
@@ -345,27 +485,32 @@ def validate_log_dependencies(modules: list[dict]) -> dict | None:
             raise BuildError(
                 "--logger-elf was supplied but the AF ELF is not a logging build"
             )
+        if logging_modules:
+            roles = ", ".join(m["role"] for m in logging_modules)
+            raise BuildError(
+                f"logging eye module(s) ({roles}) require a logging AF module "
+                "and --logger-elf"
+            )
         return None
     if not logger_modules:
         raise BuildError(
             "logging AF ELF requires --logger-elf; refusing to create an image "
             "that calls an uninstalled logger"
         )
-    deps = af.get("logdeps")
-    if deps is None:
-        raise BuildError("logging AF ELF is missing its .logdeps section")
     logger = logger_modules[0]
-    for name, expected in (("gfx_sd_log_init", deps["init"]),
-                           ("gfx_sd_log_emit", deps["emit"])):
-        actual = logger["symbols"].get(name)
-        if actual != expected:
-            raise BuildError(
-                f"logger mismatch: AF expects {name} at {expected:#x}, "
-                f"supplied logger has {actual if actual is not None else 'no symbol'}"
-            )
-        if not _in_exec_segment(logger, actual):
-            raise BuildError(f"logger {name} at {actual:#x} is not in executable code")
-    return deps
+    for module in logging_modules:
+        deps = module["logdeps"]
+        for name, expected in (("gfx_sd_log_init", deps["init"]),
+                               ("gfx_sd_log_emit", deps["emit"])):
+            actual = logger["symbols"].get(name)
+            if actual != expected:
+                raise BuildError(
+                    f"logger mismatch: {module['role']} expects {name} at {expected:#x}, "
+                    f"supplied logger has {actual if actual is not None else 'no symbol'}"
+                )
+            if not _in_exec_segment(logger, actual):
+                raise BuildError(f"logger {name} at {actual:#x} is not in executable code")
+    return af["logdeps"]
 
 
 def validate_manifest(manifest: dict) -> None:
@@ -419,8 +564,17 @@ def validate_manifest(manifest: dict) -> None:
         optional = hook.get("optional", False)
         if not isinstance(optional, bool):
             raise BuildError(f"{name}: optional must be true or false")
-        if optional and name != "fourth":
-            raise BuildError(f"{name}: only the fourth hook may be optional")
+        if optional and name != "eye_result":
+            raise BuildError(f"{name}: only the eye_result hook may be optional")
+        if name == "eye_result":
+            if hook.get("target") != "gfx_af3_native_eye_result":
+                raise BuildError(
+                    "eye_result hook must target gfx_af3_native_eye_result"
+                )
+            if not optional:
+                raise BuildError(
+                    "eye_result hook must stay optional so the default build can skip it"
+                )
         _hex_bytes(hook, "stock_bytes", 4)
     for hook in lists["fixed_patches"]:
         name = hook["name"]
@@ -858,6 +1012,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True, help="output directory")
     parser.add_argument("--force", action="store_true",
                         help="allow overwriting non-zero module segment bytes")
+    parser.add_argument("--allow-experimental-fourth", action="store_true",
+                        help="explicitly allow an experimental GFX_AF3_FOURTH AF ELF; "
+                             "refused by default so a safe image cannot silently carry it")
     args = parser.parse_args(argv)
 
     input_paths = [args.ffboot, args.ffinit, args.elf, args.eye_flow_elf,
@@ -893,7 +1050,8 @@ def main(argv: list[str] | None = None) -> int:
             f"ffboot(len={len(base_boot):#x}, crc={actual_crc:#010x}, span={actual_span:#x})"
         )
 
-    manifest = json.loads(args.hooks.read_text("utf-8"))
+    manifest_bytes = args.hooks.read_bytes()
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
     validate_manifest(manifest)
     protected = protected_ranges(manifest)
     check_protected_ranges(protected, len(base_boot))
@@ -907,7 +1065,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.logger_elf is not None:
         module_items.append(("logger", args.logger_elf))
     symbols, segments, modules = load_modules(module_items)
-    logdeps = validate_log_dependencies(modules)
+    logdeps = validate_log_dependencies(
+        modules, allow_experimental_fourth=args.allow_experimental_fourth)
+    af_features = validate_af_features(
+        modules, allow_experimental_fourth=args.allow_experimental_fourth)
+    af_module = next(module for module in modules if module["role"] == "af")
     validate_symbol_targets(modules, manifest)
 
     all_ranges = []
@@ -983,6 +1145,19 @@ def main(argv: list[str] | None = None) -> int:
     if len(image) != len(base_boot):
         raise SystemExit("internal error: image size changed")
     hook_report = install_hooks(image, symbols, manifest)
+    wants_eye_result = af_features["empty_rescue"] or af_features["fourth"]
+    eye_result_installed = any(
+        hook["name"] == "eye_result" for hook in hook_report["direct_bl_hooks"])
+    eye_result_owner = _owner(modules, "gfx_af3_native_eye_result")
+    if eye_result_owner is not None and eye_result_owner[0] is not af_module:
+        raise BuildError(
+            "gfx_af3_native_eye_result is defined outside the AF module"
+        )
+    if wants_eye_result != eye_result_installed:
+        raise BuildError(
+            "AF .af3features eye_result requirement disagrees with installed hooks "
+            f"(required={wants_eye_result}, installed={eye_result_installed})"
+        )
     new_crc = zlib.crc32(image) & 0xFFFFFFFF
     new_init = bytearray(base_init)
     struct.pack_into("<I", new_init, FFINIT_CRC_OFFSET, new_crc)
@@ -1017,16 +1192,19 @@ def main(argv: list[str] | None = None) -> int:
                     for s in module["segments"] if s["memsz"] > s["filesz"]
                 ],
                 "logdeps": module["logdeps"],
+                "modulemeta": module["modulemeta"],
+                "features": module["features"],
                 "zerobss": module["zerobss"],
             }
             for module in modules
         ],
         "hooks": {
             "path": str(args.hooks),
-            "sha256": hashlib.sha256(args.hooks.read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(manifest_bytes).hexdigest(),
             "baseline": manifest.get("gfx_baseline"),
         },
         "logging_dependencies": logdeps,
+        "af_features": af_features,
         "applied": hook_report,
         "bss_warnings": [],
         "bss_notes": bss_notes,

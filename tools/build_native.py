@@ -30,7 +30,8 @@ def build(clang, target, output):
     """方法说明：主机生成共享库；ARM四线程编译现有模块，供固件工程链接。"""
     output.mkdir(parents=True, exist_ok=True)
     sources = [ROOT/'strategies'/name for name in ['native_xp4_af3.c', 'native_xp4_170.c', 'native_xp4_af3_live.c']]
-    common = [str(clang), '-O2', '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-I'+str(ROOT/'strategies')]
+    common = [str(clang), '-O2', '-ffreestanding', '-fno-builtin', '-fno-stack-protector',
+              '-I'+str(ROOT/'firmware'), '-I'+str(ROOT/'strategies')]
     products = []
     if target == 'host':
         library = output/('af3.dll' if os.name == 'nt' else 'libaf3.so')

@@ -7,6 +7,7 @@ SECTIONS {
  .modulemeta 0x89A900 : { *(.modulemeta*) } :meta
  .logdeps 0x89A910 : { *(.logdeps*) } :meta
  .zerobss 0x89A920 : { *(.zerobss*) } :meta
+ .af3features 0x89A930 : { KEEP(*(.af3features)) } :meta
  .eye4 0x897200 : { *(.eye4) } :extra
  .bss 0x004340000 (NOLOAD) : {
    __af3_bss_start = .;

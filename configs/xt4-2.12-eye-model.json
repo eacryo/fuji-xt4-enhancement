@@ -1,0 +1,8 @@
+{
+  "description": "Reproducible X-T4 eye ranker build configuration. The base model comes from configs/eye-ranker.json; X-T4 uses accept=7000 with margin=0.",
+  "model": "configs/eye-ranker.json",
+  "accept": 7000,
+  "margin": 0,
+  "linker": "configs/xt4-2.12-eye-model.ld",
+  "entry": "gfx_eye_resample"
+}

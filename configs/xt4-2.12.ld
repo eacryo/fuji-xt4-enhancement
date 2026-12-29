@@ -12,6 +12,7 @@ SECTIONS {
  .modulemeta : { *(.modulemeta*) } :code
  .logdeps : { *(.logdeps*) } :code
  .zerobss : { KEEP(*(.zerobss)) } :code
+ .af3features : { KEEP(*(.af3features)) } :code
 
  .eye4 0x897200 : { *(.eye4) } :extra
  ASSERT(SIZEOF(.eye4)<=0xe00,"fourth-window code exceeds its page")

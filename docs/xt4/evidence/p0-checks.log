@@ -1,0 +1,455 @@
+eye model OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/eye_flow_model.elf (accept=7000 margin=0 trees=12 logging=no sha256=502b88e36bef6c03)
+eye model OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/eye_flow_model_log.elf (accept=7000 margin=0 trees=12 logging=yes sha256=bb2681d244aca819)
+build OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/af3.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/af3-log.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/eye_flow_model.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/eye_flow_model_log.elf (SD logging variant)
+ELF af3.elf .text: 0x890000 0x3e5c
+decoded coverage: 15760/15964 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x011C83A8 NEW_FUNC
+  0x0125C690 NEW_FUNC
+  0x0125C900 NEW_FUNC
+  0x0127E350 NEW_FUNC
+  0x012AA320 NEW_FUNC
+  0x01AF2C13 NEW_DATA
+  0x024C4C0C NEW_FUNC
+  0x024CB33C NEW_FUNC
+  0x024D16FC NEW_FUNC
+  0x024D467C NEW_FUNC
+  0x024D539C NEW_FUNC
+  0x024D6A8C NEW_DATA
+  0x03840A6C NEW_DATA
+  0x0385D2C0 NEW_DATA
+  0x0385E06C NEW_DATA
+  0x03864590 NEW_DATA
+  0x038651D7 NEW_DATA
+other address-like constants:
+  0x01AF2872 OTHER
+  0x01AF2DA4 OTHER
+  0x0277365C OTHER
+  0x038645A0 OTHER
+  0x04340000 OTHER
+  0x044CEC10 OTHER
+  0x044CEC14 OTHER
+  0x044CEC18 OTHER
+  0x044CF180 OTHER
+  0x044CF184 OTHER
+  0x044CF188 OTHER
+  0x044CF18C OTHER
+  0x044CF190 OTHER
+  0x044CF194 OTHER
+  0x044CF195 OTHER
+  0xFFF7C338 OTHER
+AF3 features: flags=0x00000004
+AF3 high-address scan: none; active fourth-window symbol: none
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF af3-log.elf .text: 0x890000 0x3f6c
+decoded coverage: 16032/16236 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x011C83A8 NEW_FUNC
+  0x0125C690 NEW_FUNC
+  0x0125C900 NEW_FUNC
+  0x0127E350 NEW_FUNC
+  0x012AA320 NEW_FUNC
+  0x01AF2C13 NEW_DATA
+  0x024C4C0C NEW_FUNC
+  0x024CB33C NEW_FUNC
+  0x024D16FC NEW_FUNC
+  0x024D467C NEW_FUNC
+  0x024D539C NEW_FUNC
+  0x024D6A8C NEW_DATA
+  0x03840A6C NEW_DATA
+  0x0385D2C0 NEW_DATA
+  0x0385E06C NEW_DATA
+  0x03864590 NEW_DATA
+  0x038651D7 NEW_DATA
+other address-like constants:
+  0x01AF2872 OTHER
+  0x01AF2DA4 OTHER
+  0x02100003 OTHER
+  0x0277365C OTHER
+  0x038645A0 OTHER
+  0x04340000 OTHER
+  0x044CEC10 OTHER
+  0x044CEC14 OTHER
+  0x044CEC18 OTHER
+  0x044CF180 OTHER
+  0x044CF184 OTHER
+  0x044CF188 OTHER
+  0x044CF18C OTHER
+  0x044CF190 OTHER
+  0x044CF194 OTHER
+  0x044CF195 OTHER
+  0xFFF7C338 OTHER
+AF3 features: flags=0x00000004
+AF3 high-address scan: none; active fourth-window symbol: none
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF eye_flow.elf .text: 0x899000 0x65c
+decoded coverage: 1628/1628 bytes; skipped data: 0 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x024C221C NEW_FUNC
+  0x024C6E94 NEW_FUNC
+  0x03861F70 NEW_DATA
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF eye_flow_model.elf .text: 0x899000 0x4d8
+decoded coverage: 1240/1240 bytes; skipped data: 0 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x024C221C NEW_FUNC
+  0x024C6E94 NEW_FUNC
+  0x03861F70 NEW_DATA
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF eye_flow_model_log.elf .text: 0x899000 0x588
+decoded coverage: 1416/1416 bytes; skipped data: 0 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x024C221C NEW_FUNC
+  0x024C6E94 NEW_FUNC
+  0x03861F70 NEW_DATA
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF eye_window36.elf .text: 0x898000 0x1aa
+decoded coverage: 424/426 bytes; skipped data: 0 bytes; residual/padding: 2 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x024C4C0C NEW_FUNC
+  0x024C87E4 NEW_FUNC
+  0x0270E59C NEW_DATA
+other address-like constants:
+  0x028F5C29 OTHER
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF logger.elf .text: 0x895000 0xc28
+decoded coverage: 3108/3112 bytes; skipped data: 4 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x0004C1E0 NEW_FUNC
+  0x0005199C NEW_FUNC
+  0x00056164 NEW_FUNC
+  0x00058FD8 NEW_FUNC
+  0x01279C00 NEW_FUNC
+  0x0127A55C NEW_FUNC
+  0x0127EC30 NEW_FUNC
+other address-like constants:
+  0x044D0000 OTHER
+  0x044D0001 OTHER
+  0x044D2020 OTHER
+  0x044D2024 OTHER
+  0x044D2028 OTHER
+  0x044D202C OTHER
+  0x044D2030 OTHER
+  0x044D4030 OTHER
+  0x044D4034 OTHER
+  0x044D4038 OTHER
+  0x044D4040 OTHER
+  0x044D4048 OTHER
+  0x044D404C OTHER
+  0x044D4050 OTHER
+  0x044D4054 OTHER
+  0x044D4058 OTHER
+  0x044D405C OTHER
+  0x044D4060 OTHER
+  0x044D4064 OTHER
+  0x044D4068 OTHER
+  0x044D4070 OTHER
+  0x044D4080 OTHER
+  0x044D8880 OTHER
+  0x044D8884 OTHER
+  0x044D8888 OTHER
+  0x044D888C OTHER
+  0x044D8890 OTHER
+verify_elf: PASS (scanned constants/literals/direct branches only)
+descriptor: 80020000e00100000111223344550000660000007700000000000000
+expected  : 80020000e00100000111223344550000660000007700000000000000
+area out  : (11, 22, 33, 44, 55, 66)
+emulate_geometry: PASS
+verify_xt4_hooks [af3.elf]: 10 trampoline hooks, 8 direct BL hooks, 1 fixed patches, 1 optional hooks skipped
+verify_xt4_hooks [af3.elf]: unicorn wrapper + relocated-tail test PASS (10)
+verify_xt4_hooks [af3.elf]: PASS
+verify_xt4_hooks [af3.elf]: 10 trampoline hooks, 8 direct BL hooks, 1 fixed patches, 1 optional hooks skipped
+verify_xt4_hooks [af3.elf]: unicorn wrapper + relocated-tail test PASS (10)
+verify_xt4_hooks [af3.elf]: PASS
+verify_xt4_hooks [af3-log.elf]: 10 trampoline hooks, 8 direct BL hooks, 1 fixed patches, 1 optional hooks skipped
+verify_xt4_hooks [af3-log.elf]: unicorn wrapper + relocated-tail test PASS (10)
+verify_xt4_hooks [af3-log.elf]: PASS
+verify_sd_logger: RAM event ring + busy-drop smoke test PASS
+verify_sd_logger: task creation and SD file I/O NOT RUN (needs runtime validation)
+verify_sd_logger: PASS
+verify_abi_negative [build]: ABI/mode/snapshot negative tests PASS
+eye model OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/full/eye_flow_model.elf (accept=7000 margin=0 trees=12 logging=no sha256=502b88e36bef6c03)
+eye model OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/full/eye_flow_model_log.elf (accept=7000 margin=0 trees=12 logging=yes sha256=bb2681d244aca819)
+build OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/full/af3.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/full/af3-log.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/full/eye_flow_model.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/full/eye_flow_model_log.elf (SD logging variant)
+ELF af3.elf .text: 0x890000 0x3fec
+decoded coverage: 16160/16364 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x011C83A8 NEW_FUNC
+  0x0125C690 NEW_FUNC
+  0x0125C900 NEW_FUNC
+  0x0127E350 NEW_FUNC
+  0x012AA320 NEW_FUNC
+  0x01AF2C13 NEW_DATA
+  0x024C4C0C NEW_FUNC
+  0x024CB33C NEW_FUNC
+  0x024CC948 NEW_FUNC
+  0x024D16FC NEW_FUNC
+  0x024D467C NEW_FUNC
+  0x024D539C NEW_FUNC
+  0x024D6A8C NEW_DATA
+  0x03840A6C NEW_DATA
+  0x0385D2C0 NEW_DATA
+  0x0385E06C NEW_DATA
+  0x03864590 NEW_DATA
+  0x038651D7 NEW_DATA
+other address-like constants:
+  0x01AF2872 OTHER
+  0x01AF2DA4 OTHER
+  0x0277365C OTHER
+  0x038645A0 OTHER
+  0x04340000 OTHER
+  0x044CEC10 OTHER
+  0x044CEC14 OTHER
+  0x044CEC18 OTHER
+  0x044CF180 OTHER
+  0x044CF184 OTHER
+  0x044CF188 OTHER
+  0x044CF18C OTHER
+  0x044CF190 OTHER
+  0x044CF194 OTHER
+  0x044CF195 OTHER
+  0xFFF7C338 OTHER
+AF3 features: flags=0x00000005
+AF3 high-address scan: none; active fourth-window symbol: none
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF af3-log.elf .text: 0x890000 0x4130
+decoded coverage: 16484/16688 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x011C83A8 NEW_FUNC
+  0x0125C690 NEW_FUNC
+  0x0125C900 NEW_FUNC
+  0x0127E350 NEW_FUNC
+  0x012AA320 NEW_FUNC
+  0x01AF2C13 NEW_DATA
+  0x024C4C0C NEW_FUNC
+  0x024CB33C NEW_FUNC
+  0x024CC948 NEW_FUNC
+  0x024D16FC NEW_FUNC
+  0x024D467C NEW_FUNC
+  0x024D539C NEW_FUNC
+  0x024D6A8C NEW_DATA
+  0x03840A6C NEW_DATA
+  0x0385D2C0 NEW_DATA
+  0x0385E06C NEW_DATA
+  0x03864590 NEW_DATA
+  0x038651D7 NEW_DATA
+other address-like constants:
+  0x01AF2872 OTHER
+  0x01AF2DA4 OTHER
+  0x02100003 OTHER
+  0x0277365C OTHER
+  0x038645A0 OTHER
+  0x04340000 OTHER
+  0x044CEC10 OTHER
+  0x044CEC14 OTHER
+  0x044CEC18 OTHER
+  0x044CF180 OTHER
+  0x044CF184 OTHER
+  0x044CF188 OTHER
+  0x044CF18C OTHER
+  0x044CF190 OTHER
+  0x044CF194 OTHER
+  0x044CF195 OTHER
+  0xFFF7C338 OTHER
+AF3 features: flags=0x00000005
+AF3 high-address scan: none; active fourth-window symbol: none
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF eye_flow_model.elf .text: 0x899000 0x4d8
+decoded coverage: 1240/1240 bytes; skipped data: 0 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x024C221C NEW_FUNC
+  0x024C6E94 NEW_FUNC
+  0x03861F70 NEW_DATA
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF eye_flow_model_log.elf .text: 0x899000 0x588
+decoded coverage: 1416/1416 bytes; skipped data: 0 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x024C221C NEW_FUNC
+  0x024C6E94 NEW_FUNC
+  0x03861F70 NEW_DATA
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF af3.elf .text: 0x890000 0x3fec
+decoded coverage: 16160/16364 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x011C83A8 NEW_FUNC
+  0x0125C690 NEW_FUNC
+  0x0125C900 NEW_FUNC
+  0x0127E350 NEW_FUNC
+  0x012AA320 NEW_FUNC
+  0x01AF2C13 NEW_DATA
+  0x024C4C0C NEW_FUNC
+  0x024CB33C NEW_FUNC
+  0x024CC948 NEW_FUNC
+  0x024D16FC NEW_FUNC
+  0x024D467C NEW_FUNC
+  0x024D539C NEW_FUNC
+  0x024D6A8C NEW_DATA
+  0x03840A6C NEW_DATA
+  0x0385D2C0 NEW_DATA
+  0x0385E06C NEW_DATA
+  0x03864590 NEW_DATA
+  0x038651D7 NEW_DATA
+other address-like constants:
+  0x01AF2872 OTHER
+  0x01AF2DA4 OTHER
+  0x0277365C OTHER
+  0x038645A0 OTHER
+  0x04340000 OTHER
+  0x044CEC10 OTHER
+  0x044CEC14 OTHER
+  0x044CEC18 OTHER
+  0x044CF180 OTHER
+  0x044CF184 OTHER
+  0x044CF188 OTHER
+  0x044CF18C OTHER
+  0x044CF190 OTHER
+  0x044CF194 OTHER
+  0x044CF195 OTHER
+  0xFFF7C338 OTHER
+AF3 features: flags=0x00000005
+AF3 high-address scan: none; active fourth-window symbol: none
+verify_elf: PASS (scanned constants/literals/direct branches only)
+ELF af3-log.elf .text: 0x890000 0x4130
+decoded coverage: 16484/16688 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x011C83A8 NEW_FUNC
+  0x0125C690 NEW_FUNC
+  0x0125C900 NEW_FUNC
+  0x0127E350 NEW_FUNC
+  0x012AA320 NEW_FUNC
+  0x01AF2C13 NEW_DATA
+  0x024C4C0C NEW_FUNC
+  0x024CB33C NEW_FUNC
+  0x024CC948 NEW_FUNC
+  0x024D16FC NEW_FUNC
+  0x024D467C NEW_FUNC
+  0x024D539C NEW_FUNC
+  0x024D6A8C NEW_DATA
+  0x03840A6C NEW_DATA
+  0x0385D2C0 NEW_DATA
+  0x0385E06C NEW_DATA
+  0x03864590 NEW_DATA
+  0x038651D7 NEW_DATA
+other address-like constants:
+  0x01AF2872 OTHER
+  0x01AF2DA4 OTHER
+  0x02100003 OTHER
+  0x0277365C OTHER
+  0x038645A0 OTHER
+  0x04340000 OTHER
+  0x044CEC10 OTHER
+  0x044CEC14 OTHER
+  0x044CEC18 OTHER
+  0x044CF180 OTHER
+  0x044CF184 OTHER
+  0x044CF188 OTHER
+  0x044CF18C OTHER
+  0x044CF190 OTHER
+  0x044CF194 OTHER
+  0x044CF195 OTHER
+  0xFFF7C338 OTHER
+AF3 features: flags=0x00000005
+AF3 high-address scan: none; active fourth-window symbol: none
+verify_elf: PASS (scanned constants/literals/direct branches only)
+verify_xt4_hooks [af3.elf]: 10 trampoline hooks, 9 direct BL hooks, 1 fixed patches, 0 optional hooks skipped
+verify_xt4_hooks [af3.elf]: unicorn wrapper + relocated-tail test PASS (10)
+verify_xt4_hooks [af3.elf]: PASS
+verify_xt4_hooks [af3-log.elf]: 10 trampoline hooks, 9 direct BL hooks, 1 fixed patches, 0 optional hooks skipped
+verify_xt4_hooks [af3-log.elf]: unicorn wrapper + relocated-tail test PASS (10)
+verify_xt4_hooks [af3-log.elf]: PASS
+verify_abi_negative [full]: ABI/mode/snapshot negative tests PASS
+WARNING: GFX_AF3_EXPERIMENTAL_FOURTH=1 enables unvalidated GFX100S high-address fourth-window search.
+eye model OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/fourth/eye_flow_model.elf (accept=7000 margin=0 trees=12 logging=no sha256=502b88e36bef6c03)
+eye model OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/fourth/eye_flow_model_log.elf (accept=7000 margin=0 trees=12 logging=yes sha256=bb2681d244aca819)
+build OK -> /Users/ceres/IdeaProjects/fuji-xt4-face/build/fourth/af3.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/fourth/af3-log.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/fourth/eye_flow_model.elf, /Users/ceres/IdeaProjects/fuji-xt4-face/build/fourth/eye_flow_model_log.elf (SD logging variant)
+ELF af3.elf .text: 0x890000 0x49dc
+decoded coverage: 18704/18908 bytes; skipped data: 204 bytes; residual/padding: 0 bytes
+old GFX100S constants found: none
+old GFX100S direct branch targets found: none
+old GFX100S words in skipped data found: none
+mapped address constants:
+  0x011C83A8 NEW_FUNC
+  0x0125C690 NEW_FUNC
+  0x0125C900 NEW_FUNC
+  0x0127E350 NEW_FUNC
+  0x012AA320 NEW_FUNC
+  0x01AF2C13 NEW_DATA
+  0x024C4C0C NEW_FUNC
+  0x024CB33C NEW_FUNC
+  0x024CC948 NEW_FUNC
+  0x024D16FC NEW_FUNC
+  0x024D467C NEW_FUNC
+  0x024D539C NEW_FUNC
+  0x024D6A8C NEW_DATA
+  0x03840A6C NEW_DATA
+  0x0385D2C0 NEW_DATA
+  0x0385E06C NEW_DATA
+  0x03864590 NEW_DATA
+  0x038651D7 NEW_DATA
+other address-like constants:
+  0x01AF2872 OTHER
+  0x01AF2DA4 OTHER
+  0x0277365C OTHER
+  0x038645A0 OTHER
+  0x04340000 OTHER
+  0x044CEC10 OTHER
+  0x044CEC14 OTHER
+  0x044CEC18 OTHER
+  0x044CED84 OTHER
+  0x044CF2EC OTHER
+  0x044CF4BC OTHER
+  0x044CF4C0 OTHER
+  0x044CF4C4 OTHER
+  0x044CF4C8 OTHER
+  0x044CF4CC OTHER
+  0x044CF4D0 OTHER
+  0x044CF4D1 OTHER
+  0x0490F938 OTHER
+  0x0490F948 OTHER
+  0xFFF7C338 OTHER
+AF3 features: flags=0x00000007
+AF3 fourth window: EXPERIMENTAL flag set; high-address scan skipped
+verify_elf: PASS (scanned constants/literals/direct branches only)
+verify_xt4_hooks [af3-log.elf]: 10 trampoline hooks, 9 direct BL hooks, 1 fixed patches, 0 optional hooks skipped
+verify_xt4_hooks [af3-log.elf]: unicorn wrapper + relocated-tail test PASS (10)
+verify_xt4_hooks [af3-log.elf]: PASS
+verify_abi_negative [fourth]: ABI/mode/snapshot negative tests PASS

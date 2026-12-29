@@ -166,13 +166,13 @@
       "optional": false
     },
     {
-      "name": "fourth",
+      "name": "eye_result",
       "gfx_site": "0x025B4AE4",
       "xt4_site": "0x024D5644",
-      "target": "gfx_af3_native_fourth",
+      "target": "gfx_af3_native_eye_result",
       "stock_bytes": "bfdcffeb",
       "optional": true,
-      "note": "Only installed when gfx_af3_native_fourth exists (GFX_AF3_FOURTH enabled)."
+      "note": "Safe FULL: stock eye result plus empty rescue. Experimental fourth build: active fourth window too."
     }
   ],
   "fixed_patches": [

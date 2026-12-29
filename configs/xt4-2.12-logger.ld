@@ -4,10 +4,11 @@
  * first use. Only the pre-init guard words (active/started) remain in the
  * zero gap at 0x89C000 inside the image, because the loader does not zero
  * memory outside ffboot. There is deliberately no writable .data segment. */
-PHDRS { code PT_LOAD FLAGS(5); bss PT_LOAD FLAGS(6); guard PT_LOAD FLAGS(6); }
+PHDRS { code PT_LOAD FLAGS(5); meta PT_LOAD FLAGS(4); bss PT_LOAD FLAGS(6); guard PT_LOAD FLAGS(6); }
 SECTIONS {
  .text 0x00895000 : { *(.text*) *(.rodata*) } :code
  .zerobss : { KEEP(*(.zerobss)) } :code
+ .modulemeta 0x00895C40 : { KEEP(*(.modulemeta*)) } :meta
  .bss.guard 0x0089C000 (NOLOAD) : { *(.bss.guard*) } :guard
  .bss 0x0044D0000 (NOLOAD) : {
    __logger_bss_start = .;

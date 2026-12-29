@@ -351,12 +351,12 @@
         "target": "gfx_eye_select",
         "optional": false
       },
-      "fourth": {
+      "eye_result": {
         "gfx_site": "0x025B4AE4",
         "xt4_site": "0x024D5644",
-        "target": "gfx_af3_native_fourth",
+        "target": "gfx_af3_native_eye_result",
         "optional": true,
-        "note": "Only installed when gfx_af3_native_fourth exists (GFX_AF3_FOURTH enabled)."
+        "note": "Default build skips it; safe FULL installs stock eye result + empty rescue; experimental fourth requires --allow-experimental-fourth."
       }
     },
     "fixed_patches": {
@@ -368,7 +368,7 @@
         "note": "40 -> 36 eye search windows; paired with gfx_native_eye_missing_retry."
       }
     },
-    "note": "Active AF/eye functional hooks implemented by tools/build_xt4_image.py. GFX2.13 eye.json diagnostic/event wrappers and their obsolete GFX2.13-based site map were not ported; diagnostics/SD logging remain disabled in this build."
+    "note": "Active AF/eye functional hooks implemented by tools/build_xt4_image.py. GFX2.13 eye.json diagnostic/event wrappers and their obsolete GFX2.13-based site map were not ported. Safe FULL builds exclude GFX_AF3_FOURTH and its five high-address macros; experimental fourth requires an explicit opt-in."
   },
   "xt4_module_placement": {
     "af_text": "0x00890000 (size 0x3e5c)",
@@ -380,9 +380,9 @@
     "eye_flow_bss": "0x0089b000..0x0089b898 (size 0x898; inside ffboot zero gap)",
     "bss_basis": "FujiMod X-T4 2.12 application-start emulator runs: 0x433d000..0x45e0000 and 0x89a000..0x8a0000 stayed zero for 40 guest seconds of stock execution, while the old 0xb00000..0xc8f195 BSS was overwritten with stock runtime data (1,602,631 of 1,634,709 bytes non-zero). The new outside-image BSS is zeroed by module init and declared by .zerobss metadata; real hardware and other camera modes remain unverified.",
     "note": "Application-start emulator verified for init state and 40s persistence; full ROM/SD cold-boot path, AF search hooks and real hardware are still unverified.",
-    "logger_text": "0x00895000 (size 0xbb0)",
+    "logger_text": "0x00895000 (size 0xc28; .zerobss at 0x00895c28 size 0x10; first load segment ends 0x00895c38)",
     "logger_init": "0x00895010 (gfx_sd_log_init)",
-    "logger_emit": "0x008958a8 (gfx_sd_log_emit)",
+    "logger_emit": "0x008958bc (gfx_sd_log_emit)",
     "logger_data": "none; mutable gfx_sdlog_path is in BSS and is initialized from a read-only template in gfx_sd_log_init()",
     "logger_bss": "0x0044d0000..0x044d8890 (0x8890 bytes; outside ffboot, zeroed by gfx_sd_log_init)",
     "logger_note": "Optional logging variant only: af3-log.elf declares .modulemeta (logging enabled) and .logdeps (magic 0x53444c47, version 1, logger init/emit addresses) and calls gfx_sd_log_init at native init; trace() calls gfx_sd_log_emit. Both AF variants carry .modulemeta so old/unversioned ELFs are rejected. Builder rejects logging AF without a matching --logger-elf and rejects default AF with a logger. Default af3.elf remains logging-free. Logger producers/consumers share an atomic slot latch; busy producers drop and count. No writable initialized segment is allowed in any module; logger path and all other writable state are BSS. Builder emits rollback.json. GFX_AF3_REQUEST_ID is unmapped on X-T4 and logged as 0; In the FujiMod X-T4 2.12 application-start emulator, task creation returned 0, active became 1, and A:\\AF000001.LOG (1024 bytes) was created on the virtual SD card with a #AFLOG session header and one event; real hardware task/file I/O and card-fault paths remain unverified.",
@@ -391,6 +391,6 @@
     "af_log_modulemeta": "0x00893f6c (size 0x10; af3-log.elf logging-enabled flag)",
     "logger_guard": "0x0089c000..0x0089c008 (started/active guard words inside ffboot zero gap)",
     "af_zerobss": "0x00893e6c (default) / 0x00893f8c (logging); declares the external BSS range",
-    "logger_zerobss": "0x00895bb0 (size 0x10; declares the external logger BSS range)"
+    "logger_zerobss": "0x00895c28 (size 0x10; declares the external logger BSS range)"
   }
 }

@@ -42,10 +42,11 @@ def same_path(a: Path, b: Path) -> bool:
     return a.resolve() == b.resolve()
 
 
-def load_segments(path: Path) -> list[dict]:
-    data = path.read_bytes()
+def parse_segments(data: bytes) -> list[dict]:
     if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
         raise ValueError("expected a 32-bit little-endian ELF")
+    if len(data) < 0x34:
+        raise ValueError("ELF header is truncated")
     phoff = struct.unpack_from("<I", data, 0x1C)[0]
     phentsize = struct.unpack_from("<H", data, 0x2A)[0]
     phnum = struct.unpack_from("<H", data, 0x2C)[0]
@@ -73,6 +74,10 @@ def load_segments(path: Path) -> list[dict]:
             "payload": data[p_offset:p_offset + p_filesz],
         })
     return segments
+
+
+def load_segments(path: Path) -> list[dict]:
+    return parse_segments(path.read_bytes())
 
 
 def check_zero_tail(image: bytes | bytearray, start: int, length: int) -> bool:

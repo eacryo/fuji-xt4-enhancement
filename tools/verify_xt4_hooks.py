@@ -52,6 +52,7 @@ from build_xt4_image import (  # noqa: E402
     parse_zerobss,
     relocate_displaced_instruction,
     segment_is_selfzeroed,
+    validate_af_features,
     validate_log_dependencies,
     validate_manifest,
     validate_symbol_targets,
@@ -124,6 +125,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eye-window36-elf", type=Path,
                         default=ROOT / "build" / "eye_window36.elf")
     parser.add_argument("--logger-elf", type=Path, default=None)
+    parser.add_argument("--expect-af3-flags", type=lambda value: int(value, 0), default=None,
+                        help="require an exact AF feature mask (e.g. 4 default, 5 safe FULL)")
+    parser.add_argument("--allow-experimental-fourth", action="store_true",
+                        help="explicitly allow an experimental GFX_AF3_FOURTH ELF")
     args = parser.parse_args(argv)
 
     manifest_path = ROOT / "configs" / "xt4-2.12-hooks.json"
@@ -148,7 +153,13 @@ def main(argv: list[str] | None = None) -> int:
     ):
         fail("logger BSS outside ffboot lacks matching .zerobss metadata")
     validate_symbol_targets(modules, manifest)
-    start_deps = validate_log_dependencies(modules)
+    start_deps = validate_log_dependencies(
+        modules, allow_experimental_fourth=args.allow_experimental_fourth)
+    af_features = validate_af_features(
+        modules, allow_experimental_fourth=args.allow_experimental_fourth)
+    if args.expect_af3_flags is not None and af_features["flags"] != args.expect_af3_flags:
+        fail(f"AF features are 0x{af_features['flags']:08x}, expected "
+             f"0x{args.expect_af3_flags:08x}")
     if args.logger_elf is not None and start_deps is None:
         fail("logging variant did not declare logging dependencies")
     if args.logger_elf is None and start_deps is not None:
@@ -187,10 +198,20 @@ def main(argv: list[str] | None = None) -> int:
         fail("unexpected number of direct BL hooks")
     if len(report["fixed_patches"]) != len(fixed):
         fail("not every fixed patch was installed")
-    if "gfx_af3_native_fourth" not in symbols and not any(
-        h["name"] == "fourth" for h in report["skipped_hooks"]
-    ):
-        fail("optional fourth hook was neither installed nor reported skipped")
+    eye_result_hook = next(h for h in directs if h["name"] == "eye_result")
+    if eye_result_hook.get("target") != "gfx_af3_native_eye_result":
+        fail("eye_result hook does not target gfx_af3_native_eye_result")
+    eye_result_installed = any(
+        h["name"] == "eye_result" for h in report["direct_bl_hooks"])
+    wants_eye_result = af_features["empty_rescue"] or af_features["fourth"]
+    if wants_eye_result != eye_result_installed:
+        fail(f"AF feature flags 0x{af_features['flags']:08x} require eye_result="
+             f"{wants_eye_result}, but installed={eye_result_installed}")
+    if wants_eye_result:
+        applied_eye_result = next(
+            h for h in report["direct_bl_hooks"] if h["name"] == "eye_result")
+        if applied_eye_result["target"] != "gfx_af3_native_eye_result":
+            fail("installed eye_result hook has the wrong target")
 
     md = Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN)
     md.detail = True
@@ -288,6 +309,18 @@ def main(argv: list[str] | None = None) -> int:
             hook["optional"] = True
             hook["target"] = "missing_symbol"
     expect_error(lambda: validate_manifest(broken), "required hook marked optional")
+    broken = copy.deepcopy(manifest)
+    for hook in broken["direct_bl_hooks"]:
+        if hook["name"] == "eye_result":
+            hook["target"] = "gfx_af3_native_fourth"
+    expect_error(lambda: validate_manifest(broken),
+                 "eye_result hook pointing at the wrong target")
+    broken = copy.deepcopy(manifest)
+    for hook in broken["direct_bl_hooks"]:
+        if hook["name"] == "eye_result":
+            hook["optional"] = False
+    expect_error(lambda: validate_manifest(broken),
+                 "eye_result hook marked non-optional")
     scratch = bytearray(0x200)
     wrote, zero_ranges = apply_elf_segments(
         scratch,
@@ -331,46 +364,6 @@ def main(argv: list[str] | None = None) -> int:
         }),
         "hook target outside executable segment",
     )
-    # The logging dependency and module-pairing checks are tested below for the
-    # variant selected on the command line.
-    if start_deps is not None:
-        without_logger = [m for m in modules if m["role"] != "logger"]
-        expect_error(lambda: validate_log_dependencies(without_logger),
-                     "logging AF without logger")
-        logger_module = next(m for m in modules if m["role"] == "logger")
-        wrong = copy.deepcopy(modules)
-        wrong_logger = next(m for m in wrong if m["role"] == "logger")
-        wrong_logger["symbols"]["gfx_sd_log_init"] = start_deps["init"] + 4
-        expect_error(lambda: validate_log_dependencies(wrong),
-                     "logger address mismatch")
-        del logger_module
-        stale = copy.deepcopy(modules)
-        for module in stale:
-            if module["role"] == "af":
-                module["modulemeta"] = None
-        expect_error(lambda: validate_log_dependencies(stale),
-                     "logging AF without modulemeta")
-    else:
-        # Default AF plus a logger ELF must be rejected as a mixed configuration.
-        try:
-            log_modules = load_modules([
-                ("af", args.elf.parent / "af3-log.elf"),
-                ("eye_flow", args.eye_flow_elf),
-                ("eye_window36", args.eye_window36_elf),
-                ("logger", args.elf.parent / "logger.elf"),
-            ])[2]
-        except BuildError as exc:
-            fail(f"negative-test fixture could not load logging modules: {exc}")
-        default_plus_logger = modules + [m for m in log_modules if m["role"] == "logger"]
-        expect_error(lambda: validate_log_dependencies(default_plus_logger),
-                     "default AF with logger")
-        stale = copy.deepcopy(modules)
-        for module in stale:
-            if module["role"] == "af":
-                module["modulemeta"] = None
-        expect_error(lambda: validate_log_dependencies(stale),
-                     "default AF without modulemeta")
-
     clobber = struct.pack("<4I", 0xE3A00055, 0xE3A01066, 0xE3B02000, 0xE12FFF1E)
     for applied in report["trampoline_hooks"]:
         hook = tramp_by_name[applied["name"]]

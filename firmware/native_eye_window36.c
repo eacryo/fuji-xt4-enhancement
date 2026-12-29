@@ -1,8 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* 中文模块说明：原厂36工作窗搜索后，仅对缺失眼执行一次原厂40窗35比例补搜。 */
+#include "module_meta.h"
+
 typedef unsigned short u16;
 typedef unsigned char u8;
 typedef unsigned int u32;
+
+__attribute__((used, section(".modulemeta")))
+static const u32 gfx_eye_window36_module_meta[4] = {
+    GFX_MODULE_META_MAGIC, GFX_MODULE_ABI_VERSION, 0u, 0u
+};
 
 /* 方法说明：使用本次原始脸描述重新生成几何初值，已有眼点保留，沿用原厂滚转和单眼核。 */
 void gfx_native_eye_missing_retry(const u8 *descriptor, const u8 *image, u32 width, u32 height,

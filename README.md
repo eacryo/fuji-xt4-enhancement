@@ -45,10 +45,7 @@
   - `ffboot.bin` SHA-256：`e6a7031324f98bb5cd41ee3c8cb21e7925cfc63c9634c2749695a40f43685ee7`
   - `ffinit.bin` SHA-256：`b8289786157b9a7ed6b6002d8ed6eafc10b38fbda28f12d3f93946bdca77d2a6`
   - ZIP SHA-256：`0a8199fe50ade4e5a434f646c62a3bd08622681f731a8aaf1c55a877684442d7`
-- P0 前版本、不建议继续使用：`artifacts/xt4-2.12-af-full-log-safe-experimental/` 和 `artifacts/xt4-2.12-af-full-log-afc-stability-experimental/`（仍含 BLOCKER-01 路径）。
-- 上一版全量 v1（真机已测）：`artifacts/xt4-2.12-af-full-log-experimental/`
-- 已移除：全量 v2（`xt4-2.12-af-full-log-v2-experimental`，真机卡死）。
-- 其他基线包：默认无日志版、旧日志版、眼模型 accept=7987/7000 测试包。
+- P0 前的旧实验包（旧安全包、AFC 稳定包、全量 v1、v2、默认/日志/眼模型基线包）及旧构建日志均已清理；当前只保留 P0 安全包和 `artifacts/xt4-emulator/` 截图/说明。旧真机日志仍在本地 `Downloads/AF000001-*.LOG`。
 
 ## 构建与检查
 

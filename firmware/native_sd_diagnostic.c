@@ -1,6 +1,7 @@
 /* 中文模块说明：GFX100S 2.13 SD诊断写卡器，检测线程只写RAM事件，独立任务用原厂文件接口落盘。 */
 #include "native_sd_diagnostic.h"
 #include "module_meta.h"
+#include "card_lock.h"
 #ifdef GFX_NATIVE_AF_SNAPSHOT
 #include "native_af_snapshot.h"
 static unsigned int gfx_sdlog_binary_index;
@@ -91,7 +92,12 @@ static unsigned int gfx_sdlog_create(void) {
             gfx_sdlog_path[5 + i] = digits[(gfx_sdlog_file_index >> (20u - i * 4u)) & 15u];
         unsigned int old = ((unsigned int (*)(const char *, unsigned int))0x0127A55C)(gfx_sdlog_path, 0);
         if (!old) break;
-        ((int (*)(unsigned int, unsigned int, unsigned int))0x0127A658)(old, 0, 0);
+        if (((int (*)(unsigned int, unsigned int, unsigned int))0x0127A658)(old, 0, 0) != 0) {
+            /* Probe handle may still be open: poison the shared gate and stop. */
+            gfx_card_lock_poison();
+            gfx_sdlog_active = 0;
+            return 0;
+        }
     }
     return ((unsigned int (*)(const char *, unsigned int))0x0127A55C)(gfx_sdlog_path, 1);
 }
@@ -152,16 +158,35 @@ static int gfx_sdlog_flush(const char *data, unsigned int bytes) {
         gfx_sdlog_file_created = 0;
         ++gfx_sdlog_volume;
     }
+    /* One file of ours at a time across the SD logger and the LUT loader
+     * (firmware/card_lock.h).  If the other module is reading, skip this batch
+     * and keep the events in the ring; the next wake retries. */
+    {
+        int locked = 0;
+        for (unsigned int i = 0; i < 200u; ++i) {
+            int r = gfx_card_lock_try();
+            if (r > 0) { locked = 1; break; }
+            if (r < 0) { gfx_sdlog_active = 0; return 0; } /* poisoned */
+            ((int (*)(unsigned int))0x0004DDECu)(1u);
+        }
+        if (!locked) return 0;
+    }
     unsigned int handle = gfx_sdlog_file_created ?
         ((unsigned int (*)(const char *, unsigned int))0x0127A55C)(gfx_sdlog_path, 2) : gfx_sdlog_create();
     if (!handle && !gfx_sdlog_session) {
+        /* A poisoned lock means an earlier close failed and its handle may
+         * still be open; never fall back to the other drive in that case. */
+        if (gfx_card_lock_poisoned()) {
+            gfx_sdlog_active = 0;
+            return 0;
+        }
         /* 中文说明：沿用首次创建失败时尝试另一逻辑SD的行为，成功后固定该盘。 */
         gfx_sdlog_path[0] = (char)((unsigned int (*)(unsigned int))0x01279C00)(1);
         gfx_sdlog_file_index = 0;
         handle = gfx_sdlog_create();
     }
     gfx_sdlog_open_result = handle;
-    if (!handle) { gfx_sdlog_active = 0; return 0; }
+    if (!handle) { gfx_sdlog_active = 0; gfx_card_lock_release(); return 0; }
     if (!gfx_sdlog_session) gfx_sdlog_session = gfx_sdlog_file_index;
     int ready = gfx_sdlog_file_created || gfx_sdlog_header(handle);
     if (ready && gfx_sdlog_file_created) {
@@ -180,6 +205,10 @@ static int gfx_sdlog_flush(const char *data, unsigned int bytes) {
     gfx_sdlog_last_close_result = ((int (*)(unsigned int, unsigned int, unsigned int))0x0127A658)(handle, 0, 0);
     gfx_sdlog_file_created = ready && gfx_sdlog_last_write_result == (int)bytes && gfx_sdlog_last_close_result == 0;
     if (!gfx_sdlog_file_created) gfx_sdlog_active = 0;
+    if (gfx_sdlog_last_close_result != 0)
+        gfx_card_lock_poison();   /* handle state unknown: both modules stop */
+    else
+        gfx_card_lock_release();
     return gfx_sdlog_file_created;
 }
 

@@ -1,0 +1,8 @@
+# Independent reviewer settings for tools/agent-review.sh.
+# Same schema as eacryo/oh-my-tab's agent-review.toml (see README / tools/agent-review.sh).
+reviewer = "codex"
+
+[codex]
+model = "gpt-6.3-astra"
+fast = false
+reasoning_effort = "high"

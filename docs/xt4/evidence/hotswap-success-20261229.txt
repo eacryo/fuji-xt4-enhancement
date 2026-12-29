@@ -1,0 +1,57 @@
+X-T4 2.12 network hot-swap hardware validation (2026-12-29)
+================================================================
+
+Test setup:
+  * openfugaku official stock 2.12 fast base + safe FULL AF + logger + LUT
+    (LUT.CUB intentionally removed for this test)
+  * SD cold boot (Fn1 + rear dial); original stock Wi-Fi "wireless TETHER
+    shooting fixed" mode; host/camera LAN 192.168.0.0/24
+  * hot-swap controller: ffboot.bin sha256
+      6741ebbd3fefad9e418106e55d991a28abc0cb355b6a5f8809723f92e91d9a88
+    ffinit.bin sha256
+      a1b8febc4e9b8e25a390c3000375af11b398c066fa2b5306975e66880781151e
+    XTH1 container sha256
+      bd4da9b8bce863111550a8718c16ca14cfdb8151b3009893692cfaa1b0a4d108
+  * server started DISARMED; one delivery explicitly triggered by
+    /tmp/xt4-hotswap.arm
+
+Hardware log evidence (SD root AF000001.LOG, 16,302 parsed events):
+  B0 (network config read):
+    0x00000082,000000B0,000000F1,00000000,6500A8C0,0000494D,00000000,00000001
+  B1 (WLAN handle initially 0):
+    0x00000083,000000B1,000000F1,00000000,00000000,00000000,00000001,00000001
+  B2 (first TCP connect failure):
+    0x000000FD,000000B2,000001BA,00000000,00000001,00000001,00000000,00000000
+  B6 (L1 table entry XN cleared: 0x04516C16 -> 0x04516C06):
+    0x000007EF,000000B6,000011AF,00000000,04516C16,04516C06,0011C000,00000001
+  B7 (about to call Slot B probe at 0x0452FF00):
+    0x000007F0,000000B7,000011AF,00000000,0452FF00,00000000,00000000,00000000
+  B8 (probe returned 0x5A, expected 0x5A):
+    0x000007F1,000000B8,000011AF,00000000,0000005A,0000005A,00000000,00000001
+  B4 (hot-swap committed to target slot 1):
+    0x000007F2,000000B4,000011B1,00000000,00000001,B1B6904A,41368EF3,00000015
+
+  After B4 there are 14,267 further parsed AF events (A0/A1/A2/AA/AB...),
+  through tick 0x837E; the camera continued AF processing and remained
+  responsive on Slot B.  HS000001.TXT on the card:
+      XTH1 OK slot=1 segs=00000003 gen=B1B6904A crc=41368EF3
+
+  The L1 table entry, probe and post-commit AF events prove:
+    - the page-table XN clear was applied (0x4516C06);
+    - instruction fetch from Slot B at 0x0451xxxx now succeeds;
+    - the trampoline switch and subsequent AF/eye code execute on Slot B.
+
+Backup of the card log and status file (not in the repository):
+  artifacts/xt4-card-logs-backup-20261229/run-3/AF000001.LOG
+    sha256 d6ab0a8ecaf22d5f7924fe5366a8eea403e5488e59c48d84b5f1e255af1a7269
+  artifacts/xt4-card-logs-backup-20261229/run-3/HS000001.TXT
+    sha256 55723d764dfc3aa4040f815428a463ab335274a1f208d893760df2a46ec3b335
+
+Note:
+  Earlier attempts (without D-Cache clean of the page-table entry and without
+  the Slot B execution probe) froze immediately after B4 on real hardware.
+  The successful build adds:
+    - D-Cache clean of the modified L1 entry before TLBIALLIS/TLBIALL;
+    - B6/B7/B8 diagnostics and the Slot B probe at 0x0452FF00.
+  LUT.CUB was not present during this validation; the LUT path still has to
+  be validated separately with the hot-swap build.

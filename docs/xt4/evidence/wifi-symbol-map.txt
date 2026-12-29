@@ -1,0 +1,51 @@
+X-T4 2.12 KASAGO/Wi-Fi symbol map for the network hot-swap transport
+====================================================================
+
+Date: 2026-12-29
+
+Inputs (not stored in the repository):
+  * GFX100S 2.13 official update GXUP0004.DAT
+      sha256 ea997915ac5accc79699392b47909bb29506f66ec8d571e5804dd1fb0408fd12
+    decoded to the full 0x0466C000-byte RAM image with
+    GFX100S-3000LUT/packer/dat_unpack.py:
+      sha256 126cddb9e752e3c59fe5cf28435f3b89c4b0913d3006f90e4ba9b778f119fd5b
+  * X-T4 2.12 official stock RAM image (openfugaku fast base ffboot.bin)
+      sha256 938c8a213673ec8a54856a0d0cea4201248ee05a96d72f9bc569d8bcf256267a
+
+Method:
+  Capstone ARM disassembly, 4-byte aligned, first N instructions normalized by
+  removing immediate constants and branch targets while keeping mnemonics,
+  condition codes and registers.  Candidate X-T4 starts were found by matching
+  the first four raw instruction words (including stack-frame constants), then
+  comparing the normalized sequences.
+
+GFX100S 2.13 wrapper -> internal -> X-T4 2.12 internal:
+  socket        GFX 0x043BBE70 -> 0x044A09C4   X-T4 0x041B5DDC   80/80
+  recv          GFX 0x043BBFA0 -> 0x0449E9F8   X-T4 0x041B3E10   80/80
+  send          GFX 0x043BBF90 -> 0x0449FB70   X-T4 0x041B4F88   80/80
+  connect       GFX 0x043BC050 -> 0x0449DDFC   X-T4 0x041B3214   80/80
+  close         GFX 0x043BC060 -> 0x0449DC58   X-T4 0x041B3070   80/80
+  set_blocking  GFX 0x043BC070 -> 0x0449DB74   X-T4 0x041B2F8C   27/27 (function end)
+  select        GFX 0x043BC030 -> 0x0449F4FC   X-T4 0x041B4914   80/80
+  get_sock_err  GFX 0x043BC080 -> 0x0449E0C8   X-T4 0x041B34E0   15/15 (function end)
+
+  The GFX wrappers are one-instruction pass-throughs to the internal functions;
+  native_hotswap.c calls the X-T4 internal addresses directly with the same
+  BSD argument lists.
+
+KASAGO network-interface handle (u32, 0 = down):
+  GFX   0x03BC52D8  (base 0x03BC4ED4 + 0x404, seen in get_sock_err)
+  X-T4  0x0394AD84  (base 0x0394A980 + 0x404, seen in X-T4 get_sock_err 0x041B34E0)
+  The X-T4 address is referenced at 0x04166A88, 0x04168DA8, 0x0416D490.. and
+  0x041BBCF0.., which are the KASAGO/Wi-Fi code around the "KASAGO" string
+  (0x0432DDC4, referenced by 0x04168518 and 0x04168D30).
+
+The network client checks *(volatile u32 *)0x0394AD84 != 0 before creating a
+socket, so it never touches KASAGO when the stock Wi-Fi interface is down.
+
+Still not verified on real hardware:
+  * whether stock "Wireless Tether Shooting Fixed" keeps the KASAGO interface
+    and our hs-swap task alive while the camera is in that mode;
+  * actual connect/send/recv timing and compatibility with the stock tether
+    listener;
+  * 2.4 GHz AP association (BCM43438 is 802.11 b/g/n 2.4 GHz only).

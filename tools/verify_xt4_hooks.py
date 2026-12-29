@@ -124,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eye-flow-elf", type=Path, default=ROOT / "build" / "eye_flow.elf")
     parser.add_argument("--eye-window36-elf", type=Path,
                         default=ROOT / "build" / "eye_window36.elf")
+    parser.add_argument("--lut-elf", type=Path, default=ROOT / "build" / "lut.elf",
+                        help="Phase 1 SD-card LUT loader ELF (fixed A:\\LUT.CUB path)")
     parser.add_argument("--logger-elf", type=Path, default=None)
     parser.add_argument("--expect-af3-flags", type=lambda value: int(value, 0), default=None,
                         help="require an exact AF feature mask (e.g. 4 default, 5 safe FULL)")
@@ -138,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         ("af", args.elf),
         ("eye_flow", args.eye_flow_elf),
         ("eye_window36", args.eye_window36_elf),
+        ("lut", args.lut_elf),
     ]
     if args.logger_elf is not None:
         module_items.append(("logger", args.logger_elf))
@@ -321,6 +324,19 @@ def main(argv: list[str] | None = None) -> int:
             hook["optional"] = False
     expect_error(lambda: validate_manifest(broken),
                  "eye_result hook marked non-optional")
+    # The Phase 1 LUT wrapper set is required as a whole, and each wrapper must
+    # target its own function in the LUT module.
+    broken = copy.deepcopy(manifest)
+    broken["direct_bl_hooks"] = [h for h in broken["direct_bl_hooks"]
+                                 if h["name"] != "lut_get_ptr_a"]
+    expect_error(lambda: validate_manifest(broken),
+                 "missing required LUT hook")
+    broken = copy.deepcopy(manifest)
+    for hook in broken["direct_bl_hooks"]:
+        if hook["name"] == "lut_param_id":
+            hook["target"] = "gfx_lut_get_count"
+    expect_error(lambda: validate_symbol_targets(modules, broken),
+                 "LUT hook pointing at the wrong target")
     scratch = bytearray(0x200)
     wrote, zero_ranges = apply_elf_segments(
         scratch,

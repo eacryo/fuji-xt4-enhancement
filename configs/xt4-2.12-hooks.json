@@ -173,6 +173,62 @@
       "stock_bytes": "bfdcffeb",
       "optional": true,
       "note": "Safe FULL: stock eye result plus empty rescue. Experimental fourth build: active fourth window too."
+    },
+    {
+      "name": "lut_get_count_a",
+      "gfx_site": "0x02199438",
+      "xt4_site": "0x0208AD2C",
+      "target": "gfx_lut_get_count",
+      "stock_bytes": "1e4dc4eb",
+      "note": "X-T4 2.12 LUT lookup: stock get_3d_lut_count call. Returns stock_count+1 only once our table is ready; otherwise the stock count."
+    },
+    {
+      "name": "lut_get_count_clamp",
+      "gfx_site": "0x021995C4",
+      "xt4_site": "0x0208AEB8",
+      "target": "gfx_lut_get_count",
+      "stock_bytes": "bb4cc4eb",
+      "note": "X-T4 2.12 LUT lookup: stock get_3d_lut_count call. Returns stock_count+1 only once our table is ready; otherwise the stock count."
+    },
+    {
+      "name": "lut_get_ptr_a",
+      "gfx_site": "0x0219946C",
+      "xt4_site": "0x0208AD5C",
+      "target": "gfx_lut_get_ptr",
+      "stock_bytes": "014dc4eb",
+      "note": "X-T4 2.12 LUT lookup: stock get_3d_lut_ptr call. Returns our table only when ready && id == stock_count; otherwise stock get_ptr."
+    },
+    {
+      "name": "lut_get_ptr_b",
+      "gfx_site": "0x02199860",
+      "xt4_site": "0x0208B13C",
+      "target": "gfx_lut_get_ptr",
+      "stock_bytes": "094cc4eb",
+      "note": "X-T4 2.12 LUT lookup: stock get_3d_lut_ptr call. Returns our table only when ready && id == stock_count; otherwise stock get_ptr."
+    },
+    {
+      "name": "lut_param_id",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x0208AD10",
+      "target": "gfx_lut_param",
+      "stock_bytes": "0f63c7eb",
+      "note": "X-T4-only: stock param 0x1FC1B read inside the LUT lookup (r4 holds ctx). Returns stock_count only when ready && original helper(ctx) == 0; otherwise the stock param value."
+    },
+    {
+      "name": "lut_enabled_monitor",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x0208A980",
+      "target": "gfx_lut_enabled",
+      "stock_bytes": "400200eb",
+      "note": "X-T4-only: stock LUT enable 0x0208B288 call in the stock wrapper. Calls stock enable first; overrides 0->1 only when ready && ctx[0x148] != 7 && original helper(ctx) == 0."
+    },
+    {
+      "name": "lut_enabled_photo",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x0208B3DC",
+      "target": "gfx_lut_enabled",
+      "stock_bytes": "a9ffffeb",
+      "note": "X-T4-only: stock LUT enable 0x0208B288 call in the stock wrapper. Calls stock enable first; overrides 0->1 only when ready && ctx[0x148] != 7 && original helper(ctx) == 0."
     }
   ],
   "fixed_patches": [

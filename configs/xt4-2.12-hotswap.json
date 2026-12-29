@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "description": "X-T4 2.12 SD-triggered A/B RAM hot-swap layout. The trampoline table is fixed in the cold-boot image; slot A is the existing fixed-address AF/eye module layout and slot B is the same sources linked at 0x04510000. Dispatch indices are stable: append new entries, never reorder.",
+  "abi_version": 1,
+  "trampoline_base": "0x0089D000",
+  "trampoline_count": 256,
+  "hotswap_entry": "0x0089D800",
+  "slot_b_base": "0x04510000",
+  "slot_b_capacity": "0x00020000",
+  "dispatch_symbols": [
+    "gfx_af3_native_accept",
+    "gfx_af3_native_box",
+    "gfx_af3_native_cancelled",
+    "gfx_af3_native_complete",
+    "gfx_af3_native_eye_result",
+    "gfx_af3_native_filter",
+    "gfx_af3_native_init",
+    "gfx_af3_native_map_eye_descriptor",
+    "gfx_af3_native_map_face",
+    "gfx_af3_native_observe",
+    "gfx_af3_native_phase",
+    "gfx_af3_native_prepare",
+    "gfx_af3_native_timer_cancel",
+    "gfx_af3_native_timer_create",
+    "gfx_eye_resample",
+    "gfx_eye_select",
+    "gfx_native_eye_missing_retry"
+  ]
+}

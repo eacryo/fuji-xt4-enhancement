@@ -29,12 +29,20 @@ DEFINES=""
 DEFINES="$DEFINES -DGFX_AF3_TARGET_XT4 -DGFX_AF3_REARM"
 FULL=0
 FOURTH_EXPERIMENTAL=0
+HOTSWAP=0
 if [ "${GFX_AF3_FULL:-0}" = 1 ]; then
   FULL=1
 fi
 if [ "${GFX_AF3_EXPERIMENTAL_FOURTH:-0}" = 1 ]; then
   FULL=1
   FOURTH_EXPERIMENTAL=1
+fi
+if [ "${GFX_HOTSWAP:-0}" = 1 ]; then
+  HOTSWAP=1
+  if [ "$FULL" != 1 ]; then
+    echo "GFX_HOTSWAP=1 requires GFX_AF3_FULL=1 (the hot-swap dispatch table needs the safe FULL symbols)." >&2
+    exit 1
+  fi
 fi
 if [ "$FULL" = 1 ]; then
   # Safe FULL: stock eye result plus the independent empty-candidate rescue.
@@ -67,10 +75,29 @@ LINK_COMMON="--target=armv7-none-eabi -mcpu=cortex-a7 -marm -mfloat-abi=soft -no
   "$OUT/native_sd_diagnostic.o" -o "$OUT/logger.elf"
 LOGGER_EMIT=$(llvm-nm -n "$OUT/logger.elf" | awk '$2=="T" && $3=="gfx_sd_log_emit"{print "0x"$1}')
 LOGGER_INIT=$(llvm-nm -n "$OUT/logger.elf" | awk '$2=="T" && $3=="gfx_sd_log_init"{print "0x"$1}')
+LOGGER_FLUSH=$(llvm-nm -n "$OUT/logger.elf" | awk '$2=="T" && $3=="gfx_sd_log_request_flush"{print "0x"$1}')
+LOGGER_ACTIVE=$(llvm-nm -n "$OUT/logger.elf" | awk '$3=="gfx_sdlog_active"{print "0x"$1}')
+LOGGER_PATH=$(llvm-nm -n "$OUT/logger.elf" | awk '$3=="gfx_sdlog_path"{print "0x"$1}')
+LOGGER_INDEX=$(llvm-nm -n "$OUT/logger.elf" | awk '$3=="gfx_sdlog_file_index"{print "0x"$1}')
 if [ -z "$LOGGER_EMIT" ] || [ -z "$LOGGER_INIT" ]; then
   echo "logger symbol lookup failed" >&2
   exit 1
 fi
+if [ -z "$LOGGER_FLUSH" ]; then
+  echo "logger flush symbol lookup failed" >&2
+  exit 1
+fi
+if [ -z "$LOGGER_ACTIVE" ] || [ -z "$LOGGER_PATH" ] || [ -z "$LOGGER_INDEX" ]; then
+  echo "logger log-read API symbol lookup failed" >&2
+  exit 1
+fi
+
+# Phase 1 SD-card LUT loader (no menu changes; fixed path A:\LUT.CUB).
+# Kept as its own module so it can be built and placed independently of AF.
+# shellcheck disable=SC2086
+"$CLANG" $COMMON $DEFINES -Oz -c "$ROOT/firmware/native_lut.c" -o "$OUT/native_lut.o"
+"$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-lut.ld" \
+  -Wl,-e,gfx_lut_get_count "$OUT/native_lut.o" -o "$OUT/lut.elf"
 
 # Runtime core. -Os as in the GFX100S build.
 # shellcheck disable=SC2086
@@ -113,8 +140,14 @@ done
 # addresses from the logger built above; no hand-edited address can drift.
 "$PY" "$ROOT/tools/build_eye_model.py" --clang "$CLANG" \
   --output "$OUT/eye_flow_model.elf"
-"$PY" "$ROOT/tools/build_eye_model.py" --clang "$CLANG" --logger-elf "$OUT/logger.elf" \
-  --output "$OUT/eye_flow_model_log.elf"
+if [ "$HOTSWAP" = 1 ]; then
+  "$PY" "$ROOT/tools/build_eye_model.py" --clang "$CLANG" --logger-elf "$OUT/logger.elf" \
+    --emit-source "$OUT/eye_flow_model_log.c" \
+    --output "$OUT/eye_flow_model_log.elf"
+else
+  "$PY" "$ROOT/tools/build_eye_model.py" --clang "$CLANG" --logger-elf "$OUT/logger.elf" \
+    --output "$OUT/eye_flow_model_log.elf"
+fi
 
 # Optional SD diagnostic logger variant of the AF module. The default af3.elf
 # stays logging-free; af3-log.elf calls this logger at init and routes trace()
@@ -124,6 +157,11 @@ done
 # builds: the X-T4 equivalent address has not been mapped, so
 # trace_request_id() logs 0.
 LOG_DEFINES="$DEFINES -DGFX_AF3_SD_LOG=1 -DGFX_AF3_LOG_EMIT=$LOGGER_EMIT -DGFX_AF3_LOG_INIT=$LOGGER_INIT -DGFX_AF3_DATA_ADDRESS=0x04340000u"
+if [ "$HOTSWAP" = 1 ]; then
+  HOTSWAP_ABI=$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))['abi_version'])" \
+    "$ROOT/configs/xt4-2.12-hotswap.json")
+  LOG_DEFINES="$LOG_DEFINES -DGFX_HOTSWAP_ENABLE=1 -DGFX_HOTSWAP_ABI_VERSION=$HOTSWAP_ABI"
+fi
 # shellcheck disable=SC2086
 "$CLANG" $COMMON $LOG_DEFINES -Os -c \
   "$ROOT/firmware/native_xp4_af3_runtime.c" -o "$OUT/af3-runtime-log.o"
@@ -136,4 +174,56 @@ LOG_DEFINES="$DEFINES -DGFX_AF3_SD_LOG=1 -DGFX_AF3_LOG_EMIT=$LOGGER_EMIT -DGFX_A
   "$ROOT/firmware/native_xp4_af3_geometry.c" \
   "$OUT/af3-runtime-log.o" $AF_EXTRA -o "$OUT/af3-log.elf"
 
-echo "build OK -> $OUT/af3.elf, $OUT/af3-log.elf, $OUT/eye_flow_model.elf, $OUT/eye_flow_model_log.elf (SD logging variant)"
+if [ "$HOTSWAP" = 1 ]; then
+  # Fixed SD-triggered A/B hot-swap controller (never part of a swap slot).
+  # shellcheck disable=SC2086
+  "$CLANG" $COMMON $DEFINES -DGFX_HOTSWAP_ABI_VERSION="$HOTSWAP_ABI" \
+    -DGFX_HOTSWAP_LOG_EMIT="$LOGGER_EMIT" -DGFX_HOTSWAP_LOG_FLUSH="$LOGGER_FLUSH" \
+    -DGFX_HOTSWAP_LOG_ACTIVE_ADDR="$LOGGER_ACTIVE" \
+    -DGFX_HOTSWAP_LOG_PATH_ADDR="$LOGGER_PATH" \
+    -DGFX_HOTSWAP_LOG_INDEX_ADDR="$LOGGER_INDEX" \
+    -Os -c "$ROOT/firmware/native_hotswap.c" -o "$OUT/native_hotswap.o"
+  "$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-hotswap.ld" \
+    -Wl,-e,gfx_hotswap_init "$OUT/native_hotswap.o" -o "$OUT/hotswap.elf"
+
+  # Slot B: the same AF log sources plus the eye ranker and retry helper,
+  # linked at the independent 0x04510000 relocation.  Shared AF BSS stays at
+  # 0x04340000, so the packer can compare both ELFs' .bss ranges.
+  HOT_OBJ="$OUT/hotswap_objs"
+  mkdir -p "$HOT_OBJ"
+  for src in native_xp4_af3.c native_xp4_170.c native_xp4_af3_live.c; do
+    # shellcheck disable=SC2086
+    "$CLANG" $COMMON $LOG_DEFINES -O2 -c "$ROOT/strategies/$src" \
+      -o "$HOT_OBJ/${src%.c}.o"
+  done
+  # shellcheck disable=SC2086
+  "$CLANG" $COMMON $LOG_DEFINES -O2 -c "$ROOT/firmware/native_xp4_af3_geometry.c" \
+    -o "$HOT_OBJ/native_xp4_af3_geometry.o"
+  # shellcheck disable=SC2086
+  "$CLANG" $COMMON $DEFINES -Os \
+    -DGFX_EYE_LOG_INIT=$LOGGER_INIT -DGFX_EYE_LOG_EMIT=$LOGGER_EMIT \
+    -c "$OUT/eye_flow_model_log.c" -o "$HOT_OBJ/eye_flow_model_log.o"
+  # shellcheck disable=SC2086
+  "$CLANG" $COMMON -c "$ROOT/firmware/hotswap_probe.S" \
+    -o "$HOT_OBJ/hotswap_probe.o"
+  "$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-slotb.ld" \
+    -Wl,-e,gfx_af3_native_init \
+    "$HOT_OBJ/native_xp4_af3.o" "$HOT_OBJ/native_xp4_170.o" \
+    "$HOT_OBJ/native_xp4_af3_live.o" "$HOT_OBJ/native_xp4_af3_geometry.o" \
+    "$OUT/empty-rescue.o" "$OUT/native_eye_window36.o" \
+    "$HOT_OBJ/eye_flow_model_log.o" "$HOT_OBJ/hotswap_probe.o" \
+    "$OUT/af3-runtime-log.o" \
+    -o "$OUT/slot_b.elf"
+
+  "$PY" "$ROOT/tools/build_hotswap.py" \
+    --af-elf "$OUT/af3-log.elf" \
+    --eye-flow-elf "$OUT/eye_flow_model_log.elf" \
+    --eye-window36-elf "$OUT/eye_window36.elf" \
+    --slot-b-elf "$OUT/slot_b.elf" \
+    --output "$OUT/HOTSWAP.BIN"
+fi
+
+echo "build OK -> $OUT/af3.elf, $OUT/af3-log.elf, $OUT/eye_flow_model.elf, $OUT/eye_flow_model_log.elf, $OUT/lut.elf (SD logging/LUT variants)"
+if [ "$HOTSWAP" = 1 ]; then
+  echo "hot-swap OK -> $OUT/hotswap.elf, $OUT/slot_b.elf, $OUT/HOTSWAP.BIN"
+fi

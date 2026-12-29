@@ -380,17 +380,153 @@
     "eye_flow_bss": "0x0089b000..0x0089b898 (size 0x898; inside ffboot zero gap)",
     "bss_basis": "FujiMod X-T4 2.12 application-start emulator runs: 0x433d000..0x45e0000 and 0x89a000..0x8a0000 stayed zero for 40 guest seconds of stock execution, while the old 0xb00000..0xc8f195 BSS was overwritten with stock runtime data (1,602,631 of 1,634,709 bytes non-zero). The new outside-image BSS is zeroed by module init and declared by .zerobss metadata; real hardware and other camera modes remain unverified.",
     "note": "Application-start emulator verified for init state and 40s persistence; full ROM/SD cold-boot path, AF search hooks and real hardware are still unverified.",
-    "logger_text": "0x00895000 (size 0xc28; .zerobss at 0x00895c28 size 0x10; first load segment ends 0x00895c38)",
+    "logger_text": "0x00895000 (first LOAD segment 0xdf0, ends 0x895df0; .modulemeta @ 0x895f40; init 0x895010, emit 0x895a58)",
     "logger_init": "0x00895010 (gfx_sd_log_init)",
-    "logger_emit": "0x008958bc (gfx_sd_log_emit)",
+    "logger_emit": "0x00895a58",
     "logger_data": "none; mutable gfx_sdlog_path is in BSS and is initialized from a read-only template in gfx_sd_log_init()",
     "logger_bss": "0x0044d0000..0x044d8890 (0x8890 bytes; outside ffboot, zeroed by gfx_sd_log_init)",
-    "logger_note": "Optional logging variant only: af3-log.elf declares .modulemeta (logging enabled) and .logdeps (magic 0x53444c47, version 1, logger init/emit addresses) and calls gfx_sd_log_init at native init; trace() calls gfx_sd_log_emit. Both AF variants carry .modulemeta so old/unversioned ELFs are rejected. Builder rejects logging AF without a matching --logger-elf and rejects default AF with a logger. Default af3.elf remains logging-free. Logger producers/consumers share an atomic slot latch; busy producers drop and count. No writable initialized segment is allowed in any module; logger path and all other writable state are BSS. Builder emits rollback.json. GFX_AF3_REQUEST_ID is unmapped on X-T4 and logged as 0; In the FujiMod X-T4 2.12 application-start emulator, task creation returned 0, active became 1, and A:\\AF000001.LOG (1024 bytes) was created on the virtual SD card with a #AFLOG session header and one event; real hardware task/file I/O and card-fault paths remain unverified.",
+    "logger_note": "Optional logging variant only: af3-log.elf declares .modulemeta (logging enabled) and .logdeps (magic 0x53444c47, version 1, logger init/emit addresses) and calls gfx_sd_log_init at native init; trace() calls gfx_sd_log_emit. Both AF variants carry .modulemeta so old/unversioned ELFs are rejected. Builder rejects logging AF without a matching --logger-elf and rejects default AF with a logger. Default af3.elf remains logging-free. Logger producers/consumers share an atomic slot latch; busy producers drop and count. No writable initialized segment is allowed in any module; logger path and all other writable state are BSS. Builder emits rollback.json. GFX_AF3_REQUEST_ID is unmapped on X-T4 and logged as 0; In the FujiMod X-T4 2.12 application-start emulator, task creation returned 0, active became 1, and A:\\AF000001.LOG (1024 bytes) was created on the virtual SD card with a #AFLOG session header and one event; real hardware task/file I/O and card-fault paths remain unverified. Logger text now occupies a 0xdf0 first LOAD segment (shared lock handling); .modulemeta 0x895f40; gfx_sd_log_emit 0x895a58.",
     "logger_logdeps": "0x00893f7c (size 0x10; only in af3-log.elf; magic/version/init/emit)",
     "af_modulemeta": "0x00893e5c (size 0x10; default af3.elf)",
     "af_log_modulemeta": "0x00893f6c (size 0x10; af3-log.elf logging-enabled flag)",
     "logger_guard": "0x0089c000..0x0089c008 (started/active guard words inside ffboot zero gap)",
     "af_zerobss": "0x00893e6c (default) / 0x00893f8c (logging); declares the external BSS range",
-    "logger_zerobss": "0x00895c28 (size 0x10; declares the external logger BSS range)"
+    "logger_zerobss": "inside the first load segment after .text",
+    "card_lock": "0x00897F78..0x00897F7C (one u32 in the ffboot zero gap; shared by logger gfx_sdlog_flush and LUT loader; 0=free)",
+    "lut_text": "0x00896000..0x00897F00 (0x1C6F used with -Oz; .modulemeta 0x897f00, .zerobss 0x897f10, .bss.cardlock 0x897f78, .bss.guard 0x897f80..0x897fcc)",
+    "lut_bss": "0x04500000..0x0450C120 (table 0x4500000, stack 0x4508000, cube 0x450a000, piece 0x450a100, fs_dead 0x450c100)",
+    "lut_cardlock": "0x00897F78..0x00897F7C, ELF NOLOAD section .bss.cardlock in the LUT guard segment (segment 0x897f78..0x897fcc)"
+  },
+  "sd_lut_phase1_xt4": {
+    "note": "Phase 0/1 static-analysis candidates for the X-T4 2.12 SD-card LUT loader; emulator application-start verified for the read/parse/LUT-lookup path, not verified on camera hardware.",
+    "fs_async_open": [
+      "0x012B30B4",
+      "0x01279E40"
+    ],
+    "fs_async_read": [
+      "0x012B3190",
+      "0x01279F1C"
+    ],
+    "fs_async_close": [
+      "0x012B3320",
+      "0x01279FC4"
+    ],
+    "fs_async_seek": [
+      "0x012B33D8",
+      "0x0127A07C"
+    ],
+    "fs_find_first": [
+      "0x012B36E0",
+      "0x0127A384"
+    ],
+    "fs_find_next": [
+      "0x012B373C",
+      "0x0127A3E0"
+    ],
+    "fs_mounted": [
+      "0x012B2664",
+      "0x01279528"
+    ],
+    "fs_sync_open": [
+      "0x012B38B8",
+      "0x0127A55C"
+    ],
+    "fs_sync_close": [
+      "0x012B39B4",
+      "0x0127A658"
+    ],
+    "fs_sync_write": [
+      "0x012B3B08",
+      "0x0127A728"
+    ],
+    "fs_sync_seek": [
+      "0x012B3BF0",
+      "0x0127A78C"
+    ],
+    "drive_to_slot_table": [
+      "0x019D6F9C",
+      "0x018EAA2C"
+    ],
+    "drive_driver_table": [
+      "0x019D7270",
+      "0x018EACD8"
+    ],
+    "volume_letter": [
+      "0x012B2DA8",
+      "0x01279C00"
+    ],
+    "lut_get_count": [
+      "0x011D5E14",
+      "0x0119E1AC"
+    ],
+    "lut_get_ptr": [
+      "0x011D5DD0",
+      "0x0119E168"
+    ],
+    "lut_lookup_caller": [
+      "0x02199404",
+      "0x0208ACF0"
+    ],
+    "lut_enabled": [
+      "0x02199994",
+      "0x0208B288"
+    ],
+    "lut_bypass_helper": [
+      "0x02198F60",
+      "0x0208A9A4"
+    ],
+    "lut_param_id_call": [
+      "inline in 0x0219907C",
+      "0x0208AD10 (param 0x1FC1B)"
+    ],
+    "lut_table_base": [
+      "0x017F1C8C",
+      "0x0171B364"
+    ],
+    "lut_count_addr": [
+      "0x01811C8C",
+      "0x0172B364"
+    ],
+    "lut_table_stride": [
+      "0x8000",
+      "0x8000"
+    ],
+    "lut_count_value_static_official_2.12": [
+      "4 (GFX100S 2.13)",
+      "2 (X-T4 official 2.12)"
+    ],
+    "lut_count_value_static_sdboot_base": [
+      "-",
+      "4 (X-T4-SDboot is xt4-212-patcher based: adds LUT[2] NN, LUT[3] RA; ctx[0x75] remaps ids at 0x0208AD14 -> 0x01090898)"
+    ],
+    "lut_hook_sites_xt4": {
+      "get_count": [
+        "0x0208AD2C",
+        "0x0208AEB8"
+      ],
+      "get_ptr": [
+        "0x0208AD5C",
+        "0x0208B13C"
+      ],
+      "id_param_0x1fc1b": [
+        "0x0208AD10"
+      ],
+      "bypass_helper_0x0208A9A4": "not hooked; the param wrapper calls it with ctx and only returns the custom id when it returns 0",
+      "enabled_0x0208B288_callers": [
+        "0x0208A980",
+        "0x0208B3DC"
+      ]
+    },
+    "module_placement": {
+      "lut_text": "0x00896000..0x00897F00 (0x1C6F used with -Oz)",
+      "lut_modulemeta": "0x00897F00",
+      "lut_zerobss": "0x00897F10",
+      "lut_guard": "0x00897F78..0x00897FCC (.bss.cardlock at 0x897f78 + .bss.guard 0x897f80..0x897fcc)",
+      "lut_bss": "0x04500000..0x0450C120"
+    },
+    "phase1_verification": "FINAL image ffboot sha256 ea92d9723253422a9916f53014c4d33cdcb8b2b18e531e37ec6be771b8289786, ffinit 97fe760d3eb7b8c96523d501b5c3f5efbd2cf0f262620b2ee091ce9ea9759b26, LUT ELF aa5f4e8df4b53b2883a14293be923135c7204c562db3f7ce290ae38ddab56ef0. Six emulator cases on that exact image: warm 17^3 (OPEN_OK=1 READ_OK=18 BYTES=132735 PARSE_RC=0; PARAM=3 COUNT=3 PTR=3 CUSTOM=3; dest view1==table), BW 33^3 (READ_OK=120 BYTES=970388, 4096/4096 nodes R=G=B, dest==table), no-lut (ATTEMPTS=12 OPEN_OK=12 PARSE_RC=-23), bad dim (read once BYTES=6027 PARSE_RC=-2), bad syntax (read once BYTES=36 PARSE_RC=-3), sci identity (all 4096 nodes exact). No fault injection available for timeout/close-fail/card-remove; real camera unverified. Final artifact pass (16-18 guest s, exit 0, failure null, unmodeled_system []): no-action idle loads table but does not trigger lookup (PARAM/COUNT/PTR/CUSTOM=0); shutter-only S1/S2 (no menu) triggers rebuild: PARAM/COUNT/PTR/CUSTOM=10 and BOTH view 0 (photo/recording) and view 1 (monitor/apply) 32 KiB destination buffers equal our table; S1+S2+menu run: CUSTOM=13, views [0,1] match.",
+    "sleep_finite": "0x0004DDEC (tx_thread_sleep-like: sets a finite thread timer from the argument; 0x0005199C is wait-for-wake with timeout 0xFFFFFFFF and must not be used as yield)",
+    "fs_mounted_return_observed": "4 in the FujiMod application-start emulator (0x01279528)",
+    "shared_card_lock": "0x00897F78"
   }
 }

@@ -1,0 +1,159 @@
+X-T4 2.12 Phase 1 SD-card LUT loader — emulator evidence (2026-12-29, review round 2)
+=====================================================================================
+
+Environment
+-----------
+- FujiMod emulator: /tmp/fujimod-cli/extracted/bin/fujimod-emulator (Unicorn)
+- base pair: X-T4-SDboot v1.0 normal (/tmp/xt4-sdboot/normal/ffboot.bin, ffinit.bin)
+- official state: /tmp/xt4-emu-run/official-setup-nor.bin + official-setup-dump-out/dump-10aec.bin
+- fixed path A:\LUT.CUB; test image: FULL safe AF + SD logger + LUT
+- FINAL artifact (all six runs below use this exact ffboot, built with LUT ELF
+  sha256 aa5f4e8df4b53b2883a14293be923135c7204c562db3f7ce290ae38ddab56ef0 = /tmp/xt4-lut-full-build5/lut.elf;
+  source build/lut.elf has the same address layout; logger ELF sha256 1f1e63a5fa839526e3b784e47ffb6b1cddc75cdae3776dd558293c1e660649b3):
+    artifacts/xt4-2.12-lut-phase1-experimental/
+    ffboot.bin sha256 ea92d9723253422a9916f53014c4d33cdcb8b2b18e531e37ec6be771b8289786
+    ffinit.bin sha256 97fe760d3eb7b8c96523d501b5c3f5efbd2cf0f262620b2ee091ce9ea9759b26
+    LUT.CUB    sha256 4d5e932ade2b99c4ff4399b82d53a97d77b400b66c50c8946c775f351907918b
+- test script verifies the LUT ELF's file-backed segments equal the ffboot image before running
+- emulator: application-start, 14 guest seconds; warm/BW/sci use EXE_M menu actions at 7-12 s
+- symbols read from the LUT ELF: g_lut_ready 0x897f80, g_lut_started 0x897f84,
+  g_lut_start_lock 0x897f88, g_lut_dbg 0x897f8c (16 u32), g_lut_table 0x4500000
+- test runs use unique directories under each --work parent (no directory deletion)
+
+DBG_* word meanings (guard 0x897f8c)
+------------------------------------
+ATTEMPTS, DRIVE_OK (raw mount status from 0x01279528), OPEN_OK (FS_OPEN attempts),
+READ_OK (completed FS_READ callbacks), BYTES, PARSE_RC, HITS_ENABLE, HITS_PARAM,
+HITS_HELPER (always 0 now: bypass helper is not hooked), HITS_COUNT, HITS_PTR,
+HITS_CUSTOM, HITS_CLOSE_FAIL, TASK_CREATED, TABLE_PTR, READY
+
+Result 1: warm 17^3 cube — /tmp/xt4-r3-warm/run-76441-1798529117822
+-------------------------------------------------------------------
+ATTEMPTS=1 DRIVE_OK=4 OPEN_OK=1 READ_OK=18 BYTES=132735 PARSE_RC=0
+HITS_ENABLE=74 HITS_PARAM=3 HITS_COUNT=3 HITS_PTR=3 HITS_CUSTOM=3
+HITS_CLOSE_FAIL=0 TASK_CREATED=1 TABLE_PTR=0x04500000 READY=1
+table node 0=(82,0,0); node r=8,g=0,b=0=(2375,0,0)
+stock destination 0x0277539C+0x8000 (view 1) equals our 32 KiB table byte-for-byte
+=> "LUT emulator test OK" (exit 0)
+
+Result 2: black-and-white luts/BW.CUB (33^3 Rec.709 luma, 970,388 B) — /tmp/xt4-r3-bw/run-76456-1798529117831
+----------------------------------------------------------------------------------------------------------
+ATTEMPTS=1 DRIVE_OK=4 OPEN_OK=1 READ_OK=120 BYTES=970388 PARSE_RC=0
+HITS_ENABLE=78 HITS_PARAM=3 HITS_COUNT=3 HITS_PTR=3 HITS_CUSTOM=3
+HITS_CLOSE_FAIL=0 TASK_CREATED=1 TABLE_PTR=0x04500000 READY=1
+all 4096 nodes R=G=B; node(0)=0; node(15,0,0)=871; node(0,15,0)=2929;
+node(0,0,15)=296; node(8,8,8)=2184; node(15,15,15)=4095; 1846 distinct greys
+stock destination view 1 equals our table => test OK
+
+Result 3: no LUT.CUB — /tmp/xt4-r3-nolut/run-76471-1798529117832
+----------------------------------------------------------------
+ATTEMPTS=12 DRIVE_OK=4 OPEN_OK=12 READ_OK=0 BYTES=0
+PARSE_RC=4294967273 (0xFFFFFFE9 = -23 LUT_ERR_OPEN) HITS_CLOSE_FAIL=0
+HITS_PARAM/COUNT/PTR/CUSTOM=0 READY=0 => test OK (retry progress asserted)
+
+Result 4: LUT_3D_SIZE 10 — /tmp/xt4-r3-bad/run-76486-1798529117839
+-----------------------------------------------------------------
+ATTEMPTS=1 DRIVE_OK=4 OPEN_OK=1 READ_OK=1 BYTES=6027
+PARSE_RC=0xFFFFFFFE (-2) HITS_CLOSE_FAIL=0 READY=0
+deterministic format error is not retried => test OK
+
+Result 5: LUT_3D_SIZE 16abc — /tmp/xt4-r3-badsyn/run-76501-1798529117885
+-----------------------------------------------------------------------
+ATTEMPTS=1 DRIVE_OK=4 OPEN_OK=1 READ_OK=1 BYTES=36
+PARSE_RC=0xFFFFFFFD (-3) HITS_CLOSE_FAIL=0 READY=0 => test OK
+
+Result 6: 16^3 identity written in scientific notation — /tmp/xt4-r3-sci/run-76516-1798529117867
+----------------------------------------------------------------------------------------------
+ATTEMPTS=1 OPEN_OK=1 READ_OK=21 BYTES=159831 PARSE_RC=0 READY=1 HITS_CUSTOM=3
+all 4096 nodes equal (r*273,g*273,b*273,0) => test OK
+(parser now keeps 6 significant digits + explicit decimal exponent and uses only 32-bit
+ arithmetic; 50e-2 / 50000e-5 / 0.000001e6 are handled exactly to Q16 resolution)
+
+Failure injection boundary
+--------------------------
+Timeout / late callback / close failure / card removal paths are implemented:
+- any unanswered request sets g_lut_fs_dead; the task stops all card calls and the
+  shared lock is poisoned (state 2) instead of released;
+- losing the drive/mount while a handle is open poisons the lock and never closes the
+  old handle later, even if a card remounts;
+- a failed close poisons the lock; both the LUT loader and the logger refuse further
+  file opens after a poisoned lock;
+- a failed open never closes the handle value returned by the wrapper (stock reclaimed it).
+The FujiMod emulator exposes no fault-injection hook for these paths, so they are not
+exercised by an emulator run; only the normal/retry/format paths above are machine-checked.
+
+Phase 0 find diagnostic (earlier diagnostic build with -DGFX_LUT_DIAG_FIND; that code has since been removed from native_lut.c)
+-------------------------------------------------------------------------------------
+find_first('A', cb, entry, "A:\\", "*.CUB") -> status 0; entry[0..] = "A:\LUT.CUB\0"
+find_next('A', cb, entry) -> status 6 (no more entries, same as GFX MISSING)
+=> async find wrappers 0x0127A384/0x0127A3E0 work in the emulator; entry attribute/folder
+   offset (GFX uses entry[0x30] & 0x10) was not dumped/verified.
+
+Frame comparison / evidence levels
+----------------------------------
+- Same 14 s + same menu actions with LUT vs without LUT: bank1-*.png were byte-identical in an
+  earlier run; the emulator does not model the final ISP colour output, so this is NOT evidence
+  of the rendered look.
+- Evidence levels: (a) BL encoding/targets statically verified for 16 direct hooks (Unicorn
+  executes the 10 trampolines only); (b) emulator proves file open/read/parse and lookup hooks;
+  (c) emulator proves stock copies our table into its destination buffer view 1; (d) real ISP
+  colour and hardware cache/DMA/task/2-handle behaviour remain unverified. No-menu automatic
+  application was not observed: the lookup hooks only run after the EXE_M-triggered descriptor
+  rebuild in these runs.
+
+Checks
+------
+sh tools/run_checks.sh -> exit 0 (all verify_elf PASS, 10 trampoline Unicorn self-test PASS,
+16 direct BL static encoding/target PASS, negative tests for missing/wrong-target required
+LUT hooks PASS, verify_abi_negative PASS).
+OUT=/tmp/xt4-out-custom sh tools/run_checks.sh -> exit 0 (custom OUT only).
+
+Review history (task sd-lut-phase1)
+-----------------------------------
+Round 1: 1 BLOCKER, 4 HIGH, 8 MEDIUM, 2 LOW.
+Round 2 (after first fix round): 3 HIGH, 7 MEDIUM, 1 LOW remaining; 9 of 15 resolved.
+Round 3: 2 HIGH, 2 MEDIUM, 1 LOW remained (logger fallback after poison, enable bypassing
+helper!=0 modes, count before ready, diag-find safety, layout docs).
+Round 4 fixes: logger refuses the other-drive fallback once the lock is poisoned and disables
+logging when acquire reports poison; gfx_lut_enabled now calls stock enable first and only
+overrides 0->1 when ready && ctx[0x148]!=7 && helper(ctx)==0; gfx_lut_get_count only adds the
+extra id once ready (stock out-of-range clamp preserved before that); the GFX_LUT_DIAG_FIND
+diagnostic code was removed from native_lut.c after evidence collection; layout numbers were
+resynced (logger first LOAD 0xdf0 to 0x895df0, emit 0x895a58; LUT text 0x1c6f). All six runs
+above were repeated on the rebuilt image after these changes.
+
+
+Final emulator pass on the shipped artifact (2026-12-29, after review PASS)
+--------------------------------------------------------------------------
+Artifact ffboot sha256 ea92d9723253422a9916f53014c4d33cdcb8b2b18e531e37ec6be771b8289786,
+ffinit sha256 97fe760d3eb7b8c96523d501b5c3f5efbd2cf0f262620b2ee091ce9ea9759b26,
+BW LUT.CUB sha256 4d5e932ade2b99c4ff4399b82d53a97d77b400b66c50c8946c775f351907918b.
+All three runs: exit 0, report "failure": null, "unmodeled_system": [], LUT loaded with
+ATTEMPTS=1, DRIVE_OK=4, OPEN_OK=1, READ_OK=120, BYTES=970388, PARSE_RC=0, TASK_CREATED=1,
+READY=1, TABLE_PTR=0x04500000, HITS_CLOSE_FAIL=0.
+
+Case A: no user actions, 16 guest seconds — /tmp/xt4-pass-a/run-78368-1798531953476
+  HITS_ENABLE=75, HITS_PARAM=0, HITS_COUNT=0, HITS_PTR=0, HITS_CUSTOM=0
+  destination buffers 0x0277539C..+0x10000 match our table in views: [] (none)
+  => builds correctly, card read + parse fine, but stock does not rebuild its picture
+     descriptor on its own in this idle run; no LUT lookup is made yet.
+
+Case B: S1 half-press 1 s at 7 s, S2 full press 150 ms at 9 s, EXE_M open at 11 s,
+        EXE_M close at 12.5 s; 18 guest seconds — /tmp/xt4-pass-b/run-78370-1798531953476
+  HITS_ENABLE=92, HITS_PARAM=13, HITS_COUNT=13, HITS_PTR=13, HITS_CUSTOM=13
+  destination buffers match our table in views: [0, 1]
+  => menu + shutter actions trigger descriptor rebuilds; both the recording/photo
+     view 0 and monitor/apply view 1 buffers received our 32 KiB table.
+
+Case C: shutter only, NO menu: S1 half-press 800 ms at 7 s, S2 full press 150 ms at 9 s;
+        15 guest seconds — /tmp/xt4-pass-c/run-78519-1798532084408
+  HITS_ENABLE=87, HITS_PARAM=10, HITS_COUNT=10, HITS_PTR=10, HITS_CUSTOM=10
+  destination buffers match our table in views: [0, 1]
+  => pressing the shutter (S1/S2) is enough to rebuild the descriptor and copy our table
+     into BOTH stock destination buffers; no menu navigation is required. The photo path
+     (view 0) is therefore covered on the final artifact, not just the monitor view.
+
+Still unverified: real-camera ISP rendering of this table, hardware D-cache/DMA coherence,
+real handle capacity, and fault-injection paths (timeout/late callback/close failure/card
+removal/lock poisoning). The no-action idle boot loads the table but does not apply it
+until some stock action rebuilds the descriptor (shutter, menu, parameter change).

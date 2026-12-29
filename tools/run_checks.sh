@@ -21,17 +21,18 @@ fi
 "$PY" "$ROOT/tools/verify_elf.py" "$OUT/eye_flow_model_log.elf"
 "$PY" "$ROOT/tools/verify_elf.py" "$OUT/eye_window36.elf"
 "$PY" "$ROOT/tools/verify_elf.py" "$OUT/logger.elf"
+"$PY" "$ROOT/tools/verify_elf.py" "$OUT/lut.elf"
 "$PY" "$ROOT/tools/emulate_geometry.py" "$OUT/af3.elf"
 "$PY" "$ROOT/tools/verify_xt4_hooks.py" \
   --elf "$OUT/af3.elf" --eye-flow-elf "$OUT/eye_flow.elf" \
-  --eye-window36-elf "$OUT/eye_window36.elf" --expect-af3-flags 4
+  --eye-window36-elf "$OUT/eye_window36.elf" --lut-elf "$OUT/lut.elf" --expect-af3-flags 4
 "$PY" "$ROOT/tools/verify_xt4_hooks.py" \
   --elf "$OUT/af3.elf" --eye-flow-elf "$OUT/eye_flow_model.elf" \
-  --eye-window36-elf "$OUT/eye_window36.elf" --expect-af3-flags 4
+  --eye-window36-elf "$OUT/eye_window36.elf" --lut-elf "$OUT/lut.elf" --expect-af3-flags 4
 "$PY" "$ROOT/tools/verify_xt4_hooks.py" \
   --elf "$OUT/af3-log.elf" --eye-flow-elf "$OUT/eye_flow_model_log.elf" \
-  --eye-window36-elf "$OUT/eye_window36.elf" --logger-elf "$OUT/logger.elf" \
-  --expect-af3-flags 4
+  --eye-window36-elf "$OUT/eye_window36.elf" --lut-elf "$OUT/lut.elf" \
+  --logger-elf "$OUT/logger.elf" --expect-af3-flags 4
 "$PY" "$ROOT/tools/verify_sd_logger.py" --elf "$OUT/logger.elf"
 "$PY" "$ROOT/tools/verify_abi_negative.py" \
   --build-dir "$OUT" --expect-af3-flags 4
@@ -52,18 +53,18 @@ fi
 # fourth window and no GFX100S high-address macros).
 FULL_OUT=${FULL_OUT:-"$OUT/full"}
 GFX_AF3_FULL=1 GFX_AF3_EXPERIMENTAL_FOURTH=0 OUT="$FULL_OUT" sh "$ROOT/build_arm.sh"
-for elf in af3.elf af3-log.elf eye_flow_model.elf eye_flow_model_log.elf; do
+for elf in af3.elf af3-log.elf eye_flow_model.elf eye_flow_model_log.elf lut.elf; do
   "$PY" "$ROOT/tools/verify_elf.py" "$FULL_OUT/$elf"
 done
 "$PY" "$ROOT/tools/verify_elf.py" --expect-af3-flags 5 "$FULL_OUT/af3.elf"
 "$PY" "$ROOT/tools/verify_elf.py" --expect-af3-flags 5 "$FULL_OUT/af3-log.elf"
 "$PY" "$ROOT/tools/verify_xt4_hooks.py" \
   --elf "$FULL_OUT/af3.elf" --eye-flow-elf "$FULL_OUT/eye_flow_model.elf" \
-  --eye-window36-elf "$FULL_OUT/eye_window36.elf" --expect-af3-flags 5
+  --eye-window36-elf "$FULL_OUT/eye_window36.elf" --lut-elf "$FULL_OUT/lut.elf" --expect-af3-flags 5
 "$PY" "$ROOT/tools/verify_xt4_hooks.py" \
   --elf "$FULL_OUT/af3-log.elf" --eye-flow-elf "$FULL_OUT/eye_flow_model_log.elf" \
-  --eye-window36-elf "$FULL_OUT/eye_window36.elf" --logger-elf "$FULL_OUT/logger.elf" \
-  --expect-af3-flags 5
+  --eye-window36-elf "$FULL_OUT/eye_window36.elf" --lut-elf "$FULL_OUT/lut.elf" \
+  --logger-elf "$FULL_OUT/logger.elf" --expect-af3-flags 5
 "$PY" "$ROOT/tools/verify_abi_negative.py" \
   --build-dir "$FULL_OUT" --expect-af3-flags 5
 
@@ -79,15 +80,15 @@ fi
   --allow-experimental-fourth "$FOURTH_OUT/af3.elf"
 if "$PY" "$ROOT/tools/verify_xt4_hooks.py" \
   --elf "$FOURTH_OUT/af3-log.elf" --eye-flow-elf "$FOURTH_OUT/eye_flow_model_log.elf" \
-  --eye-window36-elf "$FOURTH_OUT/eye_window36.elf" --logger-elf "$FOURTH_OUT/logger.elf" \
-  --expect-af3-flags 7 >/dev/null 2>&1; then
+  --eye-window36-elf "$FOURTH_OUT/eye_window36.elf" --lut-elf "$FOURTH_OUT/lut.elf" \
+  --logger-elf "$FOURTH_OUT/logger.elf" --expect-af3-flags 7 >/dev/null 2>&1; then
   echo "verify_xt4_hooks failed to reject experimental fourth without opt-in" >&2
   exit 1
 fi
 "$PY" "$ROOT/tools/verify_xt4_hooks.py" \
   --elf "$FOURTH_OUT/af3-log.elf" --eye-flow-elf "$FOURTH_OUT/eye_flow_model_log.elf" \
-  --eye-window36-elf "$FOURTH_OUT/eye_window36.elf" --logger-elf "$FOURTH_OUT/logger.elf" \
-  --expect-af3-flags 7 --allow-experimental-fourth
+  --eye-window36-elf "$FOURTH_OUT/eye_window36.elf" --lut-elf "$FOURTH_OUT/lut.elf" \
+  --logger-elf "$FOURTH_OUT/logger.elf" --expect-af3-flags 7 --allow-experimental-fourth
 if "$PY" "$ROOT/tools/verify_abi_negative.py" \
   --build-dir "$FOURTH_OUT" --expect-af3-flags 7 >/dev/null 2>&1; then
   echo "verify_abi_negative failed to reject experimental fourth without opt-in" >&2

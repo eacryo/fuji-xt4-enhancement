@@ -152,6 +152,7 @@ def build(args: argparse.Namespace) -> dict:
         init_addr, emit_addr = logger_addresses(logger_path)
     output = args.output
     output.parent.mkdir(parents=True, exist_ok=True)
+    emit_source = resolve(args.emit_source) if args.emit_source is not None else None
     inputs = [("config", config_path), ("model", model_path), ("source", source_path),
               ("linker", linker_path)]
     if logger_path is not None:
@@ -173,6 +174,9 @@ def build(args: argparse.Namespace) -> dict:
     obj = tmpdir / f"{output.stem}.o"
     try:
         generate_source(source_path, generated, blob)
+        if emit_source is not None:
+            emit_source.parent.mkdir(parents=True, exist_ok=True)
+            emit_source.write_text(generated.read_text("utf-8"), "utf-8")
         clang = str(args.clang or ("/opt/homebrew/opt/llvm/bin/clang"
                                    if Path("/opt/homebrew/opt/llvm/bin/clang").exists()
                                    else "clang"))
@@ -235,6 +239,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--accept", type=int, default=None)
     parser.add_argument("--margin", type=int, default=None)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--emit-source", type=Path, default=None,
+                        help="optional path to keep the generated ranker C source "
+                             "(needed for the Slot B mega link)")
     args = parser.parse_args(argv)
     try:
         result = build(args)

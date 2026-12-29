@@ -2,6 +2,9 @@
 /* 中文类说明：把190主链与AF三窗接入原厂fdet任务，分别持有搜索历史、定时器和当前帧输入。 */
 #include "native_xp4_170.h"
 #include "native_xp4_af3_live.h"
+#ifdef GFX_HOTSWAP_ENABLE
+#include "hotswap_layout.h"
+#endif
 
 #ifndef GFX_AF3_MODULE_ABI_VERSION
 #define GFX_AF3_MODULE_ABI_VERSION 1u
@@ -204,6 +207,10 @@ af3_u32 gfx_af3_native_init(void) {
 #ifdef GFX_AF3_SD_LOG
     /* Optional diagnostic build: start the separate low-priority SD logger task. */
     ((void (*)(void))GFX_AF3_LOG_INIT)();
+#endif
+#ifdef GFX_HOTSWAP_ENABLE
+    /* Fixed cold-boot helper: start the SD-triggered A/B swap worker once. */
+    ((void (*)(void))GFX_HOTSWAP_INIT_ADDR)();
 #endif
     return result;
 }

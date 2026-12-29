@@ -8,7 +8,7 @@ PHDRS { code PT_LOAD FLAGS(5); meta PT_LOAD FLAGS(4); bss PT_LOAD FLAGS(6); guar
 SECTIONS {
  .text 0x00895000 : { *(.text*) *(.rodata*) } :code
  .zerobss : { KEEP(*(.zerobss)) } :code
- .modulemeta 0x00895C40 : { KEEP(*(.modulemeta*)) } :meta
+ .modulemeta 0x00895F40 : { KEEP(*(.modulemeta*)) } :meta
  .bss.guard 0x0089C000 (NOLOAD) : { *(.bss.guard*) } :guard
  .bss 0x0044D0000 (NOLOAD) : {
    __logger_bss_start = .;
@@ -16,6 +16,6 @@ SECTIONS {
    __logger_bss_end = .;
  } :bss
  /DISCARD/ : { *(.ARM.exidx*) *(.comment*) *(.note*) *(.ARM.attributes*) }
- ASSERT(SIZEOF(.text)<=0x1000,"SD logger exceeds its 0x1000-byte code slot")
+ ASSERT(SIZEOF(.text)<=(0x895F40-0x895000),"SD logger exceeds its code slot before .modulemeta")
  ASSERT(SIZEOF(.bss)<=0x9000,"SD logger exceeds its 0x9000-byte BSS capacity")
 }

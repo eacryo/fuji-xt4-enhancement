@@ -37,6 +37,7 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hotswap_format as hf  # noqa: E402
 from patch_ffboot import (  # noqa: E402
     FFINIT_CRC_OFFSET,
     FFINIT_SIZE_OFFSET,
@@ -46,6 +47,7 @@ from patch_ffboot import (  # noqa: E402
 )
 
 STUB_SLOT_SIZE = 0x40
+TRAMPOLINE_INSN = 0xE51FF004  # ldr pc, [pc, #-4] ; literal immediately follows
 PUSH_ALL = 0xE92D5FFF      # push {r0-r12, lr}
 MRS_APSR = 0xE10F0000      # mrs r0, apsr
 PUSH_R0_R1 = 0xE92D0003    # push {r0, r1}
@@ -81,6 +83,21 @@ REQUIRED_DIRECT_BL_HOOKS = {
     "init", "box", "timer_create", "timer_cancel_a", "timer_cancel_b",
     "timer_cancel_c", "eye_resample", "eye_select", "eye_result",
 }
+# The Phase 1 LUT loader is always linked; an image that drops any of its
+# wrappers would expose a custom LUT id on some paths and not others.  The
+# stock bypass helper is deliberately not hooked: the param wrapper consults
+# the original helper(ctx) and only returns the custom id on its direct-copy
+# path, which keeps every lookup stateless and consistent across ready.
+LUT_DIRECT_BL_HOOK_TARGETS = {
+    "lut_get_count_a": "gfx_lut_get_count",
+    "lut_get_count_clamp": "gfx_lut_get_count",
+    "lut_get_ptr_a": "gfx_lut_get_ptr",
+    "lut_get_ptr_b": "gfx_lut_get_ptr",
+    "lut_param_id": "gfx_lut_param",
+    "lut_enabled_monitor": "gfx_lut_enabled",
+    "lut_enabled_photo": "gfx_lut_enabled",
+}
+REQUIRED_LUT_DIRECT_BL_HOOKS = set(LUT_DIRECT_BL_HOOK_TARGETS)
 REQUIRED_FIXED_PATCHES = {"eye_window_count"}
 
 
@@ -533,7 +550,10 @@ def validate_manifest(manifest: dict) -> None:
         "fixed_patches": REQUIRED_FIXED_PATCHES,
     }
     for key, required_names in required.items():
-        missing = required_names - {h["name"] for h in lists[key]}
+        required_here = set(required_names)
+        if key == "direct_bl_hooks":
+            required_here |= REQUIRED_LUT_DIRECT_BL_HOOKS
+        missing = required_here - {h["name"] for h in lists[key]}
         if missing:
             raise BuildError(f"manifest {key} is missing required hooks: {sorted(missing)}")
     for hook in lists["trampoline_hooks"]:
@@ -622,6 +642,16 @@ def validate_symbol_targets(modules: list[dict], manifest: dict) -> None:
                 f"{hook['name']}: target {hook['target']} at {value:#x} is not in "
                 f"an executable file-backed segment of module {module['role']}"
             )
+        expected_target = LUT_DIRECT_BL_HOOK_TARGETS.get(hook["name"])
+        if expected_target is not None:
+            if hook["target"] != expected_target:
+                raise BuildError(
+                    f"{hook['name']}: target must be {expected_target}, got {hook['target']}"
+                )
+            if module["role"] != "lut":
+                raise BuildError(
+                    f"{hook['name']}: target {hook['target']} must live in the lut module"
+                )
 
 
 def encode_arm_branch(condition: int, link: int, source: int, target: int) -> int:
@@ -832,7 +862,8 @@ def validate_base_hooks(image: bytes | bytearray, manifest: dict) -> None:
             )
 
 
-def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> dict:
+def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict,
+                  redirect: dict[str, int] | None = None) -> dict:
     """Patch a bytearray in place; raises BuildError before any bad input."""
     report = {
         "trampoline_hooks": [],
@@ -849,6 +880,7 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
         target = symbols.get(target_name)
         if target is None:
             raise BuildError(f"{name}: target symbol {target_name} is not in the ELF")
+        call_target = redirect.get(target_name, target) if redirect else target
         expected = _hex_bytes(hook, "stock_bytes", 8)
         slot_size = as_int(hook.get("slot_size", STUB_SLOT_SIZE), f"{name}.slot_size")
         if slot_size <= 0:
@@ -861,7 +893,7 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
         if any(image[stub:stub + slot_size]):
             raise BuildError(f"{name}: stub slot {stub:#x} is not empty")
         payload, layout = build_trampoline_stub(
-            stub, target, hook.get("arg"), expected, site + 8,
+            stub, call_target, hook.get("arg"), expected, site + 8,
             displaced_site=site, custom=hook.get("custom"), slot_size=slot_size
         )
         image[stub:stub + len(payload)] = payload
@@ -874,6 +906,8 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
             "stub": f"{stub:#x}",
             "target": target_name,
             "target_address": f"{target:#x}",
+            "call_address": f"{call_target:#x}",
+            "redirected": bool(redirect and target_name in redirect),
             "arg": hook.get("arg"),
             "custom": hook.get("custom"),
             "slot_size": f"{slot_size:#x}",
@@ -904,7 +938,8 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
                 })
                 continue
             raise BuildError(f"{name}: target symbol {target_name} is not in the ELF")
-        word = encode_bl(site, target)
+        call_target = redirect.get(target_name, target) if redirect else target
+        word = encode_bl(site, call_target)
         payload = struct.pack("<I", word)
         image[site:site + 4] = payload
         report["direct_bl_hooks"].append({
@@ -913,6 +948,8 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
             "xt4_site": f"{site:#x}",
             "target": target_name,
             "target_address": f"{target:#x}",
+            "call_address": f"{call_target:#x}",
+            "redirected": bool(redirect and target_name in redirect),
             "patched_bytes": payload.hex(),
             "patched_word": f"{word:#010x}",
         })
@@ -938,6 +975,141 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict) -> 
             "patched_bytes": patched.hex(),
         })
     return report
+
+
+def load_hotswap_config(path: Path, manifest: dict) -> dict:
+    if not path.exists():
+        raise BuildError(f"hot-swap config not found: {path}")
+    cfg = json.loads(path.read_text("utf-8"))
+    if int(cfg.get("schema", 0)) != 1:
+        raise BuildError("unsupported hot-swap config schema")
+    if int(cfg.get("abi_version", hf.ABI_VERSION)) != hf.ABI_VERSION:
+        raise BuildError(
+            f"hot-swap config abi_version {cfg.get('abi_version')} != format ABI {hf.ABI_VERSION}")
+    if int(str(cfg.get("trampoline_base")), 0) != 0x0089D000:
+        raise BuildError("hot-swap config trampoline_base must be 0x0089D000")
+    if int(cfg.get("trampoline_count", 0)) != hf.DISPATCH_WORDS:
+        raise BuildError(f"hot-swap config trampoline_count must be {hf.DISPATCH_WORDS}")
+    if int(str(cfg.get("hotswap_entry")), 0) != 0x0089D800:
+        raise BuildError("hot-swap config hotswap_entry must be 0x0089D800")
+    if int(str(cfg.get("slot_b_base")), 0) != hf.SLOT_B_BASE:
+        raise BuildError("hot-swap config slot_b_base disagrees with the firmware layout")
+    if int(str(cfg.get("slot_b_capacity")), 0) != hf.SLOT_B_CAP:
+        raise BuildError("hot-swap config slot_b_capacity disagrees with the firmware layout")
+    symbols = list(cfg.get("dispatch_symbols", []))
+    if len(symbols) != hf.DISPATCH_USED or len(set(symbols)) != len(symbols):
+        raise BuildError(
+            f"hot-swap config dispatch_symbols must contain {hf.DISPATCH_USED} unique names")
+    hook_targets = {hook["target"] for hook in manifest["trampoline_hooks"]}
+    hook_targets |= {hook["target"] for hook in manifest["direct_bl_hooks"]
+                     if not hook["name"].startswith("lut_")}
+    if hook_targets != set(symbols):
+        raise BuildError(
+            "hot-swap config dispatch_symbols must equal the non-LUT hook targets: "
+            f"missing={sorted(hook_targets - set(symbols))} "
+            f"extra={sorted(set(symbols) - hook_targets)}")
+    return cfg
+
+
+def hotswap_a_segments(modules: list[dict]) -> list[tuple[int, bytes]]:
+    """The A-slot payload derived from exactly the modules loaded into ffboot."""
+    result: list[tuple[int, bytes]] = []
+    for role in ("af", "eye_flow", "eye_window36"):
+        matches = [module for module in modules if module["role"] == role]
+        if len(matches) != 1:
+            raise BuildError(f"expected exactly one {role} module for the hot-swap slot")
+        module = matches[0]
+        for seg in module["segments"]:
+            if not seg["filesz"]:
+                continue
+            if seg["flags"] & 2:
+                raise BuildError(
+                    f"{role}: writable initialized segment at {seg['address']:#x} "
+                    "is not allowed in a hot-swap slot")
+            if role in ("af", "eye_window36") and not (seg["flags"] & 1):
+                continue
+            if not hf.range_ok(0, seg["address"], seg["filesz"]):
+                # Eye flow ABI metadata at 0x89A8A0 is not runtime data.
+                continue
+            result.append((seg["address"], bytes(seg["payload"])))
+    result.sort(key=lambda item: item[0])
+    for (a0, d0), (a1, _d1) in zip(result, result[1:]):
+        if a0 + len(d0) > a1:
+            raise BuildError("hot-swap slot A segments overlap")
+    if len(result) > hf.MAX_SEGMENTS:
+        raise BuildError(f"hot-swap slot A has too many segments ({len(result)})")
+    return result
+
+
+def install_trampoline_table(image: bytearray, base: int, dispatch: list[int]) -> None:
+    length = hf.DISPATCH_WORDS * 8
+    if base < 0 or base + length > len(image):
+        raise BuildError("trampoline table lies outside the ffboot image")
+    if any(image[base:base + length]):
+        raise BuildError(f"trampoline table range {base:#x}..{base + length:#x} is not zero")
+    for index in range(hf.DISPATCH_WORDS):
+        target = dispatch[index] if index < len(dispatch) else 0
+        image[base + index * 8:base + index * 8 + 8] = struct.pack(
+            "<II", TRAMPOLINE_INSN, target)
+
+
+def validate_hotswap_container(path: Path, cfg: dict,
+                               modules: list[dict], dispatch_a: list[int]) -> dict:
+    if not path.exists():
+        raise BuildError(f"hot-swap container not found: {path}")
+    data = path.read_bytes()
+    parsed = hf.parse_container(data)
+    if parsed["abi_version"] != int(cfg["abi_version"]):
+        raise BuildError(
+            f"hot-swap container ABI {parsed['abi_version']} != config {cfg['abi_version']}")
+    slot0, slot1 = parsed["slots"]
+    if slot0["dispatch"] != list(dispatch_a):
+        raise BuildError(
+            "hot-swap container slot A dispatch table does not match this build's ELF symbols")
+    expected = hotswap_a_segments(modules)
+    actual = [(seg["address"], bytes(seg["data"])) for seg in slot0["segments"]]
+    if sorted(addr for addr, _payload in actual) != sorted(
+            addr for addr, _payload in expected):
+        raise BuildError("hot-swap container slot A segments do not match the modules in ffboot")
+    expected_by_address = {addr: payload for addr, payload in expected}
+    actual_by_address = {addr: payload for addr, payload in actual}
+    for addr_a, data_a in actual_by_address.items():
+        if data_a != expected_by_address.get(addr_a):
+            raise BuildError(
+                f"hot-swap container slot A data at {addr_a:#x} differs from the loaded module")
+    if slot1["dispatch"][:hf.DISPATCH_USED] == [0] * hf.DISPATCH_USED:
+        raise BuildError("hot-swap container slot B dispatch table is empty")
+    slot1_ranges = []
+    for seg in slot1["segments"]:
+        if not hf.range_ok(1, seg["address"], seg["length"]):
+            raise BuildError(
+                f"hot-swap container slot B segment {seg['address']:#x}+{seg['length']:#x} "
+                "is outside the Slot B range")
+        slot1_ranges.append((seg["address"], seg["address"] + seg["length"]))
+    slot1_ranges.sort()
+    for (a0, a1), (b0, _b1) in zip(slot1_ranges, slot1_ranges[1:]):
+        if a1 > b0:
+            raise BuildError("hot-swap container slot B segments overlap")
+    for word in slot1["dispatch"][:hf.DISPATCH_USED]:
+        if word == 0 or word & 3 or not hf.range_ok(1, word, 4):
+            raise BuildError("hot-swap container slot B dispatch target is invalid")
+    if any(slot1["dispatch"][hf.DISPATCH_USED:]):
+        raise BuildError("hot-swap container slot B has non-zero unused dispatch entries")
+    return {
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "bytes": len(data),
+        "generation": f"{parsed['generation']:#010x}",
+        "header_crc32": f"{parsed['header_crc32']:#010x}",
+        "abi_version": parsed["abi_version"],
+        "slot_a_segments": [
+            {"address": f"{seg['address']:#x}", "length": f"{seg['length']:#x}"}
+            for seg in slot0["segments"]
+        ],
+        "slot_b_segments": [
+            {"address": f"{seg['address']:#x}", "length": f"{seg['length']:#x}"}
+            for seg in slot1["segments"]
+        ],
+    }
 
 
 def apply_elf_segments(image: bytearray, segments: list[dict], force: bool) -> tuple[list, list]:
@@ -1008,7 +1180,15 @@ def main(argv: list[str] | None = None) -> int:
                         default=root / "build" / "eye_window36.elf")
     parser.add_argument("--logger-elf", type=Path, default=None,
                         help="optional SD diagnostic logger ELF (logging build only)")
+    parser.add_argument("--lut-elf", type=Path, default=root / "build" / "lut.elf",
+                        help="Phase 1 SD-card LUT loader ELF (fixed A:\\LUT.CUB path)")
     parser.add_argument("--hooks", type=Path, default=root / "configs" / "xt4-2.12-hooks.json")
+    parser.add_argument("--hotswap-elf", type=Path, default=None,
+                        help="fixed hot-swap controller ELF; enables the A/B hot-swap image")
+    parser.add_argument("--hotswap-config", type=Path,
+                        default=root / "configs" / "xt4-2.12-hotswap.json")
+    parser.add_argument("--hotswap-container", type=Path, default=None,
+                        help="HOTSWAP.BIN container to verify and copy next to the image")
     parser.add_argument("--output", type=Path, required=True, help="output directory")
     parser.add_argument("--force", action="store_true",
                         help="allow overwriting non-zero module segment bytes")
@@ -1018,11 +1198,21 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     input_paths = [args.ffboot, args.ffinit, args.elf, args.eye_flow_elf,
-                   args.eye_window36_elf, args.hooks]
+                   args.eye_window36_elf, args.lut_elf, args.hooks]
     if args.logger_elf is not None:
         input_paths.append(args.logger_elf)
+    if args.hotswap_elf is not None:
+        input_paths.extend([args.hotswap_elf, args.hotswap_config])
+        if args.hotswap_container is not None:
+            input_paths.append(args.hotswap_container)
+    elif args.hotswap_container is not None:
+        raise SystemExit("--hotswap-container requires --hotswap-elf")
+    if args.hotswap_elf is not None and args.hotswap_container is None:
+        raise SystemExit("--hotswap-elf requires --hotswap-container HOTSWAP.BIN")
     output_paths = [args.output / "ffboot.bin", args.output / "ffinit.bin",
                     args.output / "build-report.json"]
+    if args.hotswap_elf is not None:
+        output_paths.append(args.output / "HOTSWAP.BIN")
     for output_path in output_paths:
         for input_path in input_paths:
             if same_path(output_path, input_path):
@@ -1053,7 +1243,14 @@ def main(argv: list[str] | None = None) -> int:
     manifest_bytes = args.hooks.read_bytes()
     manifest = json.loads(manifest_bytes.decode("utf-8"))
     validate_manifest(manifest)
+    hotswap_cfg = None
+    if args.hotswap_elf is not None:
+        hotswap_cfg = load_hotswap_config(args.hotswap_config, manifest)
     protected = protected_ranges(manifest)
+    if hotswap_cfg is not None:
+        tramp_base = int(str(hotswap_cfg["trampoline_base"]), 0)
+        protected.append((tramp_base, tramp_base + hf.DISPATCH_WORDS * 8,
+                          "hot-swap trampoline table"))
     check_protected_ranges(protected, len(base_boot))
     validate_base_hooks(base_boot, manifest)
 
@@ -1061,9 +1258,12 @@ def main(argv: list[str] | None = None) -> int:
         ("af", args.elf),
         ("eye_flow", args.eye_flow_elf),
         ("eye_window36", args.eye_window36_elf),
+        ("lut", args.lut_elf),
     ]
     if args.logger_elf is not None:
         module_items.append(("logger", args.logger_elf))
+    if args.hotswap_elf is not None:
+        module_items.append(("hotswap", args.hotswap_elf))
     symbols, segments, modules = load_modules(module_items)
     logdeps = validate_log_dependencies(
         modules, allow_experimental_fourth=args.allow_experimental_fourth)
@@ -1071,6 +1271,51 @@ def main(argv: list[str] | None = None) -> int:
         modules, allow_experimental_fourth=args.allow_experimental_fourth)
     af_module = next(module for module in modules if module["role"] == "af")
     validate_symbol_targets(modules, manifest)
+
+    redirect = None
+    dispatch_a = None
+    hotswap_container = None
+    if hotswap_cfg is not None:
+        tramp_base = int(str(hotswap_cfg["trampoline_base"]), 0)
+        if any(base_boot[tramp_base:tramp_base + hf.DISPATCH_WORDS * 8]):
+            raise BuildError(
+                f"trampoline table range {tramp_base:#x}.."
+                f"{tramp_base + hf.DISPATCH_WORDS * 8:#x} is not zero in the base image")
+        hot_owner = _owner(modules, "gfx_hotswap_init")
+        expected_entry = int(str(hotswap_cfg["hotswap_entry"]), 0)
+        if hot_owner is None or hot_owner[1] != expected_entry:
+            raise BuildError(
+                f"gfx_hotswap_init must be linked at {expected_entry:#x}, got "
+                f"{hot_owner[1] if hot_owner else 'missing'}")
+        dispatch_a = []
+        for name in hotswap_cfg["dispatch_symbols"]:
+            owner = _owner(modules, name)
+            if owner is None:
+                raise BuildError(f"hot-swap dispatch symbol {name} is missing")
+            module, value = owner
+            if value & 3 or not _in_exec_segment(module, value):
+                raise BuildError(
+                    f"hot-swap dispatch symbol {name} at {value:#x} is not aligned "
+                    "executable code")
+            dispatch_a.append(value)
+        dispatch_a += [0] * (hf.DISPATCH_WORDS - len(dispatch_a))
+        redirect = {
+            name: tramp_base + index * 8
+            for index, name in enumerate(hotswap_cfg["dispatch_symbols"])
+        }
+        for hook in manifest["trampoline_hooks"]:
+            if hook["target"] not in redirect:
+                raise BuildError(
+                    f"trampoline hook {hook['name']} target {hook['target']} is not dispatched")
+        for hook in manifest["direct_bl_hooks"]:
+            if hook["name"].startswith("lut_"):
+                if hook["target"] in redirect:
+                    raise BuildError(f"LUT hook {hook['name']} must stay a fixed-address call")
+            elif hook["target"] not in redirect:
+                raise BuildError(
+                    f"direct BL hook {hook['name']} target {hook['target']} is not dispatched")
+        hotswap_container = validate_hotswap_container(
+            args.hotswap_container, hotswap_cfg, modules, dispatch_a)
 
     all_ranges = []
     file_ranges = []
@@ -1144,7 +1389,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     if len(image) != len(base_boot):
         raise SystemExit("internal error: image size changed")
-    hook_report = install_hooks(image, symbols, manifest)
+    if hotswap_cfg is not None:
+        tramp_base = int(str(hotswap_cfg["trampoline_base"]), 0)
+        install_trampoline_table(image, tramp_base, dispatch_a)
+    hook_report = install_hooks(image, symbols, manifest, redirect=redirect)
     wants_eye_result = af_features["empty_rescue"] or af_features["fourth"]
     eye_result_installed = any(
         hook["name"] == "eye_result" for hook in hook_report["direct_bl_hooks"])
@@ -1158,6 +1406,13 @@ def main(argv: list[str] | None = None) -> int:
             "AF .af3features eye_result requirement disagrees with installed hooks "
             f"(required={wants_eye_result}, installed={eye_result_installed})"
         )
+    if hotswap_cfg is not None:
+        slot_b_end = hf.SLOT_B_BASE + hf.SLOT_B_CAP
+        for start, end, role in all_ranges:
+            if start < slot_b_end and hf.SLOT_B_BASE < end:
+                raise BuildError(
+                    f"module {role} range {start:#x}..{end:#x} overlaps the Slot B range "
+                    f"{hf.SLOT_B_BASE:#x}..{slot_b_end:#x}")
     new_crc = zlib.crc32(image) & 0xFFFFFFFF
     new_init = bytearray(base_init)
     struct.pack_into("<I", new_init, FFINIT_CRC_OFFSET, new_crc)
@@ -1226,6 +1481,23 @@ def main(argv: list[str] | None = None) -> int:
         "warning": "Offline experimental output only: BSS placement and hook behaviour "
                    "are not verified on X-T4; do not place this card in a camera.",
     }
+    if hotswap_cfg is not None:
+        tramp_base = int(str(hotswap_cfg["trampoline_base"]), 0)
+        report["hotswap"] = {
+            "config_path": str(args.hotswap_config),
+            "config_sha256": hashlib.sha256(args.hotswap_config.read_bytes()).hexdigest(),
+            "trampoline_base": f"{tramp_base:#x}",
+            "dispatch_symbols": hotswap_cfg["dispatch_symbols"],
+            "slot_a_targets": [f"{value:#x}" for value in dispatch_a],
+            "slot_b_range": [f"{hf.SLOT_B_BASE:#x}",
+                             f"{hf.SLOT_B_BASE + hf.SLOT_B_CAP:#x}"],
+            "container": hotswap_container,
+            "container_path": str(args.hotswap_container),
+        }
+        report["output"]["HOTSWAP.BIN"] = {
+            "bytes": hotswap_container["bytes"],
+            "sha256": hotswap_container["sha256"],
+        }
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".xt4-build-", dir=str(args.output.parent)))
@@ -1233,6 +1505,8 @@ def main(argv: list[str] | None = None) -> int:
         (staging / "ffboot.bin").write_bytes(image)
         (staging / "ffinit.bin").write_bytes(new_init)
         (staging / "rollback.json").write_text(rollback_text, "utf-8")
+        if hotswap_cfg is not None:
+            (staging / "HOTSWAP.BIN").write_bytes(args.hotswap_container.read_bytes())
         (staging / "build-report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2) + "\n", "utf-8"
         )
@@ -1251,6 +1525,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"ffboot.bin: {len(image)} bytes crc32={new_crc:#010x} "
           f"sha256={hashlib.sha256(image).hexdigest()}")
     print(f"ffinit.bin: {len(new_init)} bytes sha256={hashlib.sha256(new_init).hexdigest()}")
+    if hotswap_cfg is not None:
+        print(f"hot-swap trampoline table: {int(str(hotswap_cfg['trampoline_base']), 0):#x} "
+              f"({len(hotswap_cfg['dispatch_symbols'])} dispatched functions)")
+        print(f"HOTSWAP.BIN: {hotswap_container['bytes']} bytes "
+              f"sha256={hotswap_container['sha256']}")
     print("EXPERIMENTAL OUTPUT ONLY: BSS placement and hook behaviour are unvalidated on "
           "X-T4. Do not place this card in a camera.")
     return 0

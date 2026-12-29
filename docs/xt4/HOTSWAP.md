@@ -4,6 +4,8 @@
 
 当前 `artifacts/xt4-2.12-hotswap-experimental/` 包已重新基于 **xt4-212-patcher / X-T4-SDboot base** 构建（包含 REALA ACE、NOSTALGIC Neg. 等附加胶片模拟），并叠加同一套 AF/日志/LUT/热更新/局域网日志模块和 SD_OTA；配套 fast `ffinit`。新布局（跳转表 `0x0089B000`、控制器 `.text` `0x0089C008`、元数据/guard `0x0089B800..0x0089B82F`、Slot B 3 段含探针）和 SD_OTA 构建成功；新布局的 `verify_hotswap.py` 和 `test_hotswap_emulator.py`（`active_slot=1`、`commits=1`、probe/XN 检查）通过；SD_OTA 服务端协议已用 Python 相机客户端本地模拟通过（收到 24 字节元数据 + 70.5 MB `ffboot.bin` + `ffinit.bin`，回传 status 0，服务端打印 OK）。**新布局、相机侧 SD_OTA 与该 xt4-212 重定基镜像均尚未真机验证**；上面的真机证据来自官方 stock fast base 构建。
 
+当前热更新 ABI 为 **2**（布局变更后从 1 提升）：跳转表/控制器地址与 ABI 1 不兼容，旧相机应拒绝 ABI 2 容器，避免误换到未初始化的跳转表。
+
 在线 A/B 热切换只做纯 RAM 切换，不写 NOR / BKUP，也不修改机内闪存；SD_OTA 只覆盖 SD 卡上的 `ffboot.bin`/`ffinit.bin`，同样不写机内闪存。相机运行后
 由一个固定地址的后台任务每 2 秒轮询一次：
 
@@ -325,7 +327,11 @@ python3 tools/build_xt4_image.py \
   `SD_OTA finished: status=...`。旧 `XT4Q`/`XT4R` 兼容路径仍可用。
 - **SD_OTA 验证状态**：服务端协议已用 Python 相机客户端在本地模拟通过：触发后收到
   24 字节元数据 + 70.5 MB `ffboot.bin` + `ffinit.bin`，回传 status 0，服务端打印 OK。
-  **相机侧 SD_OTA（同步 FileX 写卡、`0xB9`、4 字节状态）尚未在真机或模拟器验证**；
+  电脑端回归可运行 `python3 tools/test_hotswap_protocol.py`。相机端
+  `hs_sdota_write_file()` 已用 `python3 tools/test_hotswap_sdota.py --hotswap-elf
+  /tmp/xt4-hs-build/hotswap.elf` 在 Unicorn 中验证：模拟 FileX 的创建、覆盖、部分写、
+  seek/close 和分段接收，覆盖 CRC 不符及 open/seek/write/close 失败状态码。
+  **相机侧 SD_OTA（真实 FileX 写卡、`0xB9`、4 字节状态）仍未在真机验证**；
   当前包的新布局已通过构建、`verify_hotswap.py` 和模拟器热更新回归。
 - 相机端状态文件：每次成功提交在 `A:\` 新建 `HS000001.TXT`、`HS000002.TXT`…；
   每个文件三行字段合并为一行：`XTH1 OK slot=<0|1> segs=<hex> gen=<hex> crc=<hex>`；

@@ -19,7 +19,10 @@ MAX_SEGMENTS = 4
 DISPATCH_WORDS = 256
 DISPATCH_USED = 17
 SLOT_COUNT = 2
-ABI_VERSION = 1
+# Bump whenever the fixed trampoline/controller layout or the dispatch ABI
+# changes.  ABI 2 moved the trampoline table to 0x0089B000 and the controller
+# to 0x0089C008; an ABI 1 camera must reject ABI 2 containers.
+ABI_VERSION = 2
 MAX_FILE_BYTES = 0x00100000
 SLOT_B_BASE = 0x04510000
 SLOT_B_CAP = 0x00020000

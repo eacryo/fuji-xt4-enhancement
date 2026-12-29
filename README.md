@@ -35,9 +35,9 @@
 本地构建产物（`artifacts/` 被 `.gitignore` 忽略，不随仓库提交）：
 
 - **当前推荐：`artifacts/xt4-2.12-hotswap-experimental/`**（xt4-212 base + fast `ffinit` + 安全 FULL AF/眼 + 日志 + LUT + 热更新/无线拉日志 + SD_OTA）：
-  - `ffboot.bin` SHA-256：`0f44e994f8293223e397dbec5d7cff82a5c0efdf846e513b6a9a6a4354030219`
-  - `ffinit.bin` SHA-256：`43a8094c4bc80e9013691b374e8e0e5f7381c9b5c5c683d84aadb9449146394c`
-  - `HOTSWAP.BIN` SHA-256：`d644456aafc5a9fc4dcf65cc096433602dad7e2bd1b2ab6aef7526a733efdfb7`
+  - `ffboot.bin` SHA-256：`e3dfccd87f0d055585dec36f29c4800c96c6d3b51bb104e664d02b46018db156`
+  - `ffinit.bin` SHA-256：`44d848f9697aefbd4d5e4874b352fd5985e6c8253ca967fc8f91c982d612d357`
+  - `HOTSWAP.BIN` SHA-256：`b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd`
   - 构建、`verify_hotswap.py`、`test_hotswap_emulator.py` 热更新回归（`active_slot=1`、`commits=1`、探针/XN 检查）通过；SD_OTA 服务端协议已本地模拟通过（Python 相机客户端收到元数据 + 70.5 MB `ffboot.bin` + `ffinit.bin`，回传 status 0，服务端打印 OK）。相机侧 SD_OTA、新布局和该重定基镜像的真机复测待做。
 - 旧的 P0 安全包 `artifacts/xt4-2.12-af-full-log-safe-p0-experimental/` 仍保留作纯安全 FULL 对照，不含热更新/LUT/无线拉日志。
 - 其余历史实验包（fastboot、LUT Phase 1）及其哈希、验证边界见 [README-XT4.md](README-XT4.md)；旧 v1/v2 等包已清理。
@@ -53,9 +53,12 @@ python3 tools/verify_hotswap.py \
   --hotswap-elf /tmp/xt4-hs-build/hotswap.elf \
   --container artifacts/xt4-2.12-hotswap-experimental/HOTSWAP.BIN \
   --lut-elf /tmp/xt4-hs-build/lut.elf
+
+python3 tools/test_hotswap_sdota.py --hotswap-elf /tmp/xt4-hs-build/hotswap.elf  # 相机端写卡状态机（Unicorn）
+python3 tools/test_hotswap_protocol.py                                          # 电脑端 v2/v1 协议（本地回环）
 ```
 
-需要 ARM LLVM 工具链（`clang --target=armv7-none-eabi`、`ld.lld`）和 Python 的 `capstone`/`unicorn`；仓库不附带厂商固件二进制，镜像构建需自备 X-T4-SDboot 兼容 base。当前 xt4-212 重定基镜像的完整重建命令见 README-XT4.md。
+需要 ARM LLVM 工具链（`clang --target=armv7-none-eabi`、`ld.lld`）和 Python 的 `capstone`/`unicorn`/`pyelftools`；仓库不附带厂商固件二进制，镜像构建需自备 X-T4-SDboot 兼容 base。当前 xt4-212 重定基镜像的完整重建命令见 README-XT4.md。
 
 ## 快速入口
 

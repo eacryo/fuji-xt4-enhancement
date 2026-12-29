@@ -89,6 +89,7 @@ class HotswapServer:
         self._armed = bool(armed)
         self._log_armed = False
         self._sdota_armed = False
+        self._abi_warned = False
 
     def arm(self, why: str) -> None:
         with self._lock:
@@ -325,6 +326,14 @@ class HotswapServer:
 
             # v2 protocol
             if abi != hf.ABI_VERSION:
+                if not self._abi_warned:
+                    print(
+                        f"[hotswap] camera {addr[0]} requested hot-swap ABI "
+                        f"{abi}, server/firmware expect {hf.ABI_VERSION}; "
+                        "refusing until the camera runs the matching image",
+                        flush=True,
+                    )
+                    self._abi_warned = True
                 conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_NONE, 0))
                 return
             if self._take_sdota_armed():

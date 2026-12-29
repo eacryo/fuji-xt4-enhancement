@@ -86,7 +86,7 @@ def build(args: argparse.Namespace) -> dict:
         raise BuildError(
             f"hot-swap config abi_version {abi_version} != format ABI {hf.ABI_VERSION}")
     tramp_base = int(str(config["trampoline_base"]), 0)
-    if tramp_base != 0x0089D000:
+    if tramp_base != 0x0089B000:
         raise BuildError(f"trampoline_base {tramp_base:#x} disagrees with firmware layout")
     if int(str(config["slot_b_base"]), 0) != hf.SLOT_B_BASE:
         raise BuildError("slot_b_base disagrees with firmware layout")

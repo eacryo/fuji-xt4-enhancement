@@ -986,12 +986,12 @@ def load_hotswap_config(path: Path, manifest: dict) -> dict:
     if int(cfg.get("abi_version", hf.ABI_VERSION)) != hf.ABI_VERSION:
         raise BuildError(
             f"hot-swap config abi_version {cfg.get('abi_version')} != format ABI {hf.ABI_VERSION}")
-    if int(str(cfg.get("trampoline_base")), 0) != 0x0089D000:
-        raise BuildError("hot-swap config trampoline_base must be 0x0089D000")
+    if int(str(cfg.get("trampoline_base")), 0) != 0x0089B000:
+        raise BuildError("hot-swap config trampoline_base must be 0x0089B000")
     if int(cfg.get("trampoline_count", 0)) != hf.DISPATCH_WORDS:
         raise BuildError(f"hot-swap config trampoline_count must be {hf.DISPATCH_WORDS}")
-    if int(str(cfg.get("hotswap_entry")), 0) != 0x0089D800:
-        raise BuildError("hot-swap config hotswap_entry must be 0x0089D800")
+    if int(str(cfg.get("hotswap_entry")), 0) != 0x0089C008:
+        raise BuildError("hot-swap config hotswap_entry must be 0x0089C008")
     if int(str(cfg.get("slot_b_base")), 0) != hf.SLOT_B_BASE:
         raise BuildError("hot-swap config slot_b_base disagrees with the firmware layout")
     if int(str(cfg.get("slot_b_capacity")), 0) != hf.SLOT_B_CAP:

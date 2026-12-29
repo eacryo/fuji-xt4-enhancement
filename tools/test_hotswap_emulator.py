@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         "--seconds", str(args.seconds), "--wall-seconds", str(args.wall_seconds),
         "--output", str(out),
         "--dump", (
-            "0x%08X:0x100;0x%08X:0x900;0x0089D000:0x800;0x%08X:0x%X;"
+            "0x%08X:0x100;0x%08X:0x900;0x0089B000:0x800;0x%08X:0x%X;"
             "0x00890000:0x4200;0x0011C000:0x1000"
             % (state_addr, header_addr, hf.SLOT_B_BASE, b_len)
         ),
@@ -168,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     print("  state:", {k: hex(v) if k in ("magic", "last_header_crc32") else v
                        for k, v in fields.items()})
 
-    tramp = dump(0x0089D000)
+    tramp = dump(0x0089B000)
     targets_now = [word(tramp, i * 8 + 4) for i in range(hf.DISPATCH_WORDS)]
     b_mem = dump(hf.SLOT_B_BASE)
     header_mem = dump(header_addr)

@@ -2,9 +2,9 @@
   "schema": 1,
   "description": "X-T4 2.12 SD-triggered A/B RAM hot-swap layout. The trampoline table is fixed in the cold-boot image; slot A is the existing fixed-address AF/eye module layout and slot B is the same sources linked at 0x04510000. Dispatch indices are stable: append new entries, never reorder.",
   "abi_version": 1,
-  "trampoline_base": "0x0089D000",
+  "trampoline_base": "0x0089B000",
   "trampoline_count": 256,
-  "hotswap_entry": "0x0089D800",
+  "hotswap_entry": "0x0089C008",
   "slot_b_base": "0x04510000",
   "slot_b_capacity": "0x00020000",
   "dispatch_symbols": [

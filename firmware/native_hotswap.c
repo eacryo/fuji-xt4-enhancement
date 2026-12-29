@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  * X-T4 2.12 A/B RAM hot-swap controller.
  *
- * This module lives at fixed 0x0089D800 (never part of a swap slot).  It polls
+ * This module lives at fixed 0x0089C008 (never part of a swap slot).  It polls
  * A:\HOTSWAP.BIN through the same stock async FileX API used by the LUT
  * loader, verifies the container, writes the *inactive* slot, and then swaps
- * the fixed trampoline table at 0x0089D000 after a full D-Cache clean and
+ * the fixed trampoline table at 0x0089B000 after a full D-Cache clean and
  * I-Cache invalidate.  The active slot's code is never overwritten.
  *
  * Slot A is the cold-boot set of AF/eye modules in the ffboot image.  Slot B
@@ -48,6 +48,12 @@
 #define HS_NET_CMD_NONE            0u
 #define HS_NET_CMD_HOTSWAP         1u
 #define HS_NET_CMD_SENDLOG         2u
+#define HS_NET_CMD_SDOTA           3u
+#define HS_SDOTA_MAGIC             0x46345458u /* 'XT4F' little-endian */
+#define HS_SDOTA_FFBOOT_PATH       "A:\\ffboot.bin"
+#define HS_SDOTA_FFINIT_PATH       "A:\\ffinit.bin"
+#define HS_SDOTA_MAX_FFBOOT_BYTES  0x05000000u /* 80 MiB */
+#define HS_SDOTA_MAX_FFINIT_BYTES  0x00020000u
 #define XT4_WLAN_HANDLE_ADDR       0x0394AD84u /* KASAGO active interface handle; 0 = down */
 
 #define XT4_TASK_CREATE            ((int (*)(uint32_t, const void *))0x0004C1E0u)
@@ -64,6 +70,7 @@
 #define XT4_SYNC_OPEN              ((uint32_t (*)(const char *, uint32_t))0x0127A55Cu)
 #define XT4_SYNC_CLOSE             ((int (*)(uint32_t, uint32_t, uint32_t))0x0127A658u)
 #define XT4_SYNC_WRITE             ((int (*)(uint32_t, uint32_t, const void *))0x0127A728u)
+#define XT4_SYNC_SEEK              ((int (*)(uint32_t, unsigned long long, uint32_t))0x0127A78Cu)
 /* X-T4 2.12 KASAGO socket entry points mapped from GFX100S 2.13 references by
  * instruction-normalised matching (80/80 instructions for the large
  * functions, 15/15 for get_sock_err). */
@@ -197,11 +204,21 @@ typedef struct {
     uint32_t reserved;
 } HsNetLogHeader;
 
+typedef struct {
+    uint32_t magic;
+    uint32_t ffboot_length;
+    uint32_t ffboot_crc32;
+    uint32_t ffinit_length;
+    uint32_t ffinit_crc32;
+    uint32_t flags;
+} HsSdOtaMeta;
+
 _Static_assert(sizeof(HsSockAddr) == 16u, "HsSockAddr ABI");
 _Static_assert(sizeof(HsTimeval) == 8u, "HsTimeval ABI");
 _Static_assert(sizeof(HsNetRequest) == 16u, "HsNetRequest ABI");
 _Static_assert(sizeof(HsNetResponse) == 12u, "HsNetResponse ABI");
 _Static_assert(sizeof(HsNetLogHeader) == 16u, "HsNetLogHeader ABI");
+_Static_assert(sizeof(HsSdOtaMeta) == 24u, "HsSdOtaMeta ABI");
 
 extern HsState g_hs;
 
@@ -1104,6 +1121,102 @@ static void hs_net_upload_log(int fd) {
 #endif
 }
 
+static int hs_sdota_write_file(const char *path, uint32_t length,
+                               uint32_t expected_crc, int fd) {
+    if (length == 0u) return 4;
+    uint32_t probe = XT4_SYNC_OPEN(path, 0u);
+    uint32_t handle = 0u;
+    if (probe != 0u) {
+        if (XT4_SYNC_CLOSE(probe, 0u, 0u) != 0) return 10;
+        handle = XT4_SYNC_OPEN(path, 2u);
+        if (handle == 0u) return 5;
+        if (XT4_SYNC_SEEK(handle, 0ULL, 0u) != 0) {
+            (void)XT4_SYNC_CLOSE(handle, 0u, 0u);
+            return 6;
+        }
+    } else {
+        handle = XT4_SYNC_OPEN(path, 1u);
+        if (handle == 0u) return 5;
+    }
+    uint32_t crc = 0xFFFFFFFFu;
+    uint32_t remaining = length;
+    int rc = 0;
+    while (remaining > 0u) {
+        uint32_t chunk = remaining > (uint32_t)sizeof(g_hs_chunk)
+            ? (uint32_t)sizeof(g_hs_chunk) : remaining;
+        if (!hs_sock_recv_all(fd, g_hs_chunk, chunk)) {
+            rc = 3;
+            break;
+        }
+        uint32_t off = 0u;
+        while (off < chunk) {
+            int n = XT4_SYNC_WRITE(handle, chunk - off, g_hs_chunk + off);
+            if (n <= 0) {
+                rc = 7;
+                break;
+            }
+            off += (uint32_t)n;
+        }
+        if (rc != 0) break;
+        crc = hs_crc32_update(crc, g_hs_chunk, chunk);
+        remaining -= chunk;
+    }
+    int closed = XT4_SYNC_CLOSE(handle, 0u, 0u);
+    if (rc == 0 && closed != 0) rc = 8;
+    if (rc == 0 && (~crc) != expected_crc) rc = 9;
+    return rc;
+}
+
+/* Wireless whole-firmware write: receive ffboot.bin and ffinit.bin from the
+ * host, write them to the SD root through the stock synchronous FileX
+ * wrappers, and report a status code back.  The camera keeps running the old
+ * RAM image; the new base takes effect on the next SD cold boot.
+ * Status codes (also logged as event 0xB9.a):
+ *   0 OK, 1 lock, 2 drive, 3 network, 4 metadata, 5 open, 6 seek,
+ *   7 write, 8 close, 9 CRC mismatch, 10 probe close. */
+static void hs_net_sdota(int fd) {
+    HsSdOtaMeta meta;
+    memset(&meta, 0, sizeof(meta));
+    uint32_t status = 0u;
+    int locked = hs_lock_acquire();
+    if (locked <= 0) {
+        if (locked < 0) g_hs.fs_dead = 1u;
+        status = 1u;
+        (void)hs_sock_send_all(fd, &status, sizeof(status));
+        hs_log_event(0xB9u, status, 0u, 0u, 0u);
+        hs_log_flush();
+        return;
+    }
+    if (!hs_drive_ok('A')) {
+        status = 2u;
+        goto finish;
+    }
+    if (!hs_sock_recv_all(fd, &meta, sizeof(meta))) {
+        status = 3u;
+        goto finish;
+    }
+    if (meta.magic != HS_SDOTA_MAGIC ||
+        meta.ffboot_length < 0x4800u ||
+        meta.ffboot_length > HS_SDOTA_MAX_FFBOOT_BYTES ||
+        meta.ffinit_length < 0x4800u ||
+        meta.ffinit_length > HS_SDOTA_MAX_FFINIT_BYTES ||
+        meta.flags != 0u) {
+        status = 4u;
+        goto finish;
+    }
+    status = (uint32_t)hs_sdota_write_file(
+        HS_SDOTA_FFBOOT_PATH, meta.ffboot_length, meta.ffboot_crc32, fd);
+    if (status == 0u) {
+        status = (uint32_t)hs_sdota_write_file(
+            HS_SDOTA_FFINIT_PATH, meta.ffinit_length, meta.ffinit_crc32, fd);
+    }
+finish:
+    gfx_card_lock_release();
+    (void)hs_sock_send_all(fd, &status, sizeof(status));
+    hs_log_event(0xB9u, status, meta.ffboot_length, meta.ffinit_length, 0u);
+    hs_log_flush();
+}
+
 static void hs_net_poll_once(void) {
     g_hs.net_last_err = 0u;
     if (!hs_wlan_up()) {
@@ -1143,6 +1256,16 @@ static void hs_net_poll_once(void) {
         (void)XT4_SOCK_CLOSE(fd);
         g_hs.net_last_err = 0u;
         return;
+    }
+    if (ok && response.cmd == HS_NET_CMD_SDOTA) {
+        if (response.length != 0u) {
+            ok = 0;
+        } else {
+            hs_net_sdota(fd);
+            (void)XT4_SOCK_CLOSE(fd);
+            g_hs.net_last_err = 0u;
+            return;
+        }
     }
     if (ok && response.cmd == HS_NET_CMD_HOTSWAP) {
         if (response.length == 0u ||

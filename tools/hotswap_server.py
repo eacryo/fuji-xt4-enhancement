@@ -51,6 +51,8 @@ LOG_MAGIC = 0x4C345458          # 'XT4L'
 CMD_NONE = 0
 CMD_HOTSWAP = 1
 CMD_SENDLOG = 2
+CMD_SDOTA = 3
+SDOTA_MAGIC = 0x46345458  # 'XT4F'
 
 
 def recv_exact(conn: socket.socket, length: int) -> bytes | None:
@@ -67,18 +69,26 @@ class HotswapServer:
     def __init__(self, container: Path, bind: str, port: int,
                  trigger_file: Path, armed: bool = False,
                  log_trigger_file: Path | None = None,
-                 log_dir: Path | None = None) -> None:
+                 log_dir: Path | None = None,
+                 sdota_ffboot: Path | None = None,
+                 sdota_ffinit: Path | None = None,
+                 sdota_trigger_file: Path | None = None) -> None:
         self.container = container
         self.bind = bind
         self.port = port
         self.trigger_file = trigger_file
         self.log_trigger_file = log_trigger_file or Path("/tmp/xt4-hotswap.log")
         self.log_dir = log_dir or (ROOT / "artifacts" / "xt4-wifi-logs")
+        package = ROOT / "artifacts" / "xt4-2.12-hotswap-experimental"
+        self.sdota_ffboot = sdota_ffboot or (package / "ffboot.bin")
+        self.sdota_ffinit = sdota_ffinit or (package / "ffinit.bin")
+        self.sdota_trigger_file = sdota_trigger_file or Path("/tmp/xt4-hotswap.sdota")
         self._lock = threading.Lock()
         self._last_error_sig: str | None = None
         self._last_state: dict[str, tuple[int, int]] = {}
         self._armed = bool(armed)
         self._log_armed = False
+        self._sdota_armed = False
 
     def arm(self, why: str) -> None:
         with self._lock:
@@ -96,6 +106,15 @@ class HotswapServer:
             print(f"[hotswap] log request armed ({why}); waiting for the next "
                   "camera poll", flush=True)
 
+    def arm_sdota(self, why: str) -> None:
+        with self._lock:
+            already = self._sdota_armed
+            self._sdota_armed = True
+        if not already:
+            print(f"[hotswap] SD_OTA armed ({why}); waiting for the next "
+                  "camera poll (writes ffboot.bin/ffinit.bin to the SD card)",
+                  flush=True)
+
     def _take_armed(self) -> bool:
         with self._lock:
             armed = self._armed
@@ -106,6 +125,12 @@ class HotswapServer:
         with self._lock:
             armed = self._log_armed
             self._log_armed = False
+            return armed
+
+    def _take_sdota_armed(self) -> bool:
+        with self._lock:
+            armed = self._sdota_armed
+            self._sdota_armed = False
             return armed
 
     def _armed_now(self) -> bool:
@@ -132,6 +157,9 @@ class HotswapServer:
                 if self.log_trigger_file.exists():
                     self.log_trigger_file.unlink(missing_ok=True)
                     self.arm_log(f"trigger file {self.log_trigger_file}")
+                if self.sdota_trigger_file.exists():
+                    self.sdota_trigger_file.unlink(missing_ok=True)
+                    self.arm_sdota(f"trigger file {self.sdota_trigger_file}")
             except OSError as exc:
                 print(f"[hotswap] trigger file error: {exc}", flush=True)
             time.sleep(0.2)
@@ -139,7 +167,10 @@ class HotswapServer:
     def read_stdin(self) -> None:
         try:
             for line in sys.stdin:
-                if line.strip().lower() in ("log", "l", "getlog"):
+                command = line.strip().lower()
+                if command in ("sdota", "ota", "base"):
+                    self.arm_sdota("stdin")
+                elif command in ("log", "l", "getlog"):
                     self.arm_log("stdin")
                 else:
                     self.arm("stdin")
@@ -171,6 +202,34 @@ class HotswapServer:
         with self._lock:
             self._last_error_sig = None
         return data, int(parsed["header_crc32"])
+
+    def load_sdota_pair(self) -> tuple[bytes, bytes, bytes] | None:
+        """Validate an ffboot/ffinit pair and build the 24-byte metadata."""
+        try:
+            ffboot = self.sdota_ffboot.read_bytes()
+            ffinit = self.sdota_ffinit.read_bytes()
+        except OSError as exc:
+            print(f"[hotswap] cannot read SD_OTA files: {exc}", flush=True)
+            return None
+        if not ffboot or len(ffboot) > 0x05000000 or len(ffinit) < 0x4790:
+            print("[hotswap] SD_OTA pair has an invalid size", flush=True)
+            return None
+        size, crc, span = struct.unpack_from("<III", ffinit, 0x4784)
+        actual_crc = zlib.crc32(ffboot) & 0xFFFFFFFF
+        actual_span = (len(ffboot) + 0xFFFF) & ~0xFFFF
+        if size != len(ffboot) or crc != actual_crc or span != actual_span:
+            print(
+                "[hotswap] SD_OTA ffinit/ffboot mismatch: "
+                f"ffinit(len={size:#x}, crc={crc:#010x}, span={span:#x}) vs "
+                f"ffboot(len={len(ffboot):#x}, crc={actual_crc:#010x}, "
+                f"span={actual_span:#x})",
+                flush=True,
+            )
+            return None
+        meta = struct.pack(
+            "<IIIIII", SDOTA_MAGIC, len(ffboot), actual_crc,
+            len(ffinit), zlib.crc32(ffinit) & 0xFFFFFFFF, 0)
+        return meta, ffboot, ffinit
 
     def receive_log(self, conn: socket.socket, addr: tuple[str, int]) -> None:
         raw = recv_exact(conn, 16)
@@ -268,6 +327,52 @@ class HotswapServer:
             if abi != hf.ABI_VERSION:
                 conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_NONE, 0))
                 return
+            if self._take_sdota_armed():
+                pair = self.load_sdota_pair()
+                if pair is None:
+                    conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_NONE, 0))
+                    return
+                meta, ffboot, ffinit = pair
+                # ~70.5 MB over the camera's 2.4 GHz link can take several
+                # minutes; keep the upload alive without waiting forever.
+                conn.settimeout(1800.0)
+                print(
+                    f"[hotswap] SD_OTA from {addr[0]}: sending ffboot "
+                    f"{len(ffboot)} bytes + ffinit {len(ffinit)} bytes "
+                    f"(ffboot crc={zlib.crc32(ffboot) & 0xFFFFFFFF:#010x}); "
+                    "keep camera powered",
+                    flush=True,
+                )
+                conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_SDOTA, 0))
+                conn.sendall(meta)
+                conn.sendall(ffboot)
+                conn.sendall(ffinit)
+                raw_status = recv_exact(conn, 4)
+                if raw_status is None:
+                    print("[hotswap] SD_OTA: camera closed before status",
+                          flush=True)
+                    return
+                status = struct.unpack("<I", raw_status)[0]
+                status_names = {
+                    0: "OK",
+                    1: "card lock unavailable",
+                    2: "card drive not mounted",
+                    3: "network error",
+                    4: "bad metadata",
+                    5: "file open failed",
+                    6: "file seek failed",
+                    7: "file write failed",
+                    8: "file close failed",
+                    9: "CRC mismatch",
+                    10: "probe close failed",
+                }
+                print(
+                    f"[hotswap] SD_OTA finished: status={status} "
+                    f"({status_names.get(status, 'unknown')}); "
+                    "power-cycle and SD cold-boot (Fn1 + rear dial) to run the new base",
+                    flush=True,
+                )
+                return
             if self._take_log_armed():
                 print(f"[hotswap] requesting camera log from {addr[0]}",
                       flush=True)
@@ -312,7 +417,10 @@ class HotswapServer:
                 f"container {self.container}; DISARMED by default. "
                 f"Create {self.trigger_file} or press Enter to deliver the "
                 f"container once; create {self.log_trigger_file} or type "
-                f"'log' to request one AF log upload; logs -> {self.log_dir}.",
+                f"'log' to request one AF log upload; create "
+                f"{self.sdota_trigger_file} or type 'sdota' to write "
+                f"{self.sdota_ffboot} + {self.sdota_ffinit} to the camera SD "
+                f"card; logs -> {self.log_dir}.",
                 flush=True,
             )
             while True:
@@ -339,6 +447,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log-dir", type=Path,
                         default=ROOT / "artifacts" / "xt4-wifi-logs",
                         help="directory where uploaded camera logs are saved")
+    parser.add_argument("--sdota-ffboot", type=Path,
+                        default=ROOT / "artifacts" / "xt4-2.12-hotswap-experimental" / "ffboot.bin",
+                        help="ffboot.bin to write to the camera SD card")
+    parser.add_argument("--sdota-ffinit", type=Path,
+                        default=ROOT / "artifacts" / "xt4-2.12-hotswap-experimental" / "ffinit.bin",
+                        help="matching ffinit.bin to write to the camera SD card")
+    parser.add_argument("--sdota-trigger-file", type=Path,
+                        default=Path("/tmp/xt4-hotswap.sdota"),
+                        help="arms one SD_OTA base-firmware write when this file appears")
     parser.add_argument("--arm", action="store_true",
                         help="arm one container delivery immediately at startup")
     args = parser.parse_args(argv)
@@ -346,7 +463,10 @@ def main(argv: list[str] | None = None) -> int:
         HotswapServer(args.container.resolve(), args.bind, args.port,
                       args.trigger_file.resolve(), args.arm,
                       args.log_trigger_file.resolve(),
-                      args.log_dir.resolve()).serve_forever()
+                      args.log_dir.resolve(),
+                      args.sdota_ffboot.resolve(),
+                      args.sdota_ffinit.resolve(),
+                      args.sdota_trigger_file.resolve()).serve_forever()
     except KeyboardInterrupt:
         print("\n[hotswap] stopped", flush=True)
     except OSError as exc:

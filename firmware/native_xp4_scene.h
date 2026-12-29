@@ -8,7 +8,7 @@ typedef struct {
 static Scene32 scene;
 #define SCENE_FN __attribute__((section(".eye4"),noinline))
 /* 方法说明：从当前640×480 YYUV帧识别切换，旧脸相似时再等一次原始槽反馈。 */
-static SCENE_FN unsigned scene_change(const af3_u8 *im) {
+static SCENE_FN unsigned scene_change(const af3_u8 *im,unsigned tracked) {
     Scene32 *c=&scene;
     unsigned n=0,k=0,weak=0,strong=0;
     for(unsigned y=20;y<480;y+=40)for(unsigned x=20;x<640;x+=40){
@@ -23,10 +23,10 @@ static SCENE_FN unsigned scene_change(const af3_u8 *im) {
     }
     unsigned cut=c->wait || (n>=32 && (!c->face || weak>=7)) || strong>=17;
     c->wait=!cut && n>=32;
-    if(cut){
+    if(cut && !tracked){
         c->active=1;c->age=c->face=c->held=c->idle=c->attempt=c->probe=0;
     }
-    return cut;
+    return cut && !tracked;
 }
 /* 方法说明：在有效原图的寿命内保存框内亮度，只保留偏移和采样值。 */
 static SCENE_FN void scene_result(Af3Runtime *s) {
@@ -34,7 +34,10 @@ static SCENE_FN void scene_result(Af3Runtime *s) {
     /* 复用原有20次预热期。只在有图像且原厂完成回调到达后采样。 */
     if(!gfx_af3_source_address || !s->live.schedule.enabled)return;
     if(c->completed<20){++c->completed;return;}
-    c->release=scene_change((const af3_u8 *)gfx_af3_source_address);
+    /* AF-C panning changes the frame-grid samples even while a face is still
+     * tracked. Do not turn that motion into a main/probe window restart: the
+     * resulting detection jump can make the lens hunt (focus breathing). */
+    c->release=scene_change((const af3_u8 *)gfx_af3_source_address,s->sdk!=0);
     if(c->release)return;
     if(s->raw)c->wait=0;
     c->idle=(s->raw||s->sdk)?0:c->idle+1;
@@ -58,6 +61,10 @@ static SCENE_FN void scene_result(Af3Runtime *s) {
 static SCENE_FN unsigned scene_plan(Af3Runtime *s,unsigned open) {
     Scene32 *c=&scene;
     if(!c->active || !s->live.schedule.enabled)return open;
+    if(s->sdk){
+        c->active=c->attempt=c->probe=c->idle=c->held=c->wait=0;
+        return open;
+    }
     if(c->age>=48){c->active=0;return open;}
     unsigned prior=c->probe;
     if(!c->attempt && c->age>=6 && c->age<34 && (c->idle>=4||c->held>=3))

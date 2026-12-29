@@ -9,6 +9,7 @@
 > - 全量 v2（X-T4 本地第四窗状态）在真机上测试时，第 26 个 AF accept 后卡死；v2 包已移除。
 > - 随后的安全版初版在 0748 日志中“人脸框一出现就卡死”，原因是眼排序模型 ELF 仍调用旧日志器入口 `0x8958A8`（新入口为 `0x8958BC`）；已用正确入口重建眼模型 ELF。
 > - 当前测试包为**修正后的安全版**（`xt4-2.12-af-full-log-safe-experimental`）：AF 逻辑恢复到真机验证过的 v1，保留 X-T4 原厂 100Hz tick 时间戳、眼模型 accept=7000、空候选补救和日志。第四窗本地状态/`0xA9` 不再启用。
+> - 0824 日志整体可用性较高；新问题是 AFC 半按快门前后平移相机时，画面出现整个缩放的抽搐。日志显示稳定命中后仍有大量 local↔main 切换，来自场景重捕逻辑；已构建 **AFC 稳定实验包**（`xt4-2.12-af-full-log-afc-stability-experimental`），在已有 SDK 人脸发布时抑制场景重捕。
 > - 尚未接入：A/C 分类表门槛调整；原厂菜单里的“开启增强对焦”运行时开关。
 
 ## 已实现能力
@@ -43,6 +44,10 @@
   - `ffboot.bin` SHA-256：`7487e14483e9828014a553ae3af390b7557a6856bc25fc48a92a6008d2dc3c39`
   - `ffinit.bin` SHA-256：`fe3e39dcce5ea4f0c6355b9017eb7335622a7771c3fe5c8d6fa8237fd35b9a9a`
   - ZIP SHA-256：`336995032abe3339211ab5315846f5ea6983db7c9881053aa0fa14307d213f77`
+- 当前 AFC 稳定实验包：`artifacts/xt4-2.12-af-full-log-afc-stability-experimental/` 及同名 `.zip`
+  - `ffboot.bin` SHA-256：`9a85f8b79f1fac24f73f6567344c6c05c02f95c16c0d1a8ebc7edefa7dc7a24f`
+  - `ffinit.bin` SHA-256：`4cc617c0857aa354af9e827b2f834985cd8e0a244cb3c830ad366e6ac64b179a`
+  - ZIP SHA-256：`8b190fd2ad61182e96ef1d043e36839ff2afd8fdba0619aace2027c45565d3b8`
 - 上一版全量 v1（真机已测）：`artifacts/xt4-2.12-af-full-log-experimental/`
 - 已移除：全量 v2（`xt4-2.12-af-full-log-v2-experimental`，真机卡死）。
 - 其他基线包：默认无日志版、旧日志版、眼模型 accept=7987/7000 测试包。
@@ -67,7 +72,7 @@ python3 tools/build_xt4_image.py --help
 
 ## 下一步
 
-1. 用修正后的安全版在真机上确认人脸识别不再卡死，并取回屏幕、真人各一份带时间戳的日志。
+1. 用 AFC 稳定实验包测试 AFC 半按快门 + 前后平移相机，确认缩放抽搐是否减少/消失；保留修正版安全包作为回退。
 2. 单独排查 v2 第四窗卡死：先加强制 flush/更细事件确认是否卡在 `try_fourth` 内部，再决定是否修复或移除第四窗。
 3. 接入 A/C 分类表门槛调整：先定位 X-T4 运行期分类表副本/地址；上游目前只有离线 Rust 模型 `--profile ac48`，不能直接使用 GFX 地址。
 4. 评估原厂菜单“开启增强对焦”开关：需要设置注册表、菜单资源、运行时旁路三层工作；[openfugaku-tools](https://github.com/openfugaku/openfugaku-tools) 的 X100V 65:24 研究可作为蓝本，其模拟器已经能用 X-T4 调试键名自动打开/导航原厂菜单，可用于后续菜单 UI 的截图验证；它仍不是现成开关。

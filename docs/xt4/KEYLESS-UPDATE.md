@@ -241,3 +241,8 @@ payload 大小、镜像 CRC32、位图大小、位图+payload CRC32）+ 页位�
 `35,076,264` 字节，候选区 `37,748,736` 字节，余量 `0x28C758`（约 2.55 MiB），
 输出 `PASS blob fits candidate capacity`。这只表示容量适配，不表示内存所有权
 已验证；没有写入相机 RAM。
+
+修复版 L2 payload 已通过 `python3 tools/test_keyless_diag_l2.py --elf
+/tmp/xt4-keyless/keyless_diag_l2.elf` 的 Unicorn 回归：模拟 socket 调用并检查
+1 个 XT4D 头和 5 个 1024 字节 L2 表发送（共 1280 字），无容器外访问，返回
+`0xB00700DD`。真机 L2 快照仍未采集（相机未恢复），不得据此写入候选暂存区。

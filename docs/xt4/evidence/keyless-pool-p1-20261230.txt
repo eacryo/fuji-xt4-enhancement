@@ -1,0 +1,32 @@
+X-T4 v2.12 memory-pool snapshot via direct Slot B diagnostic (2026-12-30)
+=========================================================================
+
+Read-only payload: firmware/experiments/keyless_diag_pool.c at 0x0452F000,
+generation 0x42500007, no commit, Slot A stayed active.  Server record:
+artifacts/xt4-wifi-logs/DIAG-20261230-110631.txt (XT4D, count 81).
+
+First 33 words after the header (mode + 0x53 bitmap + 0x52 bitmap):
+  mode at 0x0372D4E0  = 0x00000000
+  0x53 bitmap at 0x0372E9F4 (16 words) = all 0
+  0x52 bitmap at 0x0372E9B3 (16 words) = all 0
+
+The following 48 words are the beginning of the active resource table at
+0x037311D8.  Entry size is 0x24 bytes (9 words); the first entries decode as:
+  id/field0 0x0019FFFF, field1 0x03670001, addr 0x3FDCE000, size 0x00061000,
+  flags/field8 4
+  id/field0 0x0019FFFF, field1 0x03670002, addr 0x3FE2F000, size 0x00061000, ...
+  id/field0 0x0019FFFF, field1 0x03670003, addr 0x3FE90000, size 0x00061000, ...
+  id/field0 0x001AFFFF, field1 0x03670001, addr 0x09E54000, size 0x00180000, ...
+  id/field0 0x001AFFFF, field1 0x03670002, addr 0x09FD4000, size 0x00180000, ...
+  id/field0 0x001AFFFF, field1 0x03670003, starts an entry (partial snapshot)
+
+The table containing active allocations is therefore not empty even though the
+two captured occupancy bitmaps read zero.  This may mean that 0x53/0x52 are not
+allocated in this Tether/idle state, or that the captured bitmap addresses are
+not the complete allocator state for this mode; the snapshot does not prove a
+safe 36 MiB staging area.  Do not call the stock allocator or write these RAM
+addresses based on this snapshot.  The safe staging/free-block ownership
+question remains open.
+
+Server was restored to the official HOTSWAP.BIN and left DISARMED.
+No internal NOR/flash was modified.

@@ -297,7 +297,7 @@ class HotswapServer:
             magic, active_slot, last_crc, abi = struct.unpack("<IIII", raw)
             if magic == DIAG_MAGIC:
                 count = active_slot
-                if count > 64:
+                if count > 128:
                     return
                 body = recv_exact(conn, count * 4)
                 if body is None:

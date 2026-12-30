@@ -153,3 +153,20 @@ python3 tools/build_hotswap_probe_container.py \
 - 整包 base：`touch /tmp/xt4-hotswap.sdota` 下载并写 `ffboot.bin`/`ffinit.bin`，
   写完后必须关机，按 **Fn1 + 后拨轮**冷启动；这是当前已真机验证的整包更新方式。
 - 服务端默认 DISARMED；不修改内部 NOR/闪存。
+
+## P1 大内存池只读快照（2026-12-30）
+
+Codex 进一步定位到原厂拍摄资源管理器（`0x0219A798` 连续块搜索、
+`0x0372D4E0` 布局模式、`0x0372E9F4`/`0x0372E9B3` 占用位图、
+`0x037311D8` 活跃资源表）。通过 `keyless_diag_pool.c` / 直接 TCP 诊断读取：
+
+- 布局模式 `0x0372D4E0 = 0`；
+- `0x53` 和 `0x52` 两个 64 B 位图均为全 0；
+- 但活跃资源表并非空：如 `0x3FDCE000`/`0x3FE2F000`/`0x3FE90000`
+  （0x61000 字节）和 `0x09E54000`/`0x09FD4000`（0x180000 字节）。
+
+因此不能用“位图全 0”直接认定 36 MiB 连续块可安全独占；`0x53` 可能是
+6 MiB RAW 缓冲块资源，但在当前模式下的实际可用性仍需完整的原厂分配/冲突
+规则验证。构建：`OUT=/tmp/xt4-keyless sh tools/build_keyless_diag_pool.sh`。
+详见 `evidence/keyless-pool-p1-20261230.txt`。**没有调用原厂分配器，也没有
+用这些块做 RAM 重载。**

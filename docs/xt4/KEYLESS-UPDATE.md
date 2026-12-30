@@ -219,3 +219,9 @@ Codex 进一步定位到原厂拍摄资源管理器（`0x0219A798` 连续块搜�
 `HOTSWAP.L2.FIXED.DIAG.BIN`（generation 0x4250000b，header CRC 0x7b523102，
 SHA-256 ce13d08d...0a7aac）尚未在相机上执行。相机需先按拔电池/无 SD 开机/Fn1+
 后拨轮流程恢复；之后 L2 真机快照仍待采集。
+
+修复后的 L2 探针构建脚本为 `tools/build_keyless_diag_l2.sh`（输出
+`/tmp/xt4-keyless/keyless_diag_l2.bin`）。离线检查确认 ELF 只有 `.text`
+（`0x0452F000`，大小 `0x1BC`）会进入 Slot B 容器，不再引用旧 `.rodata`
+地址 `0x0453F198`；`.ARM.exidx` 不进容器。修复容器
+`HOTSWAP.L2.FIXED.DIAG.BIN` 仍需等相机恢复后采集 L2 快照。

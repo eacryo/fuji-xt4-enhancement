@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * X-T4 2.12 Phase 2a: SD-card 3D LUT loader with explicit card configuration.
+ * X-T4 2.12 menu-driven SD-card 3D LUT loader.
  *
  * Ported from kevin-hoomes/GFX100S-3000LUT payload/src/pro_card_load.c and the
  * streaming .cube parser in pro_hw_lut_rawconv.c (GPL-2.0-only).  The FAT/FS
@@ -20,25 +20,30 @@
  *   - per-task lookup route snapshot, stricter .cube syntax checks;
  *   - shared one-file gate with the SD logger (firmware/card_lock.h).
  *
- * Phase 2a scope:
- *   - no stock film simulation is changed unless A:\LUT.CFG enables a LUT;
- *   - A:\LUT.CFG selects FOLDER=LT1..LT64 and FILE=name.CUB, matching the
- *     GFX100S-3000LUT card layout (LTn folders, .CUB files).  The config is
- *     a temporary headless selector until the X-T4 menu UI exists;
+ * Menu scope:
+ *   - the fixed hotswap controller owns the CUSTOM 3D LUT / LUT FOLDER /
+ *     LUT FILE menu rows and publishes the selection in a shared block;
+ *   - OFF leaves every stock film simulation untouched.  DISPLAY ONLY routes
+ *     the custom LUT to the monitor lookup (view flag 1) and leaves the still
+ *     lookup on its stock table.  STILLS + DISPLAY routes both lookups to the
+ *     custom table.  No card file is read while the mode is OFF;
  *   - one low-priority ThreadX task reads the selected file sequentially in
  *     8 KiB pieces (one open, reads, one close);
  *   - a streaming integer .cube parser resamples into the 16x16x16 12-bit
  *     hardware table (4096 x 4 x u16 = 32 KiB);
  *   - the table is published atomically and exposed through the X-T4 3D LUT
  *     count/pointer hooks as one extra LUT id (stock_count) only when the
- *     configured file loaded successfully;
+ *     selected file loaded successfully and the menu generation did not move
+ *     while it was read;
  *   - the LUT id / bypass / enable call sites inside the stock X-T4 LUT
  *     lookup and enable functions are redirected to our wrappers only while
  *     the table is ready; before that every wrapper calls the stock code.
  *
- * The look applies to the stock LUT pipeline (live view and stills) only in
- * the explicit configured-custom mode.  Without LUT.CFG or with ENABLE=0 all
- * hooks pass through and standard film simulations keep their stock LUTs.
+ * The custom table applies to the stock LUT pipeline only in the explicit
+ * CUSTOM 3D LUT modes: DISPLAY ONLY routes it to the monitor lookup (view 1),
+ * STILLS + DISPLAY routes it to both monitor and still lookups.  With OFF, no
+ * selected file, or an unreadable file every hook passes through, so standard
+ * film simulations keep their stock LUTs.
  * The SDBoot base firmware is xt4-212-patcher based and remaps
  * LUT ids 2/3 for its added NOSTALGIC Neg. / REALA ACE film modes; those two
  * keep their own tables.
@@ -47,6 +52,7 @@
 #include <stddef.h>
 #include "module_meta.h"
 #include "card_lock.h"
+#include "lut_menu_shared.h"
 
 /* ------------------------------------------------------------------------- */
 /* X-T4 2.12 stock entry points (static-analysis candidates)                 */
@@ -84,7 +90,7 @@ enum {
     LUT_TASK_PRIORITY = 13u,
     LUT_ATTEMPTS = 30u,
     CARD_LOCK_WAIT_ITERATIONS = 1000u,
-    LUT_CONFIG_BYTES = 64u
+    LUT_POLL_TICKS = 20u
 };
 
 enum {
@@ -107,8 +113,9 @@ enum {
     LUT_ERR_CARD_LOST = -25,
     LUT_ERR_DEAD = -26,
     LUT_ERR_CLOSE = -27,
-    LUT_CFG_MISSING = -40,
-    LUT_CFG_DISABLED = -41
+    LUT_ERR_DISABLED = -41,
+    LUT_ERR_NO_FILE = -42,
+    LUT_ERR_BAD_NAME = -43
 };
 
 enum {
@@ -141,10 +148,16 @@ static volatile uint32_t g_lut_started __attribute__((section(".bss.guard")));
 static volatile uint32_t g_lut_ready __attribute__((section(".bss.guard")));
 static volatile uint32_t g_lut_dbg[DBG_MAX] __attribute__((section(".bss.guard")));
 
+/* The controller menu module owns this block through the fixed shared address.
+ * Reserve its exact bytes in our BSS segment; initialization skips it. */
+__attribute__((used, section(".lutshared")))
+LutMenuShared g_lut_shared_reserved;
+
 /* ------------------------------------------------------------------------- */
 /* Tiny freestanding helpers / cache maintenance                             */
 /* ------------------------------------------------------------------------- */
 #define FENCE() __asm__ volatile("dmb sy" ::: "memory")
+#define LX __attribute__((section(".text.lutextra")))
 
 static void mem_zero(void *dst, uint32_t len) {
     uint8_t *p = (uint8_t *)dst;
@@ -637,8 +650,8 @@ static uint8_t g_lut_piece[PIECE] __attribute__((aligned(64)));
 static uint8_t g_lut_stack[8192] __attribute__((aligned(16)));
 static CubeStream g_lut_cube;
 static char g_lut_path[64];
-static char g_lut_cfg_buf[LUT_CONFIG_BYTES] __attribute__((aligned(64)));
 static volatile uint32_t g_lut_fs_dead;
+static volatile uint32_t g_lut_active_mode;
 /* 4-byte placeholder that makes the ELF declare the shared card-lock word in
  * the guard segment (the builder then checks zero base bytes and overlap).
  * The lock itself is accessed by absolute address in card_lock.h. */
@@ -673,123 +686,43 @@ static int card_lock_acquire(void) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Phase 2a headless selector: A:\LUT.CFG                                    */
-/* One line: LT1\NAME.CUB ... LT64\NAME.CUB, or OFF / empty for stock LUTs.  */
+/* Menu-driven loading                                                       */
 /* ------------------------------------------------------------------------- */
-static int32_t lut_cfg_parse(void) {
-    char *p = g_lut_cfg_buf;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-    uint32_t n = 0u;
-    while (p[n] != '\0' && p[n] != '\r' && p[n] != '\n') n++;
-    while (n > 0u && (p[n - 1u] == ' ' || p[n - 1u] == '\t')) n--;
-    if (n == 0u) return LUT_CFG_DISABLED;
-    if (n == 3u && (p[0] | 0x20) == 'o' &&
-        (p[1] | 0x20) == 'f' && (p[2] | 0x20) == 'f')
-        return LUT_CFG_DISABLED;
-    if (n < 8u || p[0] != 'L' || p[1] != 'T' || p[2] < '1' || p[2] > '9')
-        return -1;
-    uint32_t flen;
-    if (p[3] == '\\') {
-        flen = 3u;
-    } else if (p[3] >= '0' && p[3] <= '9' && p[4] == '\\') {
-        uint32_t num = (uint32_t)(p[2] - '0') * 10u + (uint32_t)(p[3] - '0');
-        if (num > 64u) return -1;
-        flen = 4u;
-    } else {
-        return -1;
+/* Build A:\LTn\<file_name> from the published menu selection.  The scan task
+ * only publishes leaf names, but reject separators and invalid lengths again
+ * so a stale or corrupted shared block can never escape the LTn folder. */
+static int path_from_menu(volatile LutMenuShared *ms, uint32_t folder) {
+    char *p = g_lut_path;
+    *p++ = 'A'; *p++ = ':'; *p++ = '\\'; *p++ = 'L'; *p++ = 'T';
+    uint32_t n = folder + 1u;
+    if (n >= 10u) *p++ = (char)('0' + (n / 10u));
+    *p++ = (char)('0' + (n % 10u));
+    *p++ = '\\';
+    uint32_t len = 0u;
+    for (; len < 47u; ++len) {
+        char c = (char)ms->file_name[len];
+        if (c == '\0') break;
+        if ((unsigned char)c < 0x21u || (unsigned char)c > 0x7Eu) return 0;
+        if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' ||
+            c == '"' || c == '<' || c == '>' || c == '|') return 0;
+        *p++ = c;
     }
-    uint32_t fname = flen + 1u;
-    uint32_t fnlen = n - fname;
-    if (fnlen < 5u || fnlen > 47u || p[fname] == '.' ||
-        p[n - 4u] != '.' ||
-        (p[n - 3u] | 0x20) != 'c' ||
-        (p[n - 2u] | 0x20) != 'u' ||
-        (p[n - 1u] | 0x20) != 'b')
-        return -1;
-    for (uint32_t i = 0u; i < n; ++i) {
-        unsigned char c = (unsigned char)p[i];
-        if (c < 0x21u || c > 0x7Eu) return -1;
-        if (c == '/' || c == ':' || c == '*' || c == '?' || c == '"' ||
-            c == '<' || c == '>' || c == '|') return -1;
-        if (c == '.' && i + 1u < n && p[i + 1u] == '.') return -1;
-    }
-    uint32_t k = 0u;
-    g_lut_path[k++] = 'A'; g_lut_path[k++] = ':'; g_lut_path[k++] = '\\';
-    for (uint32_t i = 0u; i < n; ++i) g_lut_path[k++] = p[i];
-    g_lut_path[k] = '\0';
-    return 0;
+    if (len < 5u || len > 47u || ms->file_name[len] != '\0') return 0;
+    if (ms->file_name[0] == '.') return 0;
+    if ((ms->file_name[len - 4u] | 0x20) != '.' ||
+        (ms->file_name[len - 3u] | 0x20) != 'c' ||
+        (ms->file_name[len - 2u] | 0x20) != 'u' ||
+        (ms->file_name[len - 1u] | 0x20) != 'b') return 0;
+    *p = '\0';
+    return 1;
 }
 
-static int32_t lut_cfg_read(void) {
-    if (__atomic_load_n(&g_lut_fs_dead, __ATOMIC_ACQUIRE)) return LUT_ERR_DEAD;
-    if (!drive_ok('A')) return LUT_ERR_NO_DRIVE;
-    int lr = card_lock_acquire();
-    if (lr < 0) {
-        __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
-        return LUT_ERR_DEAD;
-    }
-    if (lr == 0) return LUT_ERR_LOCK;
-    uint32_t h = XT4_SYNC_OPEN("A:\\LUT.CFG", 0u);
-    if (h == 0u) {
-        gfx_card_lock_release();
-        return LUT_CFG_MISSING;
-    }
-    int n = -1;
-    if (drive_ok('A')) {
-        for (uint32_t i = 0u; i < LUT_CONFIG_BYTES; i++) g_lut_cfg_buf[i] = '\0';
-        dcache_clean_inv_range(g_lut_cfg_buf, LUT_CONFIG_BYTES);
-        n = XT4_SYNC_READ(h, LUT_CONFIG_BYTES - 1u, g_lut_cfg_buf);
-        if (n >= 0 && n < (int)(LUT_CONFIG_BYTES - 1u)) {
-            g_lut_cfg_buf[n] = '\0';
-            dcache_clean_inv_range(g_lut_cfg_buf, LUT_CONFIG_BYTES);
-        } else {
-            n = -1;
-        }
-    }
-    if (!drive_ok('A')) {
-        __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
-        gfx_card_lock_poison();
-        return LUT_ERR_CARD_LOST;
-    }
-    int closed = XT4_SYNC_CLOSE(h, 0u, 0u);
-    if (closed != 0) {
-        __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
-        gfx_card_lock_poison();
-        return LUT_ERR_CLOSE;
-    }
-    gfx_card_lock_release();
-    if (n < 0) return LUT_ERR_READ;
-    return n;
-}
-
-static int lut_cfg_boot(void) {
-    for (uint32_t attempt = 0u; attempt < LUT_ATTEMPTS; attempt++) {
-        int32_t n = lut_cfg_read();
-        if (n == LUT_ERR_NO_DRIVE || n == LUT_ERR_LOCK) {
-            sleep_ticks(100u);
-            continue;
-        }
-        if (n <= 0) {
-            __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)LUT_CFG_DISABLED,
-                             __ATOMIC_RELAXED);
-            return 0;
-        }
-        int32_t prc = lut_cfg_parse();
-        if (prc != 0) {
-            __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)prc, __ATOMIC_RELAXED);
-            return 0;
-        }
-        return 1;
-    }
-    __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)LUT_CFG_DISABLED,
-                     __ATOMIC_RELAXED);
-    return 0;
-}
-
-/* Reads A:\LUT.CUB with one open: open -> read (8 KiB pieces until EOF) ->
- * close.  Losing the drive/mount while a handle is open, any unanswered
- * request, or any failed close abandons the handle and poisons the shared lock
- * so neither we nor the logger open another file until reboot. */
+/* Reads the selected A:\LTn\name.CUB with one open: open -> read (8 KiB
+ * pieces until EOF) -> close.  Losing the drive/mount while a handle is open,
+ * any unanswered request, or any failed close abandons the handle and poisons
+ * the shared lock so neither we nor the logger open another file until reboot.
+ * The caller publishes g_lut_ready only after confirming the menu generation
+ * did not change while the file was loading. */
 static int32_t lut_load_once(void) {
     const char drive = 'A';
     uint32_t h = 0u, total = 0u;
@@ -860,26 +793,99 @@ static int32_t lut_load_once(void) {
     __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)rc, __ATOMIC_RELAXED);
     if (rc != CUBE_OK) return rc;
     __atomic_store_n(&g_lut_dbg[DBG_TABLE_PTR], (uint32_t)(uintptr_t)g_lut_table, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_lut_dbg[DBG_READY], 1u, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_lut_ready, 1u, __ATOMIC_RELEASE);
     return 0;
 }
 
-
+/* Low-priority watching task.  It never exits: the controller menu may switch
+ * OFF/display/stills or pick another folder/file at any time, and the shared
+ * generation word tells us when to disable or reload without a reboot. */
 static void lut_task(uint32_t unused) {
     (void)unused;
-    if (!lut_cfg_boot()) return;
-    for (uint32_t attempt = 0u; attempt < LUT_ATTEMPTS; attempt++) {
-        __atomic_store_n(&g_lut_dbg[DBG_ATTEMPTS], attempt + 1u, __ATOMIC_RELAXED);
-        int32_t rc = lut_load_once();
-        if (rc == 0) return;
-        if (__atomic_load_n(&g_lut_fs_dead, __ATOMIC_ACQUIRE)) return;
-        /* Deterministic format/size errors will not change by rereading the
-         * same file; only transient drive/open/read/lock failures retry. */
-        if (!(rc == LUT_ERR_NO_DRIVE || rc == LUT_ERR_LOCK ||
-              rc == LUT_ERR_OPEN || rc == LUT_ERR_READ))
-            return;
-        sleep_ticks(100u);
+    volatile LutMenuShared *ms =
+        (volatile LutMenuShared *)(uintptr_t)XT4_LUT_MENU_SHARED_ADDR;
+    uint32_t loaded_generation = 0u;
+    int loaded = 0;
+    for (;;) {
+        dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+        uint32_t magic = ms->magic;
+        uint32_t generation = ms->generation;
+        uint32_t mode = ms->mode;
+        uint32_t folder = ms->folder;
+        uint32_t count = ms->file_count;
+        if (magic != XT4_LUT_MENU_MAGIC ||
+            (mode != XT4_LUT_MODE_DISPLAY_ONLY &&
+             mode != XT4_LUT_MODE_STILLS_DISPLAY)) {
+            __atomic_store_n(&g_lut_ready, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_lut_dbg[DBG_READY], 0u, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_lut_active_mode, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)LUT_ERR_DISABLED,
+                             __ATOMIC_RELAXED);
+            loaded = 0;
+            sleep_ticks(LUT_POLL_TICKS);
+            continue;
+        }
+        if (count == 0u || folder >= XT4_LUT_MAX_FOLDERS) {
+            __atomic_store_n(&g_lut_ready, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_lut_dbg[DBG_READY], 0u, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_lut_active_mode, mode, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)LUT_ERR_NO_FILE,
+                             __ATOMIC_RELAXED);
+            loaded = 0;
+            sleep_ticks(LUT_POLL_TICKS);
+            continue;
+        }
+        if (loaded && loaded_generation == generation) {
+            /* Mode changes are observed every poll and do not bump the file
+             * generation, so switch the routing without re-reading the file. */
+            if (__atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE))
+                __atomic_store_n(&g_lut_active_mode, mode, __ATOMIC_RELEASE);
+            sleep_ticks(LUT_POLL_TICKS);
+            continue;
+        }
+        __atomic_store_n(&g_lut_ready, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_lut_dbg[DBG_READY], 0u, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_lut_active_mode, mode, __ATOMIC_RELEASE);
+        loaded_generation = generation;
+        loaded = 1;
+        if (!path_from_menu(ms, folder)) {
+            __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)LUT_ERR_BAD_NAME,
+                             __ATOMIC_RELAXED);
+            sleep_ticks(LUT_POLL_TICKS);
+            continue;
+        }
+        int ok = 0;
+        for (uint32_t attempt = 0u; attempt < LUT_ATTEMPTS; attempt++) {
+            __atomic_store_n(&g_lut_dbg[DBG_ATTEMPTS], attempt + 1u, __ATOMIC_RELAXED);
+            int32_t rc = lut_load_once();
+            if (rc == 0) { ok = 1; break; }
+            if (__atomic_load_n(&g_lut_fs_dead, __ATOMIC_ACQUIRE)) break;
+            /* Deterministic format/size errors will not change by rereading the
+             * same file; only transient drive/open/read/lock failures retry. */
+            if (!(rc == LUT_ERR_NO_DRIVE || rc == LUT_ERR_LOCK ||
+                  rc == LUT_ERR_OPEN || rc == LUT_ERR_READ)) break;
+            dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+            if (ms->generation != generation || ms->mode != mode) break;
+            sleep_ticks(100u);
+        }
+        if (ok) {
+            /* Publish only if the selected file did not move while reading.
+             * A mode-only change (which does not bump generation) is picked up
+             * here as the current routing mode. */
+            dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+            uint32_t current_mode = ms->mode;
+            if (ms->magic == XT4_LUT_MENU_MAGIC &&
+                ms->generation == generation &&
+                ms->folder == folder && ms->file_count != 0u &&
+                (current_mode == XT4_LUT_MODE_DISPLAY_ONLY ||
+                 current_mode == XT4_LUT_MODE_STILLS_DISPLAY)) {
+                __atomic_store_n(&g_lut_active_mode, current_mode, __ATOMIC_RELEASE);
+                __atomic_store_n(&g_lut_dbg[DBG_READY], 1u, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_lut_ready, 1u, __ATOMIC_RELEASE);
+            } else {
+                loaded = 0;  /* selection changed during the load: redo it */
+            }
+        }
+        sleep_ticks(LUT_POLL_TICKS);
     }
 }
 
@@ -894,7 +900,15 @@ static int lut_ensure_started(void) {
         __atomic_store_n(&g_lut_start_lock, 0u, __ATOMIC_RELEASE);
         return 1;
     }
-    for (volatile uint8_t *p = __lut_bss_start; p < __lut_bss_end; ++p) *p = 0u;
+    {
+        volatile uint8_t *p = __lut_bss_start;
+        while (p < __lut_bss_end) {
+            if ((uintptr_t)p == (uintptr_t)XT4_LUT_MENU_SHARED_ADDR)
+                p += sizeof(LutMenuShared);
+            else
+                *p++ = 0u;
+        }
+    }
     uint32_t task[6];
     for (int i = 0; i < 6; i++) task[i] = 0u;
     task[0] = 2u; task[1] = 0u; task[2] = (uint32_t)(uintptr_t)lut_task;
@@ -913,12 +927,12 @@ static int lut_ensure_started(void) {
 /* ------------------------------------------------------------------------- */
 /* The extra LUT id is advertised only once the table is ready: before that
  * get_count and the param wrapper return the stock values, so stock's
- * out-of-range id clamp is unchanged.  Each hook is stateless, so a ready
- * transition between two calls cannot mix
- * routes: the param wrapper only returns the custom id when the stock bypass
- * helper (called with the same ctx) says "direct LUT copy", and ready can only
- * go 0 -> 1, so all later hooks in that lookup see the table. */
-uint32_t gfx_lut_get_count(void) {
+ * out-of-range id clamp is unchanged.  Lookup view 0 is the still path and
+ * view 1 is the monitor path.  In DISPLAY ONLY mode only the monitor lookup
+ * receives the custom id; in STILLS + DISPLAY both do.  The table is only
+ * published after the menu generation is confirmed unchanged, and any menu
+ * change clears ready before the next file is parsed. */
+LX uint32_t gfx_lut_get_count(void) {
     uint32_t n = XT4_LUT_GET_COUNT();
     if (lut_ensure_started())
         __atomic_fetch_add(&g_lut_dbg[DBG_HITS_COUNT], 1u, __ATOMIC_RELAXED);
@@ -927,7 +941,7 @@ uint32_t gfx_lut_get_count(void) {
     return __atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE) ? n + 1u : n;
 }
 
-uint32_t gfx_lut_get_ptr(void **out, uint32_t id) {
+LX uint32_t gfx_lut_get_ptr(void **out, uint32_t id) {
     uint32_t n = XT4_LUT_GET_COUNT();
     if (out && lut_ensure_started()) {
         __atomic_fetch_add(&g_lut_dbg[DBG_HITS_PTR], 1u, __ATOMIC_RELAXED);
@@ -940,10 +954,11 @@ uint32_t gfx_lut_get_ptr(void **out, uint32_t id) {
     return XT4_LUT_GET_PTR(out, id);
 }
 
-/* Called through the 0x0208AD10 BL site where r4 is the stock lookup's ctx.
- * Keep r1=ctx across the C call (AAPCS) and return the stock param result or
- * our custom id. */
-__attribute__((naked)) uint32_t gfx_lut_param(void) {
+/* Called through the 0x0208AD10 BL site where r4 is the stock lookup's ctx
+ * and r2 still holds the lookup view flag (0 = still, 1 = monitor).  Keep
+ * r1=ctx and pass r2 through as the third C argument; return the stock param
+ * result or our custom id. */
+__attribute__((naked, section(".text.lutextra"))) uint32_t gfx_lut_param(void) {
     __asm__ volatile(
         "mov r1, r4\n\t"
         "push {r4, lr}\n\t"
@@ -952,24 +967,30 @@ __attribute__((naked)) uint32_t gfx_lut_param(void) {
     );
 }
 
-uint32_t gfx_lut_param_impl(uint32_t param, const void *ctx) {
+LX uint32_t gfx_lut_param_impl(uint32_t param, const void *ctx, uint32_t view) {
     uint32_t stock = XT4_PARAM_GET(param);
     if (param == XT4_LUT_PARAM_ID && ctx && lut_ensure_started()) {
         __atomic_fetch_add(&g_lut_dbg[DBG_HITS_PARAM], 1u, __ATOMIC_RELAXED);
+        uint32_t mode = __atomic_load_n(&g_lut_active_mode, __ATOMIC_ACQUIRE);
         if (__atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE) &&
-            XT4_LUT_HELPER(ctx) == 0)
+            XT4_LUT_HELPER(ctx) == 0 &&
+            (mode == XT4_LUT_MODE_STILLS_DISPLAY ||
+             (mode == XT4_LUT_MODE_DISPLAY_ONLY && view != 0u)))
             return XT4_LUT_GET_COUNT();
     }
     return stock;
 }
 
-uint32_t gfx_lut_enabled(const void *ctx, uint32_t is_liveview) {
+LX uint32_t gfx_lut_enabled(const void *ctx, uint32_t is_liveview) {
     uint32_t stock = ((uint32_t (*)(const void *, uint32_t))0x0208B288u)(ctx, is_liveview);
     if (lut_ensure_started()) {
         __atomic_fetch_add(&g_lut_dbg[DBG_HITS_ENABLE], 1u, __ATOMIC_RELAXED);
         if (stock) return stock;  /* never turn a stock "enabled" result into 0 */
+        uint32_t mode = __atomic_load_n(&g_lut_active_mode, __ATOMIC_ACQUIRE);
         if (ctx && __atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE) &&
-            ((const uint8_t *)ctx)[0x148] != 7u && XT4_LUT_HELPER(ctx) == 0)
+            ((const uint8_t *)ctx)[0x148] != 7u && XT4_LUT_HELPER(ctx) == 0 &&
+            (mode == XT4_LUT_MODE_STILLS_DISPLAY ||
+             (mode == XT4_LUT_MODE_DISPLAY_ONLY && is_liveview != 0u)))
             return 1u;            /* only the direct-LUT-copy modes get forced on */
     }
     return stock;

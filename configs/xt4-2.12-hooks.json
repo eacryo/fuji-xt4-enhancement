@@ -212,7 +212,7 @@
       "xt4_site": "0x0208AD10",
       "target": "gfx_lut_param",
       "stock_bytes": "0f63c7eb",
-      "note": "X-T4-only: stock param 0x1FC1B read inside the LUT lookup (r4 holds ctx). Returns stock_count only when ready && original helper(ctx) == 0; otherwise the stock param value."
+      "note": "X-T4-only: stock param 0x1FC1B read inside the LUT lookup (r4 holds ctx, r2 carries the lookup view: 0 still, 1 monitor). Returns stock_count when ready && helper(ctx)==0 && (STILLS+DISPLAY or (DISPLAY ONLY && view!=0)); otherwise the stock param value."
     },
     {
       "name": "lut_enabled_monitor",
@@ -220,7 +220,7 @@
       "xt4_site": "0x0208A980",
       "target": "gfx_lut_enabled",
       "stock_bytes": "400200eb",
-      "note": "X-T4-only: stock LUT enable 0x0208B288 call in the stock wrapper. Calls stock enable first; overrides 0->1 only when ready && ctx[0x148] != 7 && original helper(ctx) == 0."
+      "note": "X-T4-only: stock LUT enable 0x0208B288 call in the stock wrapper (r1=1 monitor). Calls stock enable first; overrides 0->1 only when ready && ctx[0x148]!=7 && helper(ctx)==0 && (STILLS+DISPLAY or DISPLAY ONLY)."
     },
     {
       "name": "lut_enabled_photo",
@@ -228,7 +228,7 @@
       "xt4_site": "0x0208B3DC",
       "target": "gfx_lut_enabled",
       "stock_bytes": "a9ffffeb",
-      "note": "X-T4-only: stock LUT enable 0x0208B288 call in the stock wrapper. Calls stock enable first; overrides 0->1 only when ready && ctx[0x148] != 7 && original helper(ctx) == 0."
+      "note": "X-T4-only: stock LUT enable 0x0208B288 call in the stock wrapper (r1=0 still). Calls stock enable first; overrides 0->1 only when ready && ctx[0x148]!=7 && helper(ctx)==0 && STILLS+DISPLAY."
     }
   ],
   "fixed_patches": [

@@ -1,31 +1,41 @@
-# X-T4 机内 LUT 菜单原型（仅模拟器）
+# X-T4 机内 LUT 菜单与实时装载
 
-> 状态（2026-12-30）：**已在 FujiMod X-T4 2.12 application-start 模拟器中跑通**
-> 菜单显示和选择状态机；**已用读卡器写入当前 SD 卡（含后续 SD_OTA 硬化），
-> 但尚未在真机冷启动验证**。原厂没有 LUT 菜单；这三行是新增的。
+> 状态（2026-12-30）：**已从占位菜单原型推进到可用联动版，并在 FujiMod X-T4
+> 2.12 application-start 模拟器中验证**：
+> `LUT FILE` 真实枚举卡上 `A:\LTn\*.CUB`；菜单状态通过共享 RAM 驱动
+> `native_lut.c` 实时加载/卸载，无需重启；`DISPLAY ONLY` 与
+> `STILLS + DISPLAY` 的取景/静帧路由已在模拟器中区分。
+> **尚未在真机冷启动验证；当前卡上的镜像仍是旧的菜单原型，待部署本版。**
+> 原厂没有 LUT 菜单；这三行是新增的。默认模式保持 **OFF**，不覆盖原厂胶片模拟。
 
-## 已实现
+## 1. 菜单与状态
 
 在 stock IMAGE QUALITY 菜单（`MenuTable @ 0x01516FA0`，23 行）中，
-在 FILM SIMULATION 之后插入三行：
+在 `FILM SIMULATION` 之后插入三行：
 
 ```text
 CUSTOM 3D LUT   OFF / DISPLAY ONLY / STILLS + DISPLAY
 LUT FOLDER      LT1 .. LT64
-LUT FILE        BW.CUB / PORTRA.CUB / CINE1.CUB   (原型占位列表)
+LUT FILE        当前文件夹内按名字排序的真实 .CUB 列表（最多 64 个）
 ```
 
-菜单渲染、打开选项列表、下移选择和提交状态都已在模拟器中验证。三行对应的
-父菜单 item value 为 `0x1E0/0x1E1/0x1E2`，子菜单 display-group 为
-`0x7D9/0x7DA/0x7DB`。
+语义：
 
-截图（本地忽略产物）：
+| CUSTOM 3D LUT | 取景/显示 LUT（lookup view 1） | 静帧照片 LUT（lookup view 0） |
+|---|---|---|
+| `OFF` | 原厂 | 原厂 |
+| `DISPLAY ONLY` | 自定义 LUT | 原厂（自定义 LUT 不进入静帧路径） |
+| `STILLS + DISPLAY` | 自定义 LUT | 自定义 LUT |
 
-- `artifacts/xt4-lut-menu-emulator-20261230/custom-3d-lut.png`
-- `artifacts/xt4-lut-menu-emulator-20261230/lut-folder.png`
-- `artifacts/xt4-lut-menu-emulator-20261230/lut-file.png`
+与 [GFX100S-3000LUT](https://github.com/kevin-hoomes/GFX100S-3000LUT) 一致，
+`DISPLAY ONLY` 只影响取景/显示，`STILLS + DISPLAY` 同时应用于静帧输出。
+本仓库按用户偏好把启动默认值设为 `OFF`（参考项目默认是
+`STILLS + DISPLAY`），因此不选模式时原厂胶片模拟不变。
 
-## 关键地址与机制
+三行父菜单 item value 为 `0x1E0/0x1E1/0x1E2`，子菜单 display-group 为
+`0x7D9/0x7DA/0x7DB`。菜单工具栏/滚动和 `BACK` 退出均由 stock 菜单引擎处理。
+
+## 2. 关键地址与布局
 
 | 用途 | X-T4 地址 |
 |---|---:|
@@ -35,59 +45,160 @@ LUT FILE        BW.CUB / PORTRA.CUB / CINE1.CUB   (原型占位列表)
 | menu_get 入口 | `0x0205DB58` |
 | menu_gate 入口 | `0x0205BE4C` |
 | menu_commit 入口 | `0x020517FC` |
+| 共享菜单状态 `LutMenuShared` | `0x0450FF00`（88 B） |
+| 控制器 BSS | `0x044E0000..0x044E6C48`（< `0x7000`） |
+| 控制器 `.text` | `0x0089C008..`（当前 `0x2D3C`，槽上限 `0x3FF8`） |
+| 菜单初始化/属性表附加段 | `0x00898480`（`0x84E`，`0x898480..0x899000` 间隙） |
+| 菜单扫描任务附加段 | `0x008995A0`（`0x744`，`0x899588..0x89A000` 间隙） |
+| 菜单 hook/入口附加段 | `0x0089B830`（`0x638`，`0x89B830..0x89C000` 间隙） |
+| LUT 主代码 | `0x00896000..0x00897AFB`（`0x1AFB`，槽上限 `0x1F58`） |
+| LUT hook 附加段 | `0x0089A940..0x0089ABEC`（`0x2AC`，`0x89A940..0x89B000` 间隙） |
+| LUT BSS | `0x04500000..0x0450FF58`（数据结束 `0x0450C148`，共享块 `0x0450FF00..0x0450FF58`） |
 
-- `firmware/native_lut_menu.c` 链接进固定的 hotswap 控制器模块
-  （`0x0089C008`，代码槽 `0x3FF8`），不是 A/B 热换模块。
-- `configs/xt4-2.12-hooks.json` 新增 `entry_hooks`：在四个菜单引擎函数入口写入
-  `ldr pc,[pc,#-4]` + 目标地址。naked wrapper 保护调用者寄存器，调用 C hook；
-  若 hook 返回未处理，则重放被覆盖的两个 stock prologue 指令并跳到入口 +8。
-- menu_pred 返回 0=可用 / 1=灰 / 3=隐藏；menu_get 返回当前选项；menu_gate 对
-  父容器行返回 0 让 stock 打开子菜单，对叶子行 mode=1 返回 1；menu_commit 保存
-  状态并返回 1。
-- Stock IMAGE QUALITY 表位于 ffboot 中，**在模拟器中直接写它的表头会在写完后
-  停住**（初始化调试停在 stage 7）。因此改为在构建镜像时由
-  `symbol_patches` 把 `MenuTable.entries/props48` 指向 hotswap 控制器 BSS 中的
-  新数组；运行时只填充 BSS，不再写 stock 表头。新增的 `entry_hooks` /
-  `symbol_patches` 支持已加入 `tools/build_xt4_image.py`；对象符号现在也由
-  `load_symbols_bytes()` 读取。
-- 状态位于控制器 BSS：`g_lut_menu_mode`、`g_lut_menu_folder`、
-  `g_lut_menu_file`；`g_lut_menu_dbg` 记录 hook/初始化计数。控制器 BSS 仍以
-  `g_hs @ 0x044E0000` 开头，当前占用小于 `0x6000` 限制。
+- 菜单三个附加代码段由 `configs/xt4-2.12-hotswap.ld` 的独立 `PHDRS`
+  固定放置；字符串放在同一段的 `.rodata.lutmenu`。主 `.text` 仍从
+  `0x0089C008` 开始，不会把中间的空隙写成零而覆盖 AF/眼模块。
+- 菜单 BSS 扩展为 `g_iq_entries[27]`、`g_iq_props[27]`、模式/文件夹/文件
+  子表、`g_file_labels[64][48]`、文件条目/props 和 192 B 对齐的 find
+  目录项缓冲。控制器链接脚本的 BSS 断言已从 `0x6000` 提到 `0x7000`。
+- `configs/xt4-2.12-hooks.json` 的 `entry_hooks` 在四个菜单引擎函数入口写入
+  `ldr pc,[pc,#-4]` + 目标地址；naked wrapper 调 C hook，未处理时重放被覆盖的
+  两个 stock prologue 指令并跳到入口 +8。
+- IQ 表在 ffboot 中，运行时直接写表头会卡在初始化 stage 7；仍由
+  `symbol_patches` 把 `MenuTable.entries/props48` 指向控制器 BSS 数组
+  （`g_iq_entries` / `g_iq_props`）。
+- `native_lut.c` 的 hook 入口因主 LUT 代码槽紧张，移到
+  `0x0089A940` 的 `.text.lutextra`；主 LUT `.text` 保持不超过 `0x1F58`。
+  LUT `.bss` 的 `.zerobss` 元数据仍覆盖完整 `0x04500000..0x0450FF58`，
+  `lut_ensure_started()` 清零时跳过共享块，避免把菜单状态清掉。
 
-## 模拟器验证结果
+## 3. 共享状态与目录扫描
 
-新增 `tools/test_lut_menu_emulator.py`。用固定动作从 IMAGE SIZE 开始分别下移
-四/五/六行，打开对应列表，下移到第二个选项并确认：
+`firmware/lut_menu_shared.h` 定义两端共享的 88 B 结构（固定地址
+`0x0450FF00`）：
 
-| 场景 | 最终菜单状态 (mode, folder, file) | 结果 |
-|---|---|---|
-| CUSTOM 3D LUT → DISPLAY ONLY | (1, 0, 0) | PASS |
-| LUT FOLDER → LT2 | (0, 1, 0) | PASS |
-| LUT FILE → PORTRA.CUB（占位） | (0, 0, 1) | PASS |
-
-每次运行都检查了初始化完成（`dbg[0]=1`, `dbg[9]=9`）、自定义 pred/get/gate/
-commit 命中，以及截图生成。最新输出：
-
-```text
-LUT menu emulator test OK (mode/folder/file)
+```c
+typedef struct {
+    uint32_t magic;         /* 'LUM1' = 0x314D554C */
+    uint32_t mode;          /* 0 OFF, 1 DISPLAY ONLY, 2 STILLS + DISPLAY */
+    uint32_t folder;        /* 0 = LT1 ... 63 = LT64 */
+    uint32_t file;          /* index into scanned list */
+    uint32_t file_count;    /* scanned .CUB count, max 64 */
+    uint32_t generation;    /* bumped on selection/scan change */
+    uint32_t scan_pending;  /* controller task must rescan folder */
+    uint32_t reserved;
+    char folder_name[8];    /* "LT1".."LT64" */
+    char file_name[48];     /* selected leaf name */
+} LutMenuShared;
 ```
 
-同时回归：
+- 菜单 hook 写共享块后做 D-Cache clean+invalidate；LUT 轮询任务读前
+  clean+invalidate。菜单 `get/pred/gate` 只在对自定义组取值时同步缓存，
+  避免在 stock 菜单每秒数千次普通行查询上做不必要的缓存维护。
+- `hs_task` 每轮调用 `gfx_lut_menu_task()`：若 `scan_pending` 置位，用
+  `A:\LTn` + `*.CUB` 调 X-T4 async FileX：
+  - `find_first(0x0127A384)`
+  - `find_next(0x0127A3E0)`
+  - 回调写完成标志，任务以有限 1 ms 睡眠等待（最多 2000 轮），超时则
+    poison 共享 `card_lock`。
+- 扫描最多看 128 个目录项，跳过 `entry[0x30] & 0x10` 的目录、
+  非 `.CUB` 后缀、以 `._` 开头的 AppleDouble、重复名（大小写不敏感），
+  按名字排序后保留最多 64 个；结果填入 `LUT FILE` 子表与共享块。
+- 切换 `LUT FOLDER` 会清空旧文件列表、置 `scan_pending` 并递增
+  `generation`；切换 `LUT FILE` 也递增 `generation`。`CUSTOM 3D LUT` 模式变化
+  不递增 `generation`：LUT 任务每次轮询直接读 `mode` 更新取景/静帧路由，所以
+  在 `OFF → DISPLAY ONLY → STILLS + DISPLAY` 间滚动不会重复读取同一个文件。
+- LUT 模块的常驻任务轮询共享块：`OFF` / 无文件 / 文件名非法时把
+  `g_lut_ready=0`，旧表不再进入路由；模式/文件夹/文件变化时立即清 ready，
+  按 `A:\LTn\<file>` 重新打开、读取、解析，确认加载期间 `generation` 未变后
+  才发布 `g_lut_ready=1`；加载中若菜单变化就丢弃本次结果并重载。
+- `LUT.CFG` **不再读取**。卡上的旧 `LUT.CFG` 可以保留，不影响本版。
 
-- `tools/verify_xt4_hooks.py ... --lut-elf ...`：PASS（10 trampoline hooks,
-  16 direct BL hooks, 1 fixed patch；entry/symbol hooks 在无 hotswap ELF 的
-  自测中按设计跳过）
-- `tools/test_lut_emulator.py` 在新镜像上：PASS（LUT.CFG 路径未回退）
-- 新镜像：`ffboot` SHA-256 `e14ae2a8…b9dff`，`ffinit` `07771738…7b827`
+## 4. 模式路由的实现
 
-## 仍未完成（重要）
+X-T4 的 stock LUT lookup 入口有两个包装函数：`0x208a960` 以 `r2=1` 调用
+lookup（取景/监视），`0x208b274` 以 `r2=0` 调用 lookup（静帧）。在 lookup
+内部调用 `param 0x1FC1B` 的钩子处（`0x0208AD10`），`r4` 是 ctx、`r2` 仍是
+该 view 标志。
 
-1. **LUT FILE 还是静态占位列表**，尚未枚举 `A:\LTn` 目录；需要接入 X-T4 的
-   find_first/find_next 或同步目录接口，填充真实文件名。
-2. **菜单状态还未接到 LUT 装载器**：当前选择和保存只改变控制器 BSS 状态；
-   `native_lut.c` 仍只读 `A:\LUT.CFG`。下一步要建立共享状态块，让
-   `OFF / DISPLAY ONLY / STILLS + DISPLAY` 真正控制 LUT 装载和显示范围，
-   并让 FOLDER/FILE 选择改变加载路径。
-3. **真机未验证**：此页只是模拟器证明。完成文件列表和装载联动后，先在模拟器
-   回归，再由操作员插卡冷启动验证。当前卡上已写入本原型镜像（`LUT.CFG=OFF`），
-   仅用于验证菜单界面，不要当作完整 LUT 功能使用。
+- `gfx_lut_param_impl(param, ctx, view)`：只有 `ready && helper(ctx)==0` 且
+  `mode==2`（STILLS+DISPLAY）或 `mode==1 && view!=0`（DISPLAY ONLY 的取景）
+  时返回附加 LUT id（`stock_count`），否则返回 stock param。这样
+  `DISPLAY ONLY` 的静帧 lookup 使用原厂 id/表。
+- `gfx_lut_enabled(ctx, is_liveview)`：两个 stock 调用点分别传
+  `is_liveview=1`（监视）和 `0`（静帧）。先调用 stock enable，若 stock 已
+  返回非零则保留；仅当 stock 为 0、表 ready、`ctx[0x148]!=7`、
+  `helper(ctx)==0` 且模式允许该 view 时才强制返回 1。
+- `gfx_lut_get_count/get_ptr`：表 ready 时向 stock 多提供一个 id
+  （`stock_count`）；该 id 的指针为 32 KiB `g_lut_table`。是否选到该 id
+  由上面的 param 逻辑按 view/模式决定。
+- 模拟器 OFF 基线（只按 S1/S2 拍照）表明 view 0 与 view 1 目标缓冲均为零，
+  `HITS_PARAM/COUNT/PTR/CUSTOM=0`；`DISPLAY ONLY` 只让 view 1 匹配自定义表、
+  view 0 保持 OFF 基线（零）；`STILLS + DISPLAY` 让 view 0 和 view 1 都匹配
+  自定义表。验证过程见 [模拟器证据](evidence/sd-lut-menu-live-emulator-20261230.txt)。
+
+## 5. 模拟器验证
+
+```sh
+/tmp/xt4-venv/bin/python tools/test_lut_menu_emulator.py \
+  --ffboot /tmp/xt4-hs-image-menu-v5/ffboot.bin \
+  --hotswap-elf /tmp/xt4-hs-build-menu-v5/hotswap.elf \
+  --lut-elf /tmp/xt4-hs-build-menu-v5/lut.elf \
+  --work /tmp/xt4-lut-menu-v5-test --wall-seconds 500
+```
+
+`test_lut_menu_emulator.py` 使用虚拟卡：
+
+```text
+LT1/BW.CUB             真实 33³ BW LUT（970,388 B）
+LT1/PORTRA.CUB         生成的 16³ warm 图案（与 BW 不同）
+LT1/README.TXT         非 .CUB，必须跳过
+LT1/HIDE.CUB/...       *.CUB 命中但是目录，必须跳过
+LT2/CINE1.CUB          生成 16³ identity
+LT2/PORTRA.CUB         生成 16³ warm（红/蓝缩放不同）
+```
+
+三个场景（FujiMod X-T4 2.12 application-start，28–30 guest 秒）：
+
+| 场景 | 动作 | 共享状态/结果 |
+|---|---|---|
+| stills | 选 STILLS+DISPLAY，退出菜单，S1/S2 拍照 | `mode=2,folder=0,file=0,count=2,file_name=BW.CUB`；`READY=1`；view 0/1 都等于自定义表 |
+| display | 选 DISPLAY ONLY，退出菜单，S1/S2 拍照 | `mode=1,...,file_name=BW.CUB`；`READY=1`；view 1 等于自定义表，view 0 保持 OFF 零基线 |
+| folder_file | 选 STILLS+DISPLAY → LUT FOLDER=LT2 → LUT FILE=PORTRA.CUB | 重新扫描后 `folder=1,folder_name=LT2,file=1,file_count=2,file_name=PORTRA.CUB`；最终表逐节点匹配 LT2/PORTRA 的 warm 图案（不是 LT1 或 BW） |
+
+此外 `test_lut_emulator.py` 从旧的 `LUT.CFG` 路径改为通过同一菜单选择
+`STILLS + DISPLAY`，并回归：
+
+- 默认 17³ warm / 真实 33³ `BW.CUB`（970,388 B，1846 个灰阶值，view 1 匹配）；
+- 科学计数法 16³ identity；
+- 非法尺寸 `LUT_3D_SIZE 10`（错误 -2，不发布，只读一次）；
+- 语法错误 `LUT_3D_SIZE 16abc`（错误 -3，不发布，只读一次）；
+- 空 LT1、旧根目录 `LUT.CUB`（均 `PARSE_RC=-42`，不发布）；
+- 模式保持 OFF（`PARSE_RC=-41`，不加载）。
+
+其他回归在同一镜像通过：`verify_xt4_hooks.py`（10 trampoline + 16 direct BL +
+1 fixed patch）、`test_hotswap_sdota.py`、`test_hotswap_emulator.py`（Slot B 提交）。
+
+最新镜像（构建产物，尚未写入当前卡）：
+
+```text
+ffboot.bin  SHA-256 5b5324e0910d615f5d0ad9f77b78821e3ccc0e4e23055858361b822082b28fe8
+ffinit.bin  SHA-256 3f2c2bbe88bd0e730470ace2ad7bac06c25a6a0d02bb479dbf0413f767ea74fb
+HOTSWAP.BIN SHA-256 b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+```
+
+## 6. 仍需真机验证 / 已知限制
+
+1. **真机冷启动**：用 **Fn1 + 后拨轮**加载本版，确认 IMAGE QUALITY 中三行
+   正常、`LUT FILE` 显示卡上真实文件名、选择后无需重启即生效。
+2. **真实画面与拍摄**：分别测试 `OFF`、`DISPLAY ONLY`、`STILLS + DISPLAY`，
+   确认 `DISPLAY ONLY` 只改变取景/显示、静帧照片保持原厂；测试 LT1/LT2 切换、
+   文件排序、≤64 个文件、无卡/空文件夹、卡移除后的安全降级。
+3. 启动默认固定为 `OFF / LT1 / 排序后第一个文件`；菜单选择保存在 RAM，
+   重启/冷启动后不持久化。若以后需要保存选择，需要另行实现卡上配置持久化。
+4. 扫描只查 `A:` 卡；每次文件夹最多 64 个 `.CUB`，目录项最多遍历 128 个。
+   只在 `hs_task` 中扫描（网络轮询期间不抢占），不会在菜单 hook 里阻塞。
+5. 共享块位于 LUT 模块 BSS 保留区 `0x0450FF00`，与控制器 BSS 分离；若未来
+   改变两端布局，必须同步更新 `lut_menu_shared.h`、两个链接脚本和断言。
+6. 远程 SD_OTA 卡损坏事故的加固已在线路中，但本版仍未在真机上重试远程整包
+   写卡；部署优先使用读卡器或谨慎的单次远程尝试并保留卡备份。

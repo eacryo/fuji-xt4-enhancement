@@ -48,3 +48,7 @@ Not yet implemented:
   - real directory enumeration for LUT FILE (currently static placeholder list)
   - menu state consumption by native_lut.c (OFF/DISPLAY/STILLS control and reload)
   - any hardware validation (camera left off; image not written to card)
+
+Superseded (2026-12-30 later): this file records the earlier placeholder-list /
+controller-BSS prototype.  The current real directory scan, mode routing and
+live loader reload evidence is in sd-lut-menu-live-emulator-20261230.txt.

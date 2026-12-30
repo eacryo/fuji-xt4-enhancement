@@ -102,6 +102,10 @@ OFF
 
 证据汇总见 `evidence/sd-lut-phase2a-emulator-20261230.txt`。
 
+> 后续状态（2026-12-30）：本文记录 Phase 2a 的 `LUT.CFG` 选择方案，作为历史实现保留。
+> 机内菜单已经接入真实目录扫描和共享状态实时装载，`LUT.CFG` 不再读取；
+> 当前实现与模拟器验证见 [机内 LUT 菜单与实时装载](SD-LUT-MENU-PROTOTYPE.md)。
+
 ## 仍需完成
 
 1. 真机冷启动确认 Phase 2a（配置开启/关闭两种模式）和实际画面；

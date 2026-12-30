@@ -1418,6 +1418,10 @@ static void hs_task(uint32_t unused) {
     (void)XT4_SLEEP_MS(2000u);
     hs_read_net_config();
     for (;;) {
+        {
+            extern void gfx_lut_menu_task(void);
+            gfx_lut_menu_task();
+        }
         if (g_hs.net_configured) {
             hs_net_poll_once();
         } else {

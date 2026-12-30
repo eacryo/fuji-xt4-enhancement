@@ -1,0 +1,133 @@
+X-T4 real LUT menu scan + live loader — emulator evidence (2026-12-30)
+====================================================================
+
+Image (built, not yet written to the current card at the time of this run):
+  /tmp/xt4-hs-image-menu-v5/ffboot.bin
+  SHA-256 5b5324e0910d615f5d0ad9f77b78821e3ccc0e4e23055858361b822082b28fe8
+  CRC32   0xafe99e66
+  /tmp/xt4-hs-image-menu-v5/ffinit.bin
+  SHA-256 3f2c2bbe88bd0e730470ace2ad7bac06c25a6a0d02bb479dbf0413f767ea74fb
+  HOTSWAP.BIN unchanged: b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+
+Layout and sizes:
+  hotswap.elf .text             0x0089C008 0x2D3C / slot 0x3FF8
+  hotswap.elf .text.lutmenu     0x00898480 0x84E  / gap 0xB80
+  hotswap.elf .text.lutmenu_task 0x008995A0 0x744 / gap 0xA60
+  hotswap.elf .text.lutmenu_hooks 0x0089B830 0x638 / gap 0x7D0
+  hotswap.elf .bss              0x044E0000 0x6C48 / cap 0x7000
+  lut.elf .text                 0x00896000 0x1AFB / slot 0x1F58
+  lut.elf .text.lutextra        0x0089A940 0x2AC  / gap 0x6C0
+  lut.elf .bss                  0x04500000 0xFF58 / cap 0x10000
+    data end __lut_bss_data_end = 0x0450C148
+    shared LutMenuShared         = 0x0450FF00..0x0450FF58
+    end __lut_bss_end            = 0x0450FF58
+  The shared block is skipped by lut_ensure_started()'s BSS clear; the
+  .zerobss metadata still names the whole 0x04500000..0x0450FF58 segment.
+
+Menu:
+  IMAGE QUALITY @ 0x01516FA0 extended 23 -> 26 rows after FILM SIMULATION:
+    CUSTOM 3D LUT  0x1E0 / dgrp 0x7D9  OFF, DISPLAY ONLY, STILLS + DISPLAY
+    LUT FOLDER     0x1E1 / dgrp 0x7DA  LT1..LT64
+    LUT FILE       0x1E2 / dgrp 0x7DB  real .CUB names in selected folder
+  entry hooks: menu_pred 0x0206715C, menu_get 0x0205DB58,
+               menu_gate 0x0205BE4C, menu_commit 0x020517FC
+  symbol patches: IQ entries 0x01516FB4 -> g_iq_entries,
+                  IQ props48 0x01516FB8 -> g_iq_props
+  The scan task runs in hs_task and uses async FileX find_first 0x0127A384 /
+  find_next 0x0127A3E0 on A:\LTn with pattern *.CUB.  It skips directory
+  entries (entry[0x30] & 0x10), non-.CUB names, AppleDouble names, and sorts
+  up to 64 names.  The LUT task polls the 88-byte shared block and reloads
+  whenever generation/mode/folder/file changes.
+
+Emulator regression 1: tools/test_lut_menu_emulator.py
+  command:
+    tools/test_lut_menu_emulator.py \
+      --ffboot /tmp/xt4-hs-image-menu-v5/ffboot.bin \
+      --hotswap-elf /tmp/xt4-hs-build-menu-v3/hotswap.elf \
+      --lut-elf /tmp/xt4-hs-build-menu-v3/lut.elf \
+      --work /tmp/xt4-lut-menu-v3b-test --wall-seconds 500
+  result:
+    LUT menu+loader emulator test OK
+    (real scan, reload, OFF/DISPLAY/STILLS routing)
+
+  Virtual card:
+    LT1/BW.CUB            real 33^3 BW LUT, 970,388 bytes
+    LT1/PORTRA.CUB        generated 16^3 warm (R*1.05+0.02, B*0.95)
+    LT1/README.TXT        non-CUB junk, skipped
+    LT1/HIDE.CUB/...      matches *.CUB but is a directory, skipped
+    LT2/CINE1.CUB         generated 16^3 identity
+    LT2/PORTRA.CUB        generated 16^3 warm (R*0.90+0.05, B*0.80)
+
+  Case stills (mode 2, then S1/S2 shutter after leaving the menu):
+    shared: magic=0x314d554c mode=2 folder=0 file=0 file_count=2
+            generation=2 scan_pending=0 folder_name=LT1 file_name=BW.CUB
+    lut:    READY=1 OPEN_OK=1 READ_OK=120 BYTES=970388 PARSE_RC=0
+            HITS_ENABLE=89 HITS_PARAM=13 HITS_COUNT=13 HITS_PTR=13 HITS_CUSTOM=13
+    views:  0x0277539C two 32 KiB views matching our table = [0, 1]
+    menu:   dbg=(1, 2723, 156, 83374, 193, 41768, 19, 7, 3, 9, 1, 2, ...)
+            init done, stage 9, scans=1, last count=2
+
+  Case display (mode 1, then S1/S2 shutter after leaving the menu):
+    shared: mode=1 folder=0 file=0 file_count=2 generation=2
+            scan_pending=0 folder_name=LT1 file_name=BW.CUB
+    lut:    READY=1 OPEN_OK=1 READ_OK=120 BYTES=970388 PARSE_RC=0
+            HITS_ENABLE=89 HITS_PARAM=12 HITS_COUNT=12 HITS_PTR=12 HITS_CUSTOM=12
+    views:  matching our table = [1]
+            view 0 (still) stayed the OFF-mode zero baseline; view 1 (monitor)
+            matched the custom table.
+
+  Case folder_file (mode 2, LUT FOLDER -> LT2, LUT FILE -> PORTRA.CUB):
+    shared: mode=2 folder=1 file=1 file_count=2 generation=5
+            scan_pending=0 folder_name=LT2 file_name=PORTRA.CUB
+    lut:    READY=1 OPEN_OK=3 READ_OK=150 BYTES=110675 PARSE_RC=0
+            HITS_ENABLE=77 HITS_PARAM=3 HITS_COUNT=3 HITS_PTR=3 HITS_CUSTOM=3
+    table:  all 4096 nodes match the LT2/PORTRA.CUB generated warm pattern
+            (not LT1/BW.CUB), proving a real folder rescan and reload
+    menu:   dbg=(1, 4962, 644, 54677, 400, 28234, 45, 11, 7, 9, 2, 2, ...)
+            scans=2, last count=2
+
+  OFF baseline (separate run with S1/S2, mode left OFF):
+    shared: magic=0x314d554c mode=0 folder=0 file=0 file_count=1
+    lut:    READY=0 PARSE_RC=-41 (-0x29) HITS_PARAM=0 HITS_COUNT=0 HITS_PTR=0
+            HITS_CUSTOM=0 HITS_ENABLE=83
+    destination views 0 and 1 both zero; DISPLAY ONLY's still view 0 matches
+    that baseline (zero), while its monitor view 1 uses the custom table.
+
+Emulator regression 2: tools/test_lut_emulator.py (updated to select the mode
+through the menu; no LUT.CFG is read):
+  Default LT1/LUT.CUB result:
+    LUT emulator test OK
+    state: ATTEMPTS=1 DRIVE_OK=4 OPEN_OK=1 READ_OK=18 BYTES=132735 PARSE_RC=0
+           HITS_ENABLE=77 HITS_PARAM=3 HITS_COUNT=3 HITS_PTR=3 HITS_CUSTOM=3
+           TASK_CREATED=1 READY=1
+    stock destination view(s) matching our table: [1]
+
+Other regressions on the same build:
+  verify_xt4_hooks.py: PASS (10 trampoline hooks, 16 direct BL hooks,
+    1 fixed patch, 6 optional skipped; wrapper + relocated-tail PASS)
+  test_hotswap_sdota.py: PASS (create/overwrite/partial-write/CRC/error paths)
+  test_hotswap_emulator.py: PASS (active_slot=1, commits=1, Slot B probe OK)
+
+Not yet verified on camera hardware:
+  - cold boot with the new menu/loader pair and real LT1/LT2 cards
+  - real display vs still colour difference under DISPLAY ONLY / STILLS + DISPLAY
+  - hardware cache/DMA behavior of the new shared block and find buffer
+
+Additional test_lut_emulator.py variants on the same v5 build (each selects the
+mode through the menu; LUT.CFG is absent from every card):
+  --bw --lut-file luts/BW.CUB     PASS (1846 grey values, view 1 matches)
+  --bad-lut                       PASS (PARSE_RC=-2, OPEN_OK=1 READ_OK=1
+                                         ATTEMPTS=1, not published)
+  --bad-syntax                    PASS (PARSE_RC=-3, OPEN_OK=1 READ_OK=1
+                                         ATTEMPTS=1, not published)
+  --sci-lut                       PASS (159831 bytes, 16^3 identity, all nodes)
+  --no-lut                        PASS (READY=0, PARSE_RC=-42, no custom hits)
+  --legacy-root                   PASS (root LUT.CUB ignored, PARSE_RC=-42)
+  --disabled                      PASS (READY=0, PARSE_RC=-41)
+
+Final v5 idempotence note: menu mode changes no longer bump the file
+generation; the LUT task polls mode every 200 ms and updates routing, so
+OFF -> DISPLAY ONLY -> STILLS + DISPLAY reuses one loaded table.  A real
+LT1 scan + mode selection now produces OPEN_OK=1; changing LT2/PORTRA.CUB
+produces OPEN_OK=3 (LT1/BW, LT2/CINE1, LT2/PORTRA).  This is why the old
+"read once" assertions for deterministic bad files pass again.

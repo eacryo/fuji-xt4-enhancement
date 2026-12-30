@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Offline emulator test for the X-T4 Phase 2a SD-card LUT loader.
+"""Offline emulator test for the X-T4 menu-driven SD-card LUT loader.
 
 Builds an application-plan camera JSON from an existing official X-T4 NOR
-state and loader handoff dump, puts ``LUT.CFG`` and ``LT1/LUT.CUB`` on the
-virtual SD card 1, runs FujiMod's application-start emulator and checks the
-LUT module's state words and resampled table.  Without LUT.CFG the loader
-must stay disabled so stock film simulations keep their own LUTs.
+state and loader handoff dump, puts ``LT1/LUT.CUB`` on the virtual SD card 1,
+drives the IMAGE QUALITY menu to CUSTOM 3D LUT = STILLS + DISPLAY, runs
+FujiMod's application-start emulator and checks the LUT module's state words
+and resampled table.  The controller scans LT1 and publishes the leaf name in
+the shared menu block; the loader no longer reads LUT.CFG.  Deterministic
+parse errors, unsupported sizes and the scientific-notation fixture are
+exercised through the same menu path.
 
 The module writes its diagnostics into the in-image guard area at
 0x00897F80 (16 u32 words, see firmware/native_lut.c DBG_* order). The LUT
@@ -86,17 +89,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--work", type=Path, default=Path("/tmp/xt4-lut-emu"))
     ap.add_argument("--lut-elf", type=Path, default=ROOT / "build" / "lut.elf",
                     help="LUT module ELF whose symbol addresses describe the guard/table layout")
-    ap.add_argument("--seconds", type=int, default=14)
+    ap.add_argument("--seconds", type=int, default=24)
     ap.add_argument("--wall-seconds", type=int, default=420)
     ap.add_argument("--actions", type=Path, default=None,
                     help="optional emulator actions JSON; default presses EXE_M after the LUT is ready")
-    ap.add_argument("--no-lut", action="store_true", help="run without LUT.CUB to check failure counters")
+    ap.add_argument("--no-lut", action="store_true", help="run with an empty LT1 to check failure counters")
     ap.add_argument("--legacy-root", action="store_true",
-                    help="put only the old root LUT.CUB (no LUT.CFG); must stay disabled")
+                    help="put only the old root LUT.CUB; LT1 is empty and must stay disabled")
     ap.add_argument("--disabled", action="store_true",
-                    help="put LUT.CFG = OFF plus LT1/LUT.CUB; must stay disabled")
-    ap.add_argument("--bad-config", action="store_true",
-                    help="LUT.CFG names LT65/LUT.CUB; must be refused without publishing")
+                    help="leave CUSTOM 3D LUT at OFF with LT1/LUT.CUB present")
     ap.add_argument("--bad-lut", action="store_true", help="put a LUT_3D_SIZE 10 file instead (must be refused)")
     ap.add_argument("--bad-syntax", action="store_true", help="put LUT_3D_SIZE 16abc (must be refused as syntax)")
     ap.add_argument("--sci-lut", action="store_true",
@@ -150,14 +151,6 @@ def main(argv: list[str] | None = None) -> int:
             make_sci_identity_lut(lut)
         else:
             make_warm_lut(lut)
-    cfg = args.work / "LUT.CFG"
-    if args.disabled:
-        cfg.write_text("OFF\n", "utf-8")
-    elif args.bad_config:
-        cfg.write_text("LT65\\LUT.CUB\n", "utf-8")
-    elif not args.no_lut and not args.legacy_root:
-        cfg.write_text("LT1\\LUT.CUB\n", "utf-8")
-
     emo = args.emo
     handoff = emo / "official-setup-dump-out/dump-10aec.bin"
     base_plan = json.loads((emo / "p0-safe-plan.json").read_text("utf-8"))
@@ -175,8 +168,6 @@ def main(argv: list[str] | None = None) -> int:
     plan_path = args.work / "plan.json"
     plan_path.write_text(json.dumps(plan, indent=1) + "\n", "utf-8")
     card = {"present": True, "files": {}}
-    if not args.no_lut and not args.legacy_root:
-        card["files"]["LUT.CFG"] = {"source": str(cfg)}
     if not args.no_lut:
         key = "LUT.CUB" if args.legacy_root else "LT1/LUT.CUB"
         card["files"][key] = {"source": str(lut)}
@@ -201,21 +192,25 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if args.actions is not None:
         actions = args.actions
-    elif (args.no_lut or args.legacy_root or args.disabled or args.bad_config
-          or args.bad_lut):
+    elif args.disabled:
         actions = None
     else:
-        # The stock descriptor is built during boot before the asynchronous
-        # LUT task finishes; a menu open/close after that forces a rebuild and
-        # makes stock's LUT lookup request our table.
+        # Open IMAGE QUALITY -> CUSTOM 3D LUT -> STILLS + DISPLAY, then leave
+        # the menu so stock rebuilds its shooting descriptor.  The scan task
+        # has already enumerated LT1 by the time the mode row is opened.
         actions = args.work / "actions.json"
-        actions.write_text(json.dumps([
-            {"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}},
-            {"at_ms": 8000, "press": {"control": "DOWN", "hold_ms": 100}},
-            {"at_ms": 9000, "press": {"control": "EXE_M", "hold_ms": 100}},
-            {"at_ms": 10500, "press": {"control": "EXE_M", "hold_ms": 100}},
-            {"at_ms": 12000, "press": {"control": "EXE_M", "hold_ms": 100}},
-        ]) + "\n", "utf-8")
+        down = [{"at_ms": 8000 + 600 * i,
+                 "press": {"control": "DOWN", "hold_ms": 100}} for i in range(4)]
+        actions.write_text(json.dumps(
+            [{"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}}]
+            + down
+            + [
+                {"at_ms": 11200, "press": {"control": "EXE_M", "hold_ms": 100}},
+                {"at_ms": 12200, "press": {"control": "DOWN", "hold_ms": 100}},
+                {"at_ms": 12600, "press": {"control": "DOWN", "hold_ms": 100}},
+                {"at_ms": 13400, "press": {"control": "EXE_M", "hold_ms": 100}},
+                {"at_ms": 14600, "press": {"control": "DISP_B", "hold_ms": 100}},
+            ], indent=1) + "\n", "utf-8")
     if actions is not None:
         cmd += ["--actions", str(actions)]
     print("+ " + " ".join(cmd), flush=True)
@@ -250,21 +245,21 @@ def main(argv: list[str] | None = None) -> int:
         errors.append(f"g_lut_started={started}")
     if args.no_lut:
         if ready != 0:
-            errors.append("g_lut_ready must stay 0 without LUT.CFG")
+            errors.append("g_lut_ready must stay 0 when the menu is OFF / LT1 is empty")
         if dbg["READY"] != 0:
-            errors.append("dbg READY must stay 0 without LUT.CFG")
-        if dbg["PARSE_RC"] != 0xFFFFFFD7:  # -41: configuration disabled/missing
-            errors.append(f"no-config PARSE_RC={dbg['PARSE_RC']:#x} expected 0xffffffd7")
+            errors.append("dbg READY must stay 0 when the menu is OFF / LT1 is empty")
+        if dbg["PARSE_RC"] != 0xFFFFFFD6:  # -42: menu selected but LT1 is empty
+            errors.append(f"empty-folder PARSE_RC={dbg['PARSE_RC']:#x} expected 0xffffffd6")
         if dbg["HITS_CLOSE_FAIL"] != 0:
             errors.append(f"unexpected close failure {dbg['HITS_CLOSE_FAIL']}")
-    elif args.legacy_root or args.disabled or args.bad_config:
+    elif args.legacy_root or args.disabled:
         if ready != 0 or dbg["READY"] != 0:
-            errors.append("disabled/bad configuration must not publish a LUT")
-        expected = 0xFFFFFFFF if args.bad_config else 0xFFFFFFD7
+            errors.append("disabled/empty LT1 must not publish a LUT")
+        expected = 0xFFFFFFD6 if args.legacy_root else 0xFFFFFFD7
         if dbg["PARSE_RC"] != expected:
-            errors.append(f"config-disabled PARSE_RC={dbg['PARSE_RC']:#x} expected {expected:#x}")
+            errors.append(f"menu-disabled PARSE_RC={dbg['PARSE_RC']:#x} expected {expected:#x}")
         if dbg["HITS_CUSTOM"] != 0:
-            errors.append("custom LUT was requested despite disabled config")
+            errors.append("custom LUT was requested despite OFF / empty LT1")
         if dbg["HITS_CLOSE_FAIL"] != 0:
             errors.append(f"unexpected close failure {dbg['HITS_CLOSE_FAIL']}")
     elif args.bad_lut:
@@ -351,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
                     errors.append(f"table node 8 {node8[:3]} expected ({expected8},0,0)")
 
     if (not args.no_lut and not args.legacy_root and not args.disabled
-            and not args.bad_config and not args.bad_lut and not args.bad_syntax):
+            and not args.bad_lut and not args.bad_syntax):
         dest = None
         for cand in (out / "dump-277539c.bin", out / "dump-0277539c.bin"):
             if cand.exists():

@@ -246,3 +246,17 @@ payload 大小、镜像 CRC32、位图大小、位图+payload CRC32）+ 页位�
 /tmp/xt4-keyless/keyless_diag_l2.elf` 的 Unicorn 回归：模拟 socket 调用并检查
 1 个 XT4D 头和 5 个 1024 字节 L2 表发送（共 1280 字），无容器外访问，返回
 `0xB00700DD`。真机 L2 快照仍未采集（相机未恢复），不得据此写入候选暂存区。
+
+## 实验性暂存接收器（尚未允许上真机）
+
+新增 `firmware/experiments/keyless_stage_recv.c` 与 `tools/build_keyless_stage_recv.sh`：
+Slot B payload 通过 `XT4P` 请求让 Mac 服务端在另一条连接上发送 16 字节
+`XT4T {length,...}` 头和 XT4R 包，payload 调用 controller 的 `hs_sock_recv_all`
+将数据接收进候选 `0x05000000`，校验 XT4R magic/版本/4096 页大小、偏移长度和
+bitmap+payload CRC32，然后返回 `0xB00700EE`（成功）或 `0xB00700E0..E8`。
+服务端新增 `--stage-blob <path>` 和 `XT4P` 处理；本地已用 `ffboot.xt4r`
+验证服务端确实发送完整 35,076,264 字节。
+
+**该 payload 会写入尚未证明安全的候选 RAM，当前禁止在真机上执行。** 必须先取得真机
+L2 快照并证明暂存区不会被内核/DMA 使用，之后才可由操作员现场执行。编译检查确认
+修复后的 payload 只有 `.text`（`0x452F000`，`0x2BC`），没有 `.rodata` 外跳。

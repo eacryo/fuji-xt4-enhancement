@@ -17,6 +17,9 @@ import collections
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_reload_blob  # noqa: E402
+
 IMAGE_END = 0x0433D000
 CONTROLLER_END = 0x04530000
 CANDIDATE = (0x05000000, 0x05000000 + 36 * 1024 * 1024)  # 36 MiB
@@ -95,6 +98,8 @@ def main() -> int:
     parser.add_argument("--resources", type=Path)
     parser.add_argument("--l1", type=Path)
     parser.add_argument("--l2", type=Path)
+    parser.add_argument("--blob", type=Path,
+                        help="XT4R staging blob to check against the candidate")
     args = parser.parse_args()
     diag_dir = args.diag_dir
     res_path = args.resources or pick(diag_dir, 4608)
@@ -137,6 +142,18 @@ def main() -> int:
         analyze_l2(read_diag(l2_path)[1])
     else:
         print("L2 snapshot: not found (pending; no hardware data yet)")
+
+    if args.blob:
+        blob = args.blob.read_bytes()
+        build_reload_blob.unpack(blob)  # validates magic, footprint and CRCs
+        capacity = CANDIDATE[1] - CANDIDATE[0]
+        print(f"XT4R blob: {args.blob} ({len(blob)} bytes)")
+        print(f"candidate capacity: {capacity:#x} ({capacity} bytes); "
+              f"headroom: {capacity - len(blob):#x} bytes")
+        if len(blob) > capacity:
+            print("ERROR: XT4R blob does not fit candidate staging region")
+            return 1
+        print("PASS blob fits candidate capacity (memory safety still unproven)")
     return 0
 
 

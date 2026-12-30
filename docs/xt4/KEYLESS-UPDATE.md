@@ -235,3 +235,9 @@ payload 大小、镜像 CRC32、位图大小、位图+payload CRC32）+ 页位�
 候选 36 MiB RAM 区 `0x05000000..0x07400000`（剩余约 2.55 MiB）。工具支持
 `--check` 重新解包并逐字节比较；已验证可完整还原 `ffboot.bin`。该格式尚未被任何
 相机端重载器加载。
+
+`tools/analyze_keyless_staging.py --blob /tmp/xt4-keyless/ffboot.xt4r` 现在会先
+校验 XT4R 的 magic/CRC/重建，再核对暂存包与候选区容量：当前
+`35,076,264` 字节，候选区 `37,748,736` 字节，余量 `0x28C758`（约 2.55 MiB），
+输出 `PASS blob fits candidate capacity`。这只表示容量适配，不表示内存所有权
+已验证；没有写入相机 RAM。

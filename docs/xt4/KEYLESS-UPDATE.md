@@ -107,8 +107,9 @@ python3 tools/build_hotswap_probe_container.py \
 payload 只读取 `0x00082C1C`、`0x019828C0..CC`、`0x017893B0..EC`、
 `0x02D1620C/10`、`0x0005B088`、`0x01A230A4` 和 CP15 `TTBR0/TTBCR`，写日志事件
 `BC`–`C0` 后返回 `0xB00700DD`（拒绝提交 Slot B）。当前只完成了编译和容器打包
-验证，**尚未在真机执行**；执行前要确保服务端日志读取可靠，避免再次把控制器
-任务卡在日志上。
+验证，以及 `python3 tools/test_keyless_diag.py --elf /tmp/xt4-keyless/keyless_diag.elf`
+的 Unicorn 执行回归（日志五参数、读取值、flush 和拒绝标记均通过）；**尚未在真机
+执行**。执行前要确保服务端日志读取可靠，避免再次把控制器任务卡在日志上。
 
 ## 当前可用流程
 

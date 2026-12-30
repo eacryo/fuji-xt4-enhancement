@@ -49,11 +49,18 @@
 #define HS_NET_CMD_HOTSWAP         1u
 #define HS_NET_CMD_SENDLOG         2u
 #define HS_NET_CMD_SDOTA           3u
+#define HS_NET_CMD_DELTA           4u
 #define HS_SDOTA_MAGIC             0x46345458u /* 'XT4F' little-endian */
-#define HS_SDOTA_FFBOOT_PATH       "A:\\ffboot.bin"
-#define HS_SDOTA_FFINIT_PATH       "A:\\ffinit.bin"
+#define HS_SDOTA_PROGRESS_MAGIC    0x50525854u /* 'TXRP' progress frame */
+#define HS_SDOTA_FFBOOT_PATH       "A:\\FFBOOT.BIN"
+#define HS_SDOTA_FFINIT_PATH       "A:\\FFINIT.BIN"
 #define HS_SDOTA_MAX_FFBOOT_BYTES  0x05000000u /* 80 MiB */
 #define HS_SDOTA_MAX_FFINIT_BYTES  0x00020000u
+#define HS_DELTA_MAGIC             0x4C445458u /* 'XTDL' little-endian */
+#define HS_DELTA_PROGRESS_MAGIC    0x50525855u /* 'TXUP' delta stage frame */
+#define HS_DELTA_VERSION           1u
+#define HS_DELTA_MAX_RECORDS       4096u
+#define HS_DELTA_MAX_FILE_BYTES    0x05000000u
 #define XT4_WLAN_HANDLE_ADDR       0x0394AD84u /* KASAGO active interface handle; 0 = down */
 
 #define XT4_TASK_CREATE            ((int (*)(uint32_t, const void *))0x0004C1E0u)
@@ -69,6 +76,7 @@
 /* Synchronous FileX wrappers used by the SD logger for creating small files. */
 #define XT4_SYNC_OPEN              ((uint32_t (*)(const char *, uint32_t))0x0127A55Cu)
 #define XT4_SYNC_CLOSE             ((int (*)(uint32_t, uint32_t, uint32_t))0x0127A658u)
+#define XT4_SYNC_READ              ((int (*)(uint32_t, uint32_t, void *))0x0127A6C4u)
 #define XT4_SYNC_WRITE             ((int (*)(uint32_t, uint32_t, const void *))0x0127A728u)
 #define XT4_SYNC_SEEK              ((int (*)(uint32_t, unsigned long long, uint32_t))0x0127A78Cu)
 /* X-T4 2.12 KASAGO socket entry points mapped from GFX100S 2.13 references by
@@ -213,12 +221,37 @@ typedef struct {
     uint32_t flags;
 } HsSdOtaMeta;
 
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t ffboot_length;
+    uint32_t ffinit_length;
+    uint32_t ffboot_crc32;
+    uint32_t ffinit_crc32;
+    uint32_t records;
+    uint32_t reserved;
+} HsDeltaHeader;
+
+typedef struct {
+    uint32_t file_id;      /* 1 = ffboot.bin, 2 = ffinit.bin */
+    uint32_t offset;
+    uint32_t length;       /* 1..sizeof(g_hs_chunk), offset 4 KiB aligned */
+    uint32_t old_crc32;    /* expected CRC32 of current page */
+    uint32_t new_crc32;    /* expected CRC32 of replacement page */
+} HsDeltaRecord;
+
+#ifndef HS_BUILD_MARKER
+#define HS_BUILD_MARKER 0x00111601u
+#endif
+
 _Static_assert(sizeof(HsSockAddr) == 16u, "HsSockAddr ABI");
 _Static_assert(sizeof(HsTimeval) == 8u, "HsTimeval ABI");
 _Static_assert(sizeof(HsNetRequest) == 16u, "HsNetRequest ABI");
 _Static_assert(sizeof(HsNetResponse) == 12u, "HsNetResponse ABI");
 _Static_assert(sizeof(HsNetLogHeader) == 16u, "HsNetLogHeader ABI");
 _Static_assert(sizeof(HsSdOtaMeta) == 24u, "HsSdOtaMeta ABI");
+_Static_assert(sizeof(HsDeltaHeader) == 32u, "HsDeltaHeader ABI");
+_Static_assert(sizeof(HsDeltaRecord) == 20u, "HsDeltaRecord ABI");
 
 extern HsState g_hs;
 
@@ -260,6 +293,7 @@ static HsHeader g_hs_header;
 static uint8_t g_hs_chunk[GFX_HOTSWAP_HEADER_SIZE] __attribute__((aligned(64)));
 static uint8_t g_hs_stack[HS_TASK_STACK_BYTES] __attribute__((aligned(16)));
 static char g_hs_fs_drive;
+static volatile uint32_t g_hs_sdota_tag;
 
 /* Zero-initialized in-image guard: the first call wins, later calls are no-ops. */
 static volatile uint32_t g_hs_started __attribute__((section(".hotswap_guard")));
@@ -1121,6 +1155,32 @@ static void hs_net_upload_log(int fd) {
 #endif
 }
 
+/* Diagnostic progress on the same TCP connection, while the server is still
+ * sending ffboot.  Frame: {magic, (tag<<8)|stage, bytes_received, bytes_written}.
+ * stage 1=file opened, 2=waiting for next socket chunk, 3=chunk received and
+ * about to be written, 5=closing, 6=file closed.  The server reader consumes
+ * these concurrently, so the last received frame survives a camera hang even
+ * when the card logger cannot run because hs_net_sdota holds the card lock. */
+static void hs_sdota_progress(int fd, uint32_t tag, uint32_t stage,
+                              uint32_t received, uint32_t written) {
+    uint32_t frame[4];
+    frame[0] = HS_SDOTA_PROGRESS_MAGIC;
+    frame[1] = (tag << 8u) | stage;
+    frame[2] = received;
+    frame[3] = written;
+    (void)hs_sock_send_all(fd, frame, sizeof(frame));
+}
+
+static void hs_delta_progress(int fd, uint32_t code, uint32_t index,
+                              uint32_t detail) {
+    uint32_t frame[4];
+    frame[0] = HS_DELTA_PROGRESS_MAGIC;
+    frame[1] = code;
+    frame[2] = index;
+    frame[3] = detail;
+    (void)hs_sock_send_all(fd, frame, sizeof(frame));
+}
+
 static int hs_sdota_write_file(const char *path, uint32_t length,
                                uint32_t expected_crc, int fd) {
     if (length == 0u) return 4;
@@ -1144,25 +1204,20 @@ static int hs_sdota_write_file(const char *path, uint32_t length,
     }
     uint32_t crc = 0xFFFFFFFFu;
     uint32_t remaining = length;
-    uint32_t chunks = 0u;
+    uint32_t received = 0u, written = 0u;
+    uint32_t tag = g_hs_sdota_tag;
     int rc = 0;
+    hs_sdota_progress(fd, tag, 1u, 0u, 0u);
     while (remaining > 0u) {
         uint32_t chunk = remaining > (uint32_t)sizeof(g_hs_chunk)
             ? (uint32_t)sizeof(g_hs_chunk) : remaining;
-        if (chunks != 0u && (chunks & 255u) == 0u) {
-            /* Give the other ThreadX tasks a chance to run during the
-             * multi-minute 70 MB write.  The card lock remains held. */
-            (void)XT4_SLEEP_MS(1u);
-        }
-        /* The KASAGO receive path and the stock FileX driver both touch this
-         * buffer through DMA-capable paths.  Keep it coherent just like the
-         * container-receive path above. */
-        hs_dcache_clean_inv(g_hs_chunk, sizeof(g_hs_chunk));
+        hs_sdota_progress(fd, tag, 2u, received, written);
         if (!hs_sock_recv_all(fd, g_hs_chunk, chunk)) {
             rc = 3;
             break;
         }
-        hs_dcache_clean_inv(g_hs_chunk, sizeof(g_hs_chunk));
+        received += chunk;
+        hs_sdota_progress(fd, tag, 3u, received, written);
         uint32_t off = 0u;
         while (off < chunk) {
             int n = XT4_SYNC_WRITE(handle, chunk - off, g_hs_chunk + off);
@@ -1176,14 +1231,198 @@ static int hs_sdota_write_file(const char *path, uint32_t length,
             off += (uint32_t)n;
         }
         if (rc != 0) break;
+        written += chunk;
         crc = hs_crc32_update(crc, g_hs_chunk, chunk);
         remaining -= chunk;
-        chunks++;
     }
+    hs_sdota_progress(fd, tag, 5u, received, written);
     int closed = XT4_SYNC_CLOSE(handle, 0u, 0u);
     if (rc == 0 && closed != 0) rc = 8;
     if (rc == 0 && (~crc) != expected_crc) rc = 9;
+    hs_sdota_progress(fd, tag, 6u, received, written);
     return rc;
+}
+
+/* Differential whole-image update.  The host sends a small header and one
+ * record per changed 4 KiB page.  Each page is validated twice against the
+ * existing file before it is touched, written through the same mode-2
+ * seek/write pattern used by the SD logger, then read back through a fresh
+ * read-mode handle and checked again.  This avoids the destructive mode-1
+ * directory-entry replacement and the multi-minute open handle of the full
+ * 70 MB SD_OTA path. */
+__attribute__((noinline, used)) static void hs_net_delta(int fd) {
+    HsDeltaHeader header;
+    memset(&header, 0, sizeof(header));
+    uint32_t status = 0u;
+    int locked = hs_lock_acquire();
+    if (locked <= 0) {
+        if (locked < 0) g_hs.fs_dead = 1u;
+        status = 1u;
+        goto finish;
+    }
+    if (!hs_drive_ok('A')) {
+        status = 2u;
+        goto finish;
+    }
+    if (!hs_sock_recv_all(fd, &header, sizeof(header)) ||
+        header.magic != HS_DELTA_MAGIC ||
+        header.version != HS_DELTA_VERSION ||
+        header.reserved != 0u ||
+        header.ffboot_length < 0x4800u ||
+        header.ffboot_length > HS_DELTA_MAX_FILE_BYTES ||
+        header.ffinit_length < 0x4800u ||
+        header.ffinit_length > HS_SDOTA_MAX_FFINIT_BYTES ||
+        header.records == 0u || header.records > HS_DELTA_MAX_RECORDS) {
+        status = 4u;
+        goto finish;
+    }
+    hs_delta_progress(fd, 1u, 0u, header.records);
+    for (uint32_t i = 0u; i < header.records; ++i) {
+        HsDeltaRecord rec;
+        if (!hs_sock_recv_all(fd, &rec, sizeof(rec))) {
+            status = 3u;
+            break;
+        }
+        if ((rec.file_id != 1u && rec.file_id != 2u) ||
+            rec.length == 0u || rec.length > (uint32_t)sizeof(g_hs_chunk) ||
+            (rec.offset & 4095u) != 0u) {
+            status = 12u;
+            break;
+        }
+        uint32_t file_length = rec.file_id == 1u ? header.ffboot_length
+                                                 : header.ffinit_length;
+        if (rec.offset > file_length || rec.length > file_length - rec.offset) {
+            status = 12u;
+            break;
+        }
+        const char *path = rec.file_id == 1u ? HS_SDOTA_FFBOOT_PATH
+                                             : HS_SDOTA_FFINIT_PATH;
+        int fail = 0;
+
+        /* 1. Read the old page through a read-mode handle and verify base. */
+        hs_delta_progress(fd, 10u, i, rec.offset);
+        uint32_t handle = XT4_SYNC_OPEN(path, 0u);
+        if (handle == 0u) { status = 5u; hs_delta_progress(fd, 0xFFu, i, 5u); break; }
+        hs_delta_progress(fd, 11u, i, handle);
+        if (XT4_SYNC_SEEK(handle, (unsigned long long)rec.offset, 0u) != 0) {
+            status = 6u; fail = 1; hs_delta_progress(fd, 0xFFu, i, 60u);
+        }
+        if (!fail) {
+            hs_delta_progress(fd, 12u, i, rec.offset);
+            hs_dcache_clean_inv(g_hs_chunk, sizeof(g_hs_chunk));
+            int n = XT4_SYNC_READ(handle, rec.length, g_hs_chunk);
+            hs_delta_progress(fd, 13u, i, (uint32_t)n);
+            if (n != (int)rec.length) { status = 6u; fail = 1; hs_delta_progress(fd, 0xFFu, i, 61u); }
+            else {
+                hs_dcache_clean_inv(g_hs_chunk, sizeof(g_hs_chunk));
+                if (hs_crc32(g_hs_chunk, rec.length) != rec.old_crc32) {
+                    status = 9u; fail = 1; hs_delta_progress(fd, 0xFFu, i, 9u);
+                } else {
+                    hs_delta_progress(fd, 14u, i, 0u);
+                }
+            }
+        }
+        int closed = XT4_SYNC_CLOSE(handle, 0u, 0u);
+        if (closed != 0) {
+            g_hs.fs_dead = 1u;
+            gfx_card_lock_poison();
+            if (!fail) status = 8u;
+            fail = 1;
+        }
+        if (fail) break;
+
+        /* 2. Receive the replacement page into RAM. */
+        if (!hs_sock_recv_all(fd, g_hs_chunk, rec.length)) { status = 3u; break; }
+        hs_dcache_clean_inv(g_hs_chunk, sizeof(g_hs_chunk));
+        if (hs_crc32(g_hs_chunk, rec.length) != rec.new_crc32) {
+            status = 10u; break;
+        }
+
+        /* 3. Overwrite exactly this page through mode 2 ('a', writable
+         * existing file).  Stock FileX supports backward seeks and in-place
+         * writes in this mode; mode 3 ('s') internally becomes 'w' and
+         * destroys the old file.  The on-disk names MUST be uppercase
+         * (FFBOOT.BIN / FFINIT.BIN): stock writable close hashes the raw
+         * serialized UTF-16 filename to rebuild the exFAT NameHash, and a
+         * lowercase on-disk name gets an invalid hash (fsck "Invalid file
+         * name"). */
+        hs_delta_progress(fd, 20u, i, 2u);
+        handle = XT4_SYNC_OPEN(path, 2u);
+        if (handle == 0u) { status = 5u; hs_delta_progress(fd, 0xFFu, i, 50u); break; }
+        hs_delta_progress(fd, 21u, i, handle);
+        if (XT4_SYNC_SEEK(handle, (unsigned long long)rec.offset, 0u) != 0) {
+            status = 6u; fail = 1; hs_delta_progress(fd, 0xFFu, i, 62u);
+        } else {
+            hs_delta_progress(fd, 22u, i, rec.offset);
+        }
+        if (!fail) {
+            uint32_t off = 0u;
+            while (off < rec.length) {
+                uint32_t piece = rec.length - off;
+                int n = XT4_SYNC_WRITE(handle, piece, g_hs_chunk + off);
+                if (n <= 0 || (uint32_t)n > piece) { status = 7u; fail = 1; break; }
+                off += (uint32_t)n;
+            }
+        }
+        if (!fail) {
+            hs_delta_progress(fd, 23u, i, rec.length);
+            /* Leave the append-mode handle at the original EOF before close. */
+            if (XT4_SYNC_SEEK(handle, (unsigned long long)file_length, 0u) != 0) {
+                status = 6u; fail = 1; hs_delta_progress(fd, 0xFFu, i, 65u);
+            }
+        }
+        closed = XT4_SYNC_CLOSE(handle, 0u, 0u);
+        if (closed != 0) {
+            g_hs.fs_dead = 1u;
+            gfx_card_lock_poison();
+            if (!fail) status = 8u;
+            fail = 1;
+            hs_delta_progress(fd, 0xFFu, i, 80u);
+        } else if (!fail) {
+            hs_delta_progress(fd, 24u, i, 0u);
+        }
+        if (fail) break;
+
+        /* 4. Independent read-back through a fresh read-mode handle. */
+        handle = XT4_SYNC_OPEN(path, 0u);
+        if (handle == 0u) { status = 5u; hs_delta_progress(fd, 0xFFu, i, 51u); break; }
+        hs_delta_progress(fd, 30u, i, handle);
+        if (XT4_SYNC_SEEK(handle, (unsigned long long)rec.offset, 0u) != 0) {
+            status = 6u; fail = 1; hs_delta_progress(fd, 0xFFu, i, 63u);
+        } else {
+            hs_delta_progress(fd, 31u, i, rec.offset);
+        }
+        if (!fail) {
+            hs_dcache_clean_inv(g_hs_chunk, sizeof(g_hs_chunk));
+            int n = XT4_SYNC_READ(handle, rec.length, g_hs_chunk);
+            hs_delta_progress(fd, 32u, i, (uint32_t)n);
+            if (n != (int)rec.length) { status = 6u; fail = 1; hs_delta_progress(fd, 0xFFu, i, 64u); }
+            else {
+                hs_dcache_clean_inv(g_hs_chunk, sizeof(g_hs_chunk));
+                if (hs_crc32(g_hs_chunk, rec.length) != rec.new_crc32) {
+                    status = 11u; fail = 1; hs_delta_progress(fd, 0xFFu, i, 11u);
+                } else {
+                    hs_delta_progress(fd, 33u, i, 0u);
+                }
+            }
+        }
+        closed = XT4_SYNC_CLOSE(handle, 0u, 0u);
+        if (closed != 0) {
+            g_hs.fs_dead = 1u;
+            gfx_card_lock_poison();
+            if (!fail) status = 8u;
+            fail = 1;
+        }
+        if (fail) break;
+        hs_delta_progress(fd, 40u, i, 0u);
+    }
+finish:
+    if (locked > 0) gfx_card_lock_release();
+    if (status != 0u) hs_delta_progress(fd, 0xFFu, header.records, status);
+    (void)hs_sock_send_all(fd, &status, sizeof(status));
+    hs_log_event(0xB9u, status, header.ffboot_length, header.ffinit_length,
+                 header.records);
+    hs_log_flush();
 }
 
 /* Wireless whole-firmware write: receive ffboot.bin and ffinit.bin from the
@@ -1223,9 +1462,11 @@ static void hs_net_sdota(int fd) {
         status = 4u;
         goto finish;
     }
+    g_hs_sdota_tag = 1u;
     status = (uint32_t)hs_sdota_write_file(
         HS_SDOTA_FFBOOT_PATH, meta.ffboot_length, meta.ffboot_crc32, fd);
     if (status == 0u) {
+        g_hs_sdota_tag = 2u;
         status = (uint32_t)hs_sdota_write_file(
             HS_SDOTA_FFINIT_PATH, meta.ffinit_length, meta.ffinit_crc32, fd);
     }
@@ -1275,6 +1516,16 @@ static void hs_net_poll_once(void) {
         (void)XT4_SOCK_CLOSE(fd);
         g_hs.net_last_err = 0u;
         return;
+    }
+    if (ok && response.cmd == HS_NET_CMD_DELTA) {
+        if (response.length != 0u) {
+            ok = 0;
+        } else {
+            hs_net_delta(fd);
+            (void)XT4_SOCK_CLOSE(fd);
+            g_hs.net_last_err = 0u;
+            return;
+        }
     }
     if (ok && response.cmd == HS_NET_CMD_SDOTA) {
         if (response.length != 0u) {
@@ -1417,6 +1668,8 @@ static void hs_task(uint32_t unused) {
     (void)unused;
     (void)XT4_SLEEP_MS(2000u);
     hs_read_net_config();
+    hs_log_event(0xBDu, HS_BUILD_MARKER, GFX_HOTSWAP_ABI_VERSION, 0u, 0u);
+    hs_log_flush();
     for (;;) {
         {
             extern void gfx_lut_menu_task(void);

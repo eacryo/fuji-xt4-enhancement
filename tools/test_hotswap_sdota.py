@@ -32,6 +32,9 @@ XT4_SYNC_OPEN = 0x0127A55C
 XT4_SYNC_CLOSE = 0x0127A658
 XT4_SYNC_WRITE = 0x0127A728
 XT4_SYNC_SEEK = 0x0127A78C
+XT4_SYNC_READ = 0x0127A6C4
+XT4_FS_MOUNTED = 0x01279528
+CARD_LOCK_PAGE = 0x00897000
 
 PAGE = 0x1000
 STACK_BASE = 0x30000000
@@ -71,11 +74,13 @@ class Firmware:
                 raise SystemExit(f"{path}: no .symtab (need an unstripped hotswap.elf)")
             symbols = {sym.name: int(sym["st_value"]) for sym in symtab.iter_symbols()
                        if sym.name}
-        for needed in ("hs_sdota_write_file", "hs_sock_recv_all"):
+        for needed in ("hs_sdota_write_file", "hs_net_delta", "hs_sock_recv_all", "hs_sock_send_all"):
             if needed not in symbols:
                 raise SystemExit(f"{path}: missing symbol {needed}; rebuild hotswap.elf")
         self.sdota_write_file = symbols["hs_sdota_write_file"]
         self.recv_all = symbols["hs_sock_recv_all"]
+        self.send_all = symbols["hs_sock_send_all"]
+        self.net_delta = symbols["hs_net_delta"]
 
     def map_into(self, uc: Uc) -> None:
         mapped: set[int] = set()
@@ -92,18 +97,22 @@ class Firmware:
                 uc.mem_write(vaddr, data)
         for start, size in (
             (XT4_SYNC_OPEN, PAGE),
+            (XT4_SYNC_READ, PAGE),
+            (XT4_FS_MOUNTED, PAGE),
+            (CARD_LOCK_PAGE, PAGE),
             (STACK_BASE, STACK_SIZE),
         ):
             ensure(start, size)
         ensure(LOG_STUB_BASE, LOG_STUB_SIZE)
+        uc.mem_write(CARD_LOCK_PAGE, b"\0" * PAGE)
         # hs_log_event may call the fixed logger entry on a write-failure
         # diagnostic.  Return immediately from anything in the logger range.
         uc.mem_write(LOG_STUB_BASE,
                      struct.pack("<I", 0xE12FFF1E) * (LOG_STUB_SIZE // 4))
         # Every intercepted callee returns with bx lr before the Python hook
         # supplies its result in r0.
-        for addr in (self.recv_all, XT4_SYNC_OPEN, XT4_SYNC_CLOSE,
-                     XT4_SYNC_WRITE, XT4_SYNC_SEEK):
+        for addr in (self.recv_all, self.send_all, XT4_SYNC_OPEN, XT4_SYNC_CLOSE,
+                     XT4_SYNC_WRITE, XT4_SYNC_SEEK, XT4_SYNC_READ, XT4_FS_MOUNTED):
             uc.mem_write(addr, struct.pack("<I", 0xE12FFF1E))
 
 
@@ -142,6 +151,8 @@ class Scenario:
         self.write_calls: list[tuple[int, int]] = []
         self.data = b""
         self.received = 0
+        self.progress_frames: list[tuple[int, int, int, int]] = []
+        self.sent_payloads: list[bytes] = []
 
     def path_at(self, uc: Uc, addr: int) -> str:
         raw = uc.mem_read(addr, 128).split(b"\0", 1)[0]
@@ -149,6 +160,20 @@ class Scenario:
 
     def make_hook(self, fw: Firmware, uc: Uc):
         def hook(uc: Uc, address: int, size: int, user_data) -> None:
+            if address == fw.send_all:
+                fd = uc.reg_read(UC_ARM_REG_R0)
+                buf = uc.reg_read(UC_ARM_REG_R1)
+                length = uc.reg_read(UC_ARM_REG_R2)
+                if fd == 0x55:
+                    payload = bytes(uc.mem_read(buf, length))
+                    self.sent_payloads.append(payload)
+                    if length >= 16:
+                        self.progress_frames.append(struct.unpack("<4I", payload[:16]))
+                uc.reg_write(UC_ARM_REG_R0, 1)
+                return
+            if address == XT4_FS_MOUNTED:
+                uc.reg_write(UC_ARM_REG_R0, 4)
+                return
             if address == fw.recv_all:
                 fd = uc.reg_read(UC_ARM_REG_R0)
                 buf = uc.reg_read(UC_ARM_REG_R1)
@@ -192,15 +217,15 @@ class Scenario:
                         self.positions[handle] = 0
                         self.files[path] = b""
                         uc.reg_write(UC_ARM_REG_R0, handle)
-                elif mode == 2:
+                elif mode in (2, 3):
                     if self.open_existing_fail or path not in self.files:
                         uc.reg_write(UC_ARM_REG_R0, 0)
                     else:
                         handle = self.next_handle
                         self.next_handle += 1
                         self.handles[handle] = path
-                        self.handle_modes[handle] = 2
-                        self.positions[handle] = len(self.files[path])
+                        self.handle_modes[handle] = mode
+                        self.positions[handle] = len(self.files[path]) if mode == 2 else 0
                         uc.reg_write(UC_ARM_REG_R0, handle)
                 else:
                     uc.reg_write(UC_ARM_REG_R0, 0)
@@ -214,6 +239,22 @@ class Scenario:
                 uc.reg_write(UC_ARM_REG_R0, 1 if fail else 0)
                 return
 
+            if address == XT4_SYNC_READ:
+                handle = uc.reg_read(UC_ARM_REG_R0)
+                length = uc.reg_read(UC_ARM_REG_R1)
+                buf = uc.reg_read(UC_ARM_REG_R2)
+                path = self.handles.get(handle)
+                if path is None:
+                    uc.reg_write(UC_ARM_REG_R0, -1 & 0xFFFFFFFF)
+                    return
+                current = self.files.get(path, b"")
+                position = self.positions.get(handle, 0)
+                payload = current[position:position + length]
+                uc.mem_write(buf, payload)
+                self.positions[handle] = position + len(payload)
+                uc.reg_write(UC_ARM_REG_R0, len(payload))
+                return
+
             if address == XT4_SYNC_SEEK:
                 handle = uc.reg_read(UC_ARM_REG_R0)
                 # AAPCS pads the 64-bit offset: r1 is unused padding, the
@@ -221,12 +262,14 @@ class Scenario:
                 offset = uc.reg_read(UC_ARM_REG_R2) | (uc.reg_read(UC_ARM_REG_R3) << 32)
                 whence = struct.unpack("<I", uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 4))[0]
                 self.seek_calls.append(handle)
-                if handle in self.handles and offset == 0 and whence == 0:
-                    self.positions[handle] = 0
-                uc.reg_write(
-                    UC_ARM_REG_R0,
-                    1 if handle in self.seek_fail_handles or offset != 0 or whence != 0 else 0,
-                )
+                fail = handle in self.seek_fail_handles or whence != 0 or handle not in self.handles
+                if not fail:
+                    path = self.handles[handle]
+                    if offset > len(self.files.get(path, b"")):
+                        fail = True
+                    else:
+                        self.positions[handle] = offset
+                uc.reg_write(UC_ARM_REG_R0, 1 if fail else 0)
                 return
 
             if address == XT4_SYNC_WRITE:
@@ -259,7 +302,7 @@ def run_case(
     name: str,
     data: bytes,
     expected_crc: int,
-    path: str = "A:\\ffboot.bin",
+    path: str = "A:\\FFBOOT.BIN",
     scenario: Scenario | None = None,
     expect_rc: int,
     existing: dict[str, bytes] | None = None,
@@ -305,6 +348,32 @@ def run_case(
     print(f"PASS {name}")
 
 
+def run_delta(fw: Firmware, delta: bytes, files: dict[str, bytes], *, expect_status: int,
+              expect_files: dict[str, bytes]) -> Scenario:
+    sc = Scenario(existing=dict(files))
+    sc.data = delta
+    uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    fw.map_into(uc)
+    uc.reg_write(UC_ARM_REG_SP, STACK_TOP)
+    uc.reg_write(UC_ARM_REG_LR, SENTINEL)
+    uc.reg_write(UC_ARM_REG_R0, 0x55)
+    uc.hook_add(UC_HOOK_CODE, sc.make_hook(fw, uc))
+    uc.emu_start(fw.net_delta, SENTINEL, count=40_000_000)
+    small = [payload for payload in sc.sent_payloads if len(payload) == 4]
+    if small:
+        got = struct.unpack("<I", small[-1])[0]
+        if got != expect_status:
+            raise AssertionError(f"delta status {got}, expected {expect_status}")
+    elif expect_status == 0:
+        raise AssertionError("delta sent no final status")
+    if sc.files != expect_files:
+        raise AssertionError(
+            f"delta files differ: {[(k, len(v)) for k, v in sc.files.items()]}, "
+            f"expected {[(k, len(v)) for k, v in expect_files.items()]}"
+        )
+    return sc
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hotswap-elf", type=Path, required=True,
@@ -316,7 +385,7 @@ def main() -> int:
     small_crc = zlib.crc32(small) & 0xFFFFFFFF
     big = bytes((i * 37 + 11) & 0xFF for i in range(BIG_FILE))
     big_crc = zlib.crc32(big) & 0xFFFFFFFF
-    path = "A:\\ffboot.bin"
+    path = "A:\\FFBOOT.BIN"
 
     # Creation path: mode 1 creates, seek 0 is issued, 4 KiB chunks are written
     # and the received bytes close with a matching CRC.
@@ -326,6 +395,8 @@ def main() -> int:
              expect_open_modes=[1], expect_close_count=1, expect_seek_count=1)
     if sc.received != len(small):
         raise AssertionError(f"create-and-write: received {sc.received}, expected {len(small)}")
+    if not any(frame[0] == 0x50525854 for frame in sc.progress_frames):
+        raise AssertionError("create-and-write: no SD_OTA progress frames")
 
     # Existing file: mode 1 succeeds and is treated as create/overwrite, then
     # seek 0, write and close.  The file is replaced from offset 0.
@@ -432,6 +503,42 @@ def main() -> int:
              scenario=ProbeCloseFail(existing={path: b"x"}, mode1_existing_fail=True),
              expect_rc=10, expect_open_modes=[1, 0],
              expect_close_count=1, expect_seek_count=0)
+
+    # Page-delta updater (command 4): validate old pages, patch through mode-2
+    # seek/write, then confirm read-back through mode-0 handles.
+    base_fb = bytearray((i * 17 + 3) & 0xFF for i in range(32768))
+    base_fi = bytearray((i * 29 + 5) & 0xFF for i in range(20480))
+    target_fb = bytearray(base_fb)
+    target_fi = bytearray(base_fi)
+    target_fb[8192:8200] = b"DELTA123"
+    target_fb[4096] ^= 0xFF
+    target_fi[4096:4100] = b"UPDT"
+    records = []
+    for file_id, base, target in ((1, bytes(base_fb), bytes(target_fb)),
+                                  (2, bytes(base_fi), bytes(target_fi))):
+        for offset in range(0, len(target), 4096):
+            old_page, new_page = base[offset:offset + 4096], target[offset:offset + 4096]
+            if old_page == new_page:
+                continue
+            records.append(struct.pack(
+                "<IIIII", file_id, offset, len(new_page),
+                zlib.crc32(old_page) & 0xFFFFFFFF,
+                zlib.crc32(new_page) & 0xFFFFFFFF) + new_page)
+    delta = struct.pack(
+        "<8I", 0x4C445458, 1, len(base_fb), len(base_fi),
+        zlib.crc32(bytes(target_fb)) & 0xFFFFFFFF,
+        zlib.crc32(bytes(target_fi)) & 0xFFFFFFFF,
+        len(records), 0) + b"".join(records)
+    files = {"A:\\FFBOOT.BIN": bytes(base_fb), "A:\\FFINIT.BIN": bytes(base_fi)}
+    expected = {"A:\\FFBOOT.BIN": bytes(target_fb), "A:\\FFINIT.BIN": bytes(target_fi)}
+    sc = run_delta(fw, delta, files, expect_status=0, expect_files=expected)
+    print(f"PASS delta-pages ({len(records)} records)")
+
+    # Wrong base page must fail before any write and report status 9.
+    bad = dict(files)
+    bad["A:\\FFBOOT.BIN"] = bytes(base_fb[:4096]) + b"\x00" * 4096 + bytes(base_fb[8192:])
+    run_delta(fw, delta, bad, expect_status=9, expect_files=bad)
+    print("PASS delta-base-mismatch")
 
     print("hotswap SD_OTA writer regression: PASS")
     return 0

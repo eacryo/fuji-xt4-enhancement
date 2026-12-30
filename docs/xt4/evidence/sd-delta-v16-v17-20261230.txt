@@ -1,0 +1,110 @@
+v16 -> v17 remote page-delta verification on X-T4 2.12 (2026-12-30)
+================================================================
+
+Result: PASS. The camera cold-booted the updated base and the exFAT volume
+remained healthy after six in-place 4 KiB page writes.
+
+Card preparation
+----------------
+The working exFAT card was repaired with diskutil and then populated by the
+card reader using upper-case on-disk names:
+  /Volumes/Untitled/FFBOOT.BIN  (v16 base, 70,504,448 bytes)
+  /Volumes/Untitled/FFINIT.BIN  (v16 base, 43,112 bytes)
+  /Volumes/Untitled/HOTSWAP.BIN
+Before eject:
+  diskutil verifyVolume /Volumes/Untitled
+    The volume appears to be OK
+    File system check exit code is 0
+
+v16 base hashes
+  FFBOOT.BIN e65f5e6c1f026744865dda7aeb7afc43c7b06af20b4bb8c114600241ce5aeb87
+  FFINIT.BIN 09b6fdc252e0373724bd687775f26cf529d8d1b13c48c6877dc313ee9c6b3606
+  HS_BUILD_MARKER 0x00101601
+
+v17 target hashes
+  ffboot.bin 88c96fe26c182018364b7f7dc0675e1fce313fc52c707694412707e68243622b
+  ffinit.bin 2e0c8f3c8dc19652eb8540ae6d4fe972729d808a1c17ab4ecac053404349ba5a
+  HS_BUILD_MARKER 0x00111601
+
+Delta package
+-------------
+/tmp/xt4-delta-v16-v17.bin (published as artifacts/.../sdota-delta.bin)
+  24,728 bytes total, 6 pages (ffboot 5, ffinit 1)
+  SHA-256 702faf7756824b3373c66c28b69ec6af412f6af2d98869ca446fb8ae73d3a7cd
+  ffboot CRC32 0x0f94d995, ffinit CRC32 0x77d498f2
+
+Server log summary (DISARMED until /tmp/xt4-hotswap.delta was created):
+  [hotswap] camera 192.168.0.103 polling active=0 old=0x00000000
+  [hotswap] DELTA armed; waiting for the next camera poll
+  [hotswap] DELTA from 192.168.0.103: sending 24728 bytes, 6 pages
+  [hotswap] DELTA camera stage=0x1 record=0 detail=0x6
+  ... stages 0xa..0xe (read old page), 0x14..0x18 (mode-2 write),
+      0x1e..0x21 (independent read-back), 0x28 (record done) for records 0..5
+  [hotswap] DELTA finished: status=0 (OK)
+After status 0 the end-of-update event 0xB9 is written with status 0.
+
+Post-update boot confirmation
+-----------------------------
+After power-off and Fn1 + rear dial SD cold boot, /tmp/xt4-hotswap.log was
+touched to request the current AF log. Server saved:
+  artifacts/xt4-wifi-logs/AF000002-20261230-175531.LOG
+  686,080 bytes, crc=0x799f9ec8
+Parsed controller events:
+  seq=0x6a event=0xB0 a=0x6500a8c0 b=0x494d c=0 d=2
+  seq=0x6b event=0xBD a=0x00111601 b=0x2
+0xBD.a is the v17 target build marker, proving the remote delta took effect
+and the new base cold-booted.
+
+Final card audit on Mac (read-only)
+-----------------------------------
+Directory listing at /Volumes/Untitled (upper-case actual names):
+  AF000001.LOG   942080 bytes (last write 17:52)
+  AF000002.LOG   868352 bytes (last write 17:56)
+  FFBOOT.BIN   70504448 bytes  upper-case directory entry, preserved
+  FFINIT.BIN      43112 bytes  upper-case directory entry, preserved
+  HOTSWAP.BIN     45698 bytes
+  HS_NET.TXT, FFDB/, LT1/, LUT.CFG
+Hashes:
+  /Volumes/Untitled/FFBOOT.BIN
+    88c96fe26c182018364b7f7dc0675e1fce313fc52c707694412707e68243622b
+  /Volumes/Untitled/FFINIT.BIN
+    2e0c8f3c8dc19652eb8540ae6d4fe972729d808a1c17ab4ecac053404349ba5a
+  HOTSWAP.BIN unchanged
+    b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+FFBOOT.BIN and FFINIT.BIN exactly match the v17 targets above.
+diskutil verifyVolume /Volumes/Untitled:
+  Performing fsck_exfat -n -x /dev/rdisk6s1
+  ...
+  Checking file system hierarchy
+  Checking active bitmap
+  The volume appears to be OK
+  File system check exit code is 0
+
+Offline regressions run on the same source/build
+------------------------------------------------
+  tools/test_hotswap_sdota.py --hotswap-elf .../v17/hotswap.elf   PASS
+    (including delta-pages 3 records and delta-base-mismatch status 9)
+  tools/test_hotswap_protocol.py --ffboot ... --ffinit ... --container ...
+    PASS (including DELTA cmd=4 payload, progress frame, status=0, one-shot
+    disarm)
+  tools/verify_xt4_hooks.py ...                                    PASS
+  tools/verify_hotswap.py ...                                      PASS
+  tools/test_lut_menu_emulator.py --ffboot .../v17/ffboot.bin \
+    --hotswap-elf .../v17/hotswap.elf --lut-elf .../v17/lut.elf \
+    --work /tmp/xt4-lut-menu-v17-test --wall-seconds 500             PASS
+    (real scan, reload, OFF/DISPLAY/STILLS routing; final shared state
+     LT2/PORTRA.CUB, guard ready=1, debug READY=1)
+  tools/test_hotswap_emulator.py --ffboot .../v17/ffboot.bin \
+    --container .../v17/HOTSWAP.BIN --hotswap-elf .../v17/hotswap.elf PASS
+    (HOTSWAP emulator test OK; active_slot=1, commits=1, status_written=1)
+
+Root cause reminder
+-------------------
+The exFAT NameHash loop in stock FileX writable close (0x00E3DA48-0x00E3DA94)
+does not up-case the serialized filename. Lower-case on-disk names therefore
+get an invalid NameHash and are removed by fsck ("Invalid file name in /").
+The earlier v10->v11 delta wrote the correct file contents but used lower-case
+on-disk ffboot.bin and still corrupted the volume. With upper-case on-disk
+names and mode-2 page writes, the same style of update now leaves the volume
+healthy. Mode 3 ('s') is destructive ('w') and zero-truncated ffboot.bin in
+the v12->v13 experiment; it is not used.

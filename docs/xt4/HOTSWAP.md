@@ -1,8 +1,10 @@
 # X-T4 2.12 A/B RAM 热更新与 SD_OTA（SD 兜底 + 局域网 TCP 下发）
 
-状态：**A/B 模块热更新和无线日志拉取已在真机验证通过（2026-12-29，官方 stock 2.12 fast base 构建、当时布局）。** 相机通过原厂“无线TETHER拍摄固定”连上服务端，下载 XTH1 容器并热切换到 Slot B；AF 日志记录 `B6`（L1 表项 `0x04516c16 → 0x04516c06`）、`B7/B8`（Slot B 探针返回 `0x5A`）和 `B4`（提交 Slot B），之后继续记录 14,267 条 AF 事件，相机稳定运行未再卡死。调试曾发现：不清 XN 时 Slot B 不可执行；只清 XN 而在修改页表项后未做 D-Cache clean 时真机仍卡死；加入页表项 D-Cache clean 后通过。LUT.CUB 在本次验证中未放入，LUT 路径仍需单独验证。
+状态（2026-12-30）：**A/B 模块热更新、无线日志拉取和 4 KiB 页差分更新 base 均已在真机验证通过。** 当前包为 **v17**（xt4-212-patcher / X-T4-SDboot base + fast `ffinit` + 安全 FULL AF/眼 + 日志 + LUT 菜单 + A/B 热更 + 无线拉日志 + 页差分）。v16→v17 仅发送 **24,728 字节、6 页**，返回 `status=0`；关机后按 **Fn1 + 后拨轮**冷启动，上传日志 `0xBD a=0x00111601` 确认 v17；卡 `diskutil verifyVolume` 退出码 0，实际大写目录项 `FFBOOT.BIN` / `FFINIT.BIN` 保留，哈希与目标一致。
 
-当前 `artifacts/xt4-2.12-hotswap-experimental/` 包已重新基于 **xt4-212-patcher / X-T4-SDboot base** 构建（包含 REALA ACE、NOSTALGIC Neg. 等附加胶片模拟），并叠加同一套 AF/日志/LUT/热更新/局域网日志模块和 SD_OTA；配套 fast `ffinit`。新布局（跳转表 `0x0089B000`、控制器 `.text` `0x0089C008`、元数据/guard `0x0089B800..0x0089B82F`、Slot B 3 段含探针）已真机冷启动运行，**相机侧 SD_OTA 写卡已真机验证通过（服务端收到 status=0，日志 `0xB9 a=0`，写入 70.5 MB `ffboot.bin` + 43 KB `ffinit.bin`）**；**新布局 ABI 2 A/B 模块热换也已真机验证通过**（`B6/B7/B8/B4`，提交后继续 926 条 AF 事件）。上面的 2026-12-29 A/B 热换真机证据来自官方 stock fast base 构建（ABI 1 布局）。
+**根因与关键约束**：原厂 FileX 在可写关闭时重算 exFAT `NameHash` 没有把文件名转成大写，卡上由 Mac 创建的小写 `ffboot.bin` 目录项会被写成非法项，`fsck_exfat` 报 `Invalid file name in /` 并删除。修复要求**卡上实际目录项**为 `FFBOOT.BIN` / `FFINIT.BIN`（不只是代码路径大写），差分写使用 mode 2 并逐页校验旧/新 CRC、close 前 seek 回原 EOF、写入后用独立句柄回读；`mode 3 ('s')` 内部会变成 `'w'` 并截断旧文件，已排除。**整包 70.5 MB SD_OTA（`cmd=3`）不再推荐，远程更新改用页差分（`cmd=4`）**；完整根因、协议、操作和证据见 [SD-OTA-AND-DELTA.md](SD-OTA-AND-DELTA.md) 与 [evidence/sd-delta-v16-v17-20261230.txt](evidence/sd-delta-v16-v17-20261230.txt)。旧 `evidence/sd-ota-card-corruption-20261230.txt` 保留历史，并在末尾更正了此前把 bitmap 损坏仅归因于传输中断的错误结论。
+
+新布局（跳转表 `0x0089B000`、控制器 `.text` `0x0089C008`、元数据/guard `0x0089B800..0x0089B82F`、Slot B 3 段含探针）已真机冷启动运行，**新布局 ABI 2 A/B 模块热换已真机通过**（`B6/B7/B8/B4`，提交后继续 926 条 AF 事件）。早期 2026-12-29 A/B 热换证据来自官方 stock fast base 构建（ABI 1 布局）。
 
 当前热更新 ABI 为 **2**（布局变更后从 1 提升）：跳转表/控制器地址与 ABI 1 不兼容，旧相机应拒绝 ABI 2 容器，避免误换到未初始化的跳转表。
 
@@ -25,7 +27,7 @@
 | `0x0089B000..0x0089B7FF` | 2 KiB | 固定跳转表：256 项，每项 `ldr pc,[pc,#-4]` + `.word target` |
 | `0x0089B800..0x0089B82F` | 48 B | 控制器初始化一次性 guard（`0x0089B800`）与 `.modulemeta`/`.zerobss` 元数据（`0x0089B810`/`0x0089B820`） |
 | `0x0089C000..0x0089C007` | 8 B | 日志器 guard（属于 `logger.elf`，控制器不得覆盖） |
-| `0x0089C008` 起 | 最多 `0x3FF8`（当前 `0x2D3C`） | `hotswap.elf` `.text`：固定热更控制器（SD/网络读取、校验、写槽、切换、SD_OTA） |
+| `0x0089C008` 起 | 最多 `0x3FF8`（当前 `0x3BE4`） | `hotswap.elf` `.text`：固定热更控制器（SD/网络读取、校验、写槽、切换、SD_OTA） |
 | `0x00898480` / `0x008995A0` / `0x0089B830` | `0x84E` / `0x744` / `0x638` | 机内 LUT 菜单附加段：初始化与属性表、目录扫描任务、菜单 hook/入口（见 `SD-LUT-MENU-PROTOTYPE.md`） |
 | `0x0089A940` | `0x2AC` | LUT 模块 hook 入口附加段（避开主 LUT 代码槽限制） |
 | Slot A | 多个固定段 | 现有冷启 AF/眼模块：AF `.text @0x890000`、`eye_window36 @0x898000`、`eye_flow+model @0x899000/0x89A000`；当前 4 个段 |
@@ -62,15 +64,17 @@ Slot A 的旧代码在热换到 B 时保持原样；再次热换（目标 A）�
 
 ## 3. 使用
 
-### 3.1 推荐：局域网 TCP 下发（不用拔卡、不用重启）
+### 3.1 局域网 TCP：模块在线热换与 base 远程更新
 
 `artifacts/xt4-2.12-hotswap-experimental/` 包含 `ffboot.bin`、`ffinit.bin`、
 `HOTSWAP.BIN`、`HS_NET.TXT.example`（以及 README、SHA256SUMS、报告）。
 
 **一次性准备：**
 
-1. 备份 SD 卡。卡根目录放 `ffboot.bin`、`ffinit.bin`，以及从
-   `HS_NET.TXT.example` 复制出来并改名的 `HS_NET.TXT`。
+1. 备份 SD 卡。卡根目录实际放 **`FFBOOT.BIN`、`FFINIT.BIN`（大写目录项）**、
+   `HOTSWAP.BIN`，以及从 `HS_NET.TXT.example` 复制出来并改名的 `HS_NET.TXT`。
+   原厂 FileX 的小写 NameHash bug 会在可写关闭时破坏小写 `ffboot.bin` 目录项，
+   所以若卡上原有小写名，先在 Mac 删除旧项再以大写名拷入并复查文件系统。
 2. `HS_NET.TXT` 写开发机的局域网 IPv4 和端口，一行即可，例如：
 
    ```
@@ -121,14 +125,20 @@ Slot A 的旧代码在热换到 B 时保持原样；再次热换（目标 A）�
    回到 DISARMED。也可以启动时加 `--arm` 恢复自动下发。SD_OTA 使用同一服务端，
    默认 `--sdota-ffboot`/`--sdota-ffinit` 就指向 `artifacts/xt4-2.12-hotswap-experimental/`
    中的 `ffboot.bin`/`ffinit.bin`，`--sdota-trigger-file` 默认为
-   `/tmp/xt4-hotswap.sdota`；要发送另一对 base 时用这三个选项覆盖。`--container` 和
-   日志相关选项保持原用途，彼此独立。
+   `/tmp/xt4-hotswap.sdota`；要发送另一对 base 时用这三个选项覆盖。页差分的
+   `--delta-file` 默认 `/tmp/xt4-sdota-delta.bin`、`--delta-trigger-file` 默认
+   `/tmp/xt4-hotswap.delta`；**日常 base 更新推荐显式指定
+   `--delta-file artifacts/xt4-2.12-hotswap-experimental/sdota-delta.bin` 并触发
+   `/tmp/xt4-hotswap.delta`**（见 3.1.3）。`--container` 和日志相关选项保持原用途，
+   彼此独立。
 3. 相机每约 2 秒连接一次 `HS_NET.TXT` 里的 `IP:端口`，发送 v2 请求
    `{magic 'XT4V', active_slot, last_header_crc32, abi_version}`。服务端回复
    12 字节 `{magic 'XT4S', cmd, length}`：`cmd=0` 无更新；`cmd=1` 后紧跟
    `length` 字节 XTH1 容器（需要先 ARMED 且 CRC 不同）；`cmd=2` 表示请相机上传
-   当前 AF 日志；`cmd=3` 表示 SD_OTA（`length=0`，随后发送 24 字节元数据和
-   `ffboot.bin`/`ffinit.bin`，见 3.1.2）。旧固件的 `XT4Q`/`XT4R` 请求服务端仍兼容。
+   当前 AF 日志；`cmd=3` 表示旧整包 SD_OTA（`length=0`，随后发送 24 字节元数据和
+   `ffboot.bin`/`ffinit.bin`，历史路径见 3.1.2）；`cmd=4` 表示 **4 KiB 页差分**
+   （`length=0`，随后发送 32 字节头与逐页记录，见 3.1.3）。
+   旧固件的 `XT4Q`/`XT4R` 请求服务端仍兼容。
 4. 相机校验、写非活跃槽并切换后，会在 SD 卡根目录新建一个
    `HSxxxxxx.TXT`，内容形如：
 
@@ -174,7 +184,11 @@ u32 CRC-32
 > 下可以连上服务端、下载容器并提交；Slot B 卡死问题见文末风险 #9（XN 页权限，已在
 > 控制器中修复）。新布局 ABI 2 热换、SD_OTA 写卡及写卡后重新冷启动均已于 2026-12-30 真机验证通过。
 
-### 3.1.2 SD_OTA：无线写入整包 base（写卡成功后仍需冷启动）
+### 3.1.2 整包 SD_OTA：历史路径（`cmd=3`，不再推荐）
+
+> **已弃用**：本节描述 70.5 MB 整包 mode-1 写入，保留作历史验证。
+> 日常远程更新请用 3.1.3 页差分；若卡上旧目录项是小写 `ffboot.bin`，
+> 本路径的可写关闭仍会触发 exFAT NameHash bug。
 
 需要更新 `ffboot.bin`/`ffinit.bin`（例如换用包含新胶片模拟/菜单资源的 base）时，
 用这一路。它仍然由相机主动轮询、电脑端一次性触发，**不是在线整机热换**：
@@ -239,6 +253,37 @@ u32 CRC-32
 - **安全**：SD_OTA 复用明文、无认证的 TCP 通道；任何能冒充或控制 `HS_NET.TXT`
   所指向服务器的人都能覆盖卡上的 `ffboot.bin`/`ffinit.bin`。仅限可信局域网和自己
   控制的服务器。
+
+### 3.1.3 页差分：只写变化的 4 KiB 页（`cmd=4`，推荐）
+
+服务端 `--delta-file` 指向差分包（默认 `/tmp/xt4-sdota-delta.bin`），
+`--delta-trigger-file` 默认 `/tmp/xt4-hotswap.delta`；`touch /tmp/xt4-hotswap.delta`
+或在交互终端输入 `delta`/`patch` 触发一次。服务端回复
+`XT4S {cmd=4, length=0}` 后发送差分包，相机在同一连接回传 16 字节进度帧
+`{magic 'TXUP', code, index, detail}`，最后发送 4 字节状态。服务端实时打印
+`DELTA camera stage=...`，完成后打印 `DELTA finished: status=...`。
+
+差分包（`tools/make_sdota_delta.py` 生成）由 32 字节头 `XTDL` v1 和若干页记录组成：
+
+```text
+header: magic=0x4C445458, version=1, ffboot_len, ffinit_len,
+        target_ffboot_crc32, target_ffinit_crc32, records, reserved=0
+record: file_id (1=FFBOOT.BIN, 2=FFINIT.BIN), offset (4 KiB aligned),
+        length, old_crc32, new_crc32, data[length]
+```
+
+相机对每页：mode 0 读旧页校验 `old_crc32`（不匹配 status 9，不写）；接收新页并
+校验 `new_crc32`（不匹配 status 10）；mode 2 seek/写、close 前 seek 回原 EOF；
+独立 mode 0 回读并校验 `new_crc32`（不匹配 status 11）。状态码：
+0 OK、1 卡锁、2 盘、3 网络、4 头、5 打开、6 seek/read、7 写、8 close、
+9 旧页 CRC、10 新页 CRC、11 回读 CRC、12 记录非法。结果记日志 `0xB9`
+（a=status、b/c=ffboot/ffinit 长度、d=记录数）。
+
+**卡上实际文件名必须是 `FFBOOT.BIN` / `FFINIT.BIN` 大写目录项**；差分包 base 必须
+与当前卡版本完全匹配。写入成功后仍需关机、按 **Fn1 + 后拨轮**冷启动才加载新 base。
+多页更新仍非原子事务、无自动回滚；写入中断可能留下混合页，需关机后用读卡器恢复。
+2026-12-30 真机 v16→v17：6 页、24,728 字节、status=0，冷启动标记 `0x00111601`，
+卡 `verifyVolume` 退出码 0。详见 [SD-OTA-AND-DELTA.md](SD-OTA-AND-DELTA.md)。
 
 ### 3.2 SD 兜底模式（没有 `HS_NET.TXT` 时）
 
@@ -374,8 +419,9 @@ python3 tools/build_xt4_image.py \
   | `0xB6` | Slot B 页表 XN 处理 | L1 旧表项 | L1 新表项 | TTBR0 表基址 | 0=布局不符拒绝，1=已清 XN，2=原本可执行 |
   | `0xB7` | 即将调用 Slot B 探针 | 探针地址 0x0452FF00 | 0 | 0 | 0 |
   | `0xB8` | Slot B 探针返回 | 实际返回值 | 期望值 0x5A | 0 | 1=返回值正确 |
-  | `0xB9` | SD_OTA 写卡结束（成功或失败） | status（0–10，见 3.1.2） | ffboot 长度 | ffinit 长度 | 0 |
+  | `0xB9` | 整包 SD_OTA 或页差分结束 | status（见 3.1.2/3.1.3） | ffboot 长度 | ffinit 长度 | 记录数（整包为 0） |
   | `0xBA` | SD_OTA 写失败细节 | `0x100|mode` | 已写字节偏移 | `XT4_SYNC_WRITE` 返回值 | 句柄 |
+  | `0xBD` | 启动构建标记 | `HS_BUILD_MARKER` | ABI 版本 | 0 | 0 |
 
   为避免频繁写卡，`0xB2/0xB3` 在状态不变时最多每 30 次网络尝试记一条；
   `0xB1/0xB5` 只在状态变化时记录。`HS*.TXT` 只在成功提交时写。
@@ -411,11 +457,11 @@ python3 tools/build_xt4_image.py \
    否则必须重新构建冷启 `ffboot.bin`/`ffinit.bin`，并重新 SD 冷启动。新的
    `ffboot.bin`/`ffinit.bin` 可以用 SD_OTA 无线写卡（或拔卡替换），但写卡成功后
    仍要断电冷启动才生效。
-5. **持久化与整包更新**：在线 A/B 热换只存在 RAM；重启后回到 SD 卡上的 ffboot
-   版本。整包 base（`ffboot.bin`/`ffinit.bin`，含胶片模拟/菜单资源等）的变更通过
-   SD_OTA 无线写卡（或拔卡替换文件）后再关机重新 SD 冷启动加载；SD_OTA 写卡成功后
-   相机仍运行旧 RAM 镜像，不会在线把整机切换到新 base。在线 A/B 热换始终只替换
-   注入的 AF/眼模块（约 45 KB XTH1）。
+5. **持久化与整包更新**：在线 A/B 热换只存在 RAM；重启后回到 SD 卡上的 base
+   版本。base（`FFBOOT.BIN`/`FFINIT.BIN`，含胶片模拟/菜单资源等）的变更通过
+   **4 KiB 页差分（cmd=4，推荐）** 或拔卡替换文件后再关机重新 SD 冷启动加载；页差分
+   成功后相机仍运行旧 RAM 镜像，不会在线把整机切换到新 base。在线 A/B 热换始终只
+   替换注入的 AF/眼模块（约 45 KB XTH1）。旧整包 SD_OTA（cmd=3）不再推荐。
 6. **网络路径真机验证情况**：X-T4 的 KASAGO socket 入口来自 GFX100S 2.13 对应函数
    的指令归一化匹配（逐函数 80/80 或到函数结束一致，映射记录见
    [evidence/wifi-symbol-map.txt](evidence/wifi-symbol-map.txt)），并用
@@ -442,23 +488,22 @@ python3 tools/build_xt4_image.py \
    当前版本在写页表项后做 D-Cache clean，并记录 `B6`（旧/新表项）；提交前调用
    Slot B 里固定地址 `0x0452FF00` 的 8 字节探针（`B7` 调用前、`B8` 返回 0x5A）。
    真机验证 `B6/B7/B8/B4` 全部成功，说明页表权限和 Slot B 执行问题已解决。
-10. **SD_OTA 原地写卡风险**：SD_OTA 用同步 FileX 直接覆盖 `A:\ffboot.bin`/
-    `A:\ffinit.bin`（已存在时 mode 2 + seek 0，不存在时创建），按 4 KiB 分块接收，
+10. **写入风险（历史整包 SD_OTA）**：SD_OTA 用同步 FileX 直接覆盖 `A:\ffboot.bin`/
+    `A:\ffinit.bin`（已存在时 mode 2 + seek 0，不存在时创建；此描述为历史实现），按 4 KiB 分块接收，
     只校验收到的字节 CRC32，**没有整文件回读校验**，也没有原子重命名或回滚。
     当前包传输约 70.5 MB + 43 KB，2.4 GHz Wi-Fi 下耗时取决于网络；写入期间必须
     保持稳定供电，不要关机、拔卡或断开 Wi-Fi，否则可能留下半覆盖的 base。
     失败后相机仍运行旧 RAM 镜像：不要重启，重新触发 SD_OTA；若无法重试，关机后
     把卡插到 Mac 恢复 `ffboot.bin`/`ffinit.bin`，或按恢复步骤不插卡开机回原厂。
     状态码、日志 `0xB9` 和服务端等待的 4 字节状态见 3.1.2。SD_OTA 不写 NOR/BKUP。
+    **页差分（3.1.3）** 只写变化页、每页校验旧/新 CRC 并回读，但仍非原子事务；
+    卡上文件名必须大写，否则可写关闭仍会触发 exFAT NameHash bug。
 
 ## 6. 待验证与下一步
 
-1. 真机复测当前 xt4-212 重定基包（xt4-212 `ffboot` + fast `ffinit`）：新布局
-   下的 A/B 模块热换、AF/眼稳定性和更长时间运行；测量 fast `ffinit` 的实际启动耗时。
-2. 真机验证新布局：跳转表 `0x0089B000`、控制器 `.text` `0x0089C008`、元数据/guard
-   `0x0089B800..0x0089B82F`、Slot B 3 段（含探针）下的 `B6/B7/B8/B4`、`HS*.TXT`
-   和页表 XN 处理。
-3. 真机确认 SD_OTA 写卡后重新冷启动可加载新 base；继续覆盖失败码 1–10 路径、
-   CRC 不符、断网/写卡中断，以及失败后不重启可重试或从 Mac 恢复。
-4. 继续验证长时间/反复热更新、退出 TETHER 后拍摄、断线重连和坏容器拒绝；验证
-   热更新与 `LUT.CUB` 同时使用；保持明文网络仅用于可信局域网。
+1. 继续验证 v17 的 AF/眼长时间稳定性和反复 A/B 热更新；测量 fast `ffinit` 实际启动耗时；
+   验证 LUT 菜单三行显示与实际出图，以及热更新与 LUT 同时使用。
+2. 页差分失败路径：错误 base（status 9）、错误页 CRC（status 10）、回读不符（status 11）、
+   断网、断电后混合页恢复，以及从 Mac 用读卡器恢复大写 base。
+3. 继续验证长时间/反复热更新、退出 TETHER 后拍摄、断线重连和坏容器拒绝；保持明文网络
+   仅用于可信局域网。旧整包 SD_OTA 不再作为日常更新路径。

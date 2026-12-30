@@ -5,8 +5,11 @@
 > `LUT FILE` 真实枚举卡上 `A:\LTn\*.CUB`；菜单状态通过共享 RAM 驱动
 > `native_lut.c` 实时加载/卸载，无需重启；`DISPLAY ONLY` 与
 > `STILLS + DISPLAY` 的取景/静帧路由已在模拟器中区分。
-> **已用读卡器写入当前 SD 卡（2026-12-30 15:42），真机冷启动验证待做。**
-> 远程 SD_OTA 在 15:39 再次中断并损坏卡上 exFAT bitmap，随后已修复卡并改用读卡器写入。
+> **当前 v17 已写入 SD 卡并真机冷启动运行**（2026-12-30；启动事件 `0xBD a=0x00111601`），
+> 菜单三行显示和实际出图的手动确认仍建议补做。
+> v16→v17 页差分远程更新已真机通过（24,728 字节、6 页、status=0），完成后
+> `diskutil verifyVolume` 退出码 0、大写目录项与文件哈希正确；此前的远程整包 SD_OTA
+> 失败根因是 exFAT 小写文件名 NameHash bug，详见 [SD-OTA-AND-DELTA.md](SD-OTA-AND-DELTA.md)。
 > 原厂没有 LUT 菜单；这三行是新增的。默认模式保持 **OFF**，不覆盖原厂胶片模拟。
 
 ## 1. 菜单与状态
@@ -48,7 +51,7 @@ LUT FILE        当前文件夹内按名字排序的真实 .CUB 列表（最多 
 | menu_commit 入口 | `0x020517FC` |
 | 共享菜单状态 `LutMenuShared` | `0x0450FF00`（88 B） |
 | 控制器 BSS | `0x044E0000..0x044E6C48`（< `0x7000`） |
-| 控制器 `.text` | `0x0089C008..`（当前 `0x2D3C`，槽上限 `0x3FF8`） |
+| 控制器 `.text` | `0x0089C008..`（当前 `0x3BE4`，槽上限 `0x3FF8`） |
 | 菜单初始化/属性表附加段 | `0x00898480`（`0x84E`，`0x898480..0x899000` 间隙） |
 | 菜单扫描任务附加段 | `0x008995A0`（`0x744`，`0x899588..0x89A000` 间隙） |
 | 菜单 hook/入口附加段 | `0x0089B830`（`0x638`，`0x89B830..0x89C000` 间隙） |
@@ -142,10 +145,10 @@ lookup（取景/监视），`0x208b274` 以 `r2=0` 调用 lookup（静帧）。�
 
 ```sh
 /tmp/xt4-venv/bin/python tools/test_lut_menu_emulator.py \
-  --ffboot /tmp/xt4-hs-image-menu-v5/ffboot.bin \
-  --hotswap-elf /tmp/xt4-hs-build-menu-v5/hotswap.elf \
-  --lut-elf /tmp/xt4-hs-build-menu-v5/lut.elf \
-  --work /tmp/xt4-lut-menu-v5-test --wall-seconds 500
+  --ffboot /tmp/xt4-hs-image-menu-v17/ffboot.bin \
+  --hotswap-elf /tmp/xt4-hs-build-menu-v17/hotswap.elf \
+  --lut-elf /tmp/xt4-hs-build-menu-v17/lut.elf \
+  --work /tmp/xt4-lut-menu-v17-test --wall-seconds 500
 ```
 
 `test_lut_menu_emulator.py` 使用虚拟卡：
@@ -180,18 +183,17 @@ LT2/PORTRA.CUB         生成 16³ warm（红/蓝缩放不同）
 其他回归在同一镜像通过：`verify_xt4_hooks.py`（10 trampoline + 16 direct BL +
 1 fixed patch）、`test_hotswap_sdota.py`、`test_hotswap_emulator.py`（Slot B 提交）。
 
-最新镜像（构建产物，尚未写入当前卡）：
+当前 v17 镜像（已写入当前卡并真机冷启动运行）：
 
 ```text
-ffboot.bin  SHA-256 5b5324e0910d615f5d0ad9f77b78821e3ccc0e4e23055858361b822082b28fe8
-ffinit.bin  SHA-256 3f2c2bbe88bd0e730470ace2ad7bac06c25a6a0d02bb479dbf0413f767ea74fb
+FFBOOT.BIN  SHA-256 88c96fe26c182018364b7f7dc0675e1fce313fc52c707694412707e68243622b
+FFINIT.BIN  SHA-256 2e0c8f3c8dc19652eb8540ae6d4fe972729d808a1c17ab4ecac053404349ba5a
 HOTSWAP.BIN SHA-256 b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
 ```
 
 ## 6. 仍需真机验证 / 已知限制
 
-1. **真机冷启动**：把卡插回相机后用 **Fn1 + 后拨轮**加载本版，确认 IMAGE
-   QUALITY 中三行正常、`LUT FILE` 显示卡上真实文件名、选择后无需重启即生效。
+1. **真机菜单确认**：v17 已真机冷启动成功；仍需人工确认 IMAGE QUALITY 中三行正常、`LUT FILE` 显示卡上真实文件名、选择后无需重启即生效并实际出图。
 2. **真实画面与拍摄**：分别测试 `OFF`、`DISPLAY ONLY`、`STILLS + DISPLAY`，
    确认 `DISPLAY ONLY` 只改变取景/显示、静帧照片保持原厂；测试 LT1/LT2 切换、
    文件排序、≤64 个文件、无卡/空文件夹、卡移除后的安全降级。
@@ -201,8 +203,4 @@ HOTSWAP.BIN SHA-256 b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1
    只在 `hs_task` 中扫描（网络轮询期间不抢占），不会在菜单 hook 里阻塞。
 5. 共享块位于 LUT 模块 BSS 保留区 `0x0450FF00`，与控制器 BSS 分离；若未来
    改变两端布局，必须同步更新 `lut_menu_shared.h`、两个链接脚本和断言。
-6. **远程 SD_OTA 远程整包写卡仍不可用**：2026-12-30 15:39 第三次尝试在约
-   75 秒后 `Broken pipe`，卡上 `ffboot.bin` 丢失并再次出现 exFAT active
-   bitmap 损坏；修复后本版用读卡器直接写入。重复模式说明卡损坏是被中断的
-   写卡结果，真正的中断源（相机自动关机/掉电、崩溃或 FileX 大文件写入问题）
-   仍需定位；目前不要用远程 SD_OTA 更新整包。
+6. **远程更新状态**：旧整包 SD_OTA（cmd=3）不再推荐；推荐 4 KiB 页差分（cmd=4），已真机验证 v16→v17（24,728 字节、6 页、status=0，冷启动 `0xBD a=0x00111601`，卡 `verifyVolume` OK）。**卡上实际目录项必须是 `FFBOOT.BIN` / `FFINIT.BIN` 大写**，否则会触发原厂 FileX 的 exFAT NameHash 写回 bug。详见 [SD-OTA-AND-DELTA.md](SD-OTA-AND-DELTA.md)。

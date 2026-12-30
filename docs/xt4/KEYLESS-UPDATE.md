@@ -150,8 +150,10 @@ python3 tools/build_hotswap_probe_container.py \
 
 - 模块级在线热换：`touch /tmp/xt4-hotswap.arm`，约 45 KB ABI 2 XTH1 容器，
   不需要重启（仅替换注入的 AF/眼模块）。
-- 整包 base：`touch /tmp/xt4-hotswap.sdota` 下载并写 `ffboot.bin`/`ffinit.bin`，
-  写完后必须关机，按 **Fn1 + 后拨轮**冷启动；这是当前已真机验证的整包更新方式。
+- base 更新：`touch /tmp/xt4-hotswap.delta` 发送 4 KiB 页差分（`cmd=4`），每页校验
+  旧/新 CRC 并回读；卡上实际目录项必须是 `FFBOOT.BIN` / `FFINIT.BIN` 大写。写完后
+  必须关机，按 **Fn1 + 后拨轮**冷启动；v16→v17（6 页、24,728 字节）已真机验证。
+  旧整包 SD_OTA（`cmd=3`）不再推荐。详见 [SD-OTA-AND-DELTA.md](SD-OTA-AND-DELTA.md)。
 - 服务端默认 DISARMED；不修改内部 NOR/闪存。
 
 ## P1 大内存池只读快照（2026-12-30）

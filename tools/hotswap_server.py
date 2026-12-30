@@ -56,7 +56,12 @@ CMD_NONE = 0
 CMD_HOTSWAP = 1
 CMD_SENDLOG = 2
 CMD_SDOTA = 3
+CMD_DELTA = 4
 SDOTA_MAGIC = 0x46345458  # 'XT4F'
+SDOTA_PROGRESS_MAGIC = 0x50525854  # 'TXRP' progress frame from newer firmware
+DELTA_MAGIC = 0x4C445458  # 'XTDL' page-delta header
+DELTA_PROGRESS_MAGIC = 0x50525855  # 'TXUP' delta stage frame
+DELTA_VERSION = 1
 
 
 def recv_exact(conn: socket.socket, length: int) -> bytes | None:
@@ -69,6 +74,109 @@ def recv_exact(conn: socket.socket, length: int) -> bytes | None:
     return bytes(data)
 
 
+def sendall_with_progress(conn: socket.socket, data: bytes, label: str,
+                          step: int = 8 * 1024 * 1024) -> None:
+    """Send one SD_OTA file and print progress every `step` bytes.
+
+    A failing card write leaves the camera unable to answer; seeing the last
+    acknowledged byte helps distinguish an early transport/write failure from
+    a failure near the end of ffboot or during ffinit.  The protocol itself is
+    unchanged (the receiver sees one contiguous TCP byte stream).
+    """
+    total = len(data)
+    sent = 0
+    next_report = step
+    started = time.monotonic()
+    while sent < total:
+        piece = data[sent:sent + 262144]
+        try:
+            conn.sendall(piece)
+        except OSError as exc:
+            elapsed = max(time.monotonic() - started, 0.001)
+            print(f"[hotswap] SD_OTA {label}: send failed after "
+                  f"{sent}/{total} bytes ({elapsed:.1f}s): {exc}", flush=True)
+            raise
+        sent += len(piece)
+        if sent >= next_report or sent == total:
+            elapsed = max(time.monotonic() - started, 0.001)
+            print(f"[hotswap] SD_OTA {label}: sent {sent}/{total} bytes "
+                  f"({elapsed:.1f}s)", flush=True)
+            while next_report <= sent:
+                next_report += step
+
+
+def sdota_reader(conn: socket.socket, state: dict, done: threading.Event) -> None:
+    """Read camera progress frames and the final SD_OTA status concurrently.
+
+    New camera firmware sends 16-byte frames {magic, (tag<<8)|stage, received,
+    written} while the host is still sending ffboot.  Older firmware sends only
+    the final 4-byte status.  The stage distinguishes a camera stuck waiting
+    for the next socket chunk from one stuck inside the FileX write.
+    """
+    printed: dict[int, int] = {}
+    try:
+        while True:
+            raw = recv_exact(conn, 4)
+            if raw is None:
+                state["error"] = "camera closed before status"
+                return
+            value = struct.unpack("<I", raw)[0]
+            if value == SDOTA_PROGRESS_MAGIC:
+                body = recv_exact(conn, 12)
+                if body is None:
+                    state["error"] = "truncated camera progress frame"
+                    return
+                phase, received, written = struct.unpack("<III", body)
+                state["last"] = (phase, received, written)
+                tag, stage = phase >> 8, phase & 0xFF
+                previous = printed.get(tag, -1)
+                if received == 0 or received - previous >= (1 << 20) or stage in (1, 5, 6):
+                    names = {1: "opened", 2: "waiting-for-data",
+                             3: "received/writing", 5: "closing", 6: "closed"}
+                    print(f"[hotswap] SD_OTA camera file{tag} "
+                          f"stage={stage}({names.get(stage, '?')}) "
+                          f"recv={received} written={written}", flush=True)
+                    printed[tag] = max(previous, received)
+                continue
+            state["status"] = value
+            return
+    except OSError as exc:
+        state["error"] = str(exc)
+    finally:
+        done.set()
+
+
+def delta_reader(conn: socket.socket, state: dict, done: threading.Event) -> None:
+    """Consume camera delta stage frames (16 bytes) until the final status."""
+    try:
+        while True:
+            raw = recv_exact(conn, 4)
+            if raw is None:
+                state["error"] = "camera closed before delta status"
+                return
+            value = struct.unpack("<I", raw)[0]
+            if value == DELTA_PROGRESS_MAGIC:
+                body = recv_exact(conn, 12)
+                if body is None:
+                    state["error"] = "truncated delta stage frame"
+                    return
+                code, index, detail = struct.unpack("<III", body)
+                state["last"] = (code, index, detail)
+                if code == 0xFF:
+                    print(f"[hotswap] DELTA camera error stage={detail:#x} "
+                          f"record={index}", flush=True)
+                else:
+                    print(f"[hotswap] DELTA camera stage={code:#x} "
+                          f"record={index} detail={detail:#x}", flush=True)
+                continue
+            state["status"] = value
+            return
+    except OSError as exc:
+        state["error"] = str(exc)
+    finally:
+        done.set()
+
+
 class HotswapServer:
     def __init__(self, container: Path, bind: str, port: int,
                  trigger_file: Path, armed: bool = False,
@@ -78,7 +186,9 @@ class HotswapServer:
                  sdota_ffinit: Path | None = None,
                  sdota_trigger_file: Path | None = None,
                  stage_blob: Path | None = None,
-                 lut_file: Path | None = None) -> None:
+                 lut_file: Path | None = None,
+                 delta_file: Path | None = None,
+                 delta_trigger_file: Path | None = None) -> None:
         self.container = container
         self.bind = bind
         self.port = port
@@ -91,12 +201,16 @@ class HotswapServer:
         self.sdota_trigger_file = sdota_trigger_file or Path("/tmp/xt4-hotswap.sdota")
         self.stage_blob = stage_blob
         self.lut_file = lut_file or (package / 'LUT.CUB')
+        self.delta_file = delta_file or Path("/tmp/xt4-sdota-delta.bin")
+        self.delta_trigger_file = (delta_trigger_file
+                                   or Path("/tmp/xt4-hotswap.delta"))
         self._lock = threading.Lock()
         self._last_error_sig: str | None = None
         self._last_state: dict[str, tuple[int, int]] = {}
         self._armed = bool(armed)
         self._log_armed = False
         self._sdota_armed = False
+        self._delta_armed = False
         self._abi_warned = False
 
     def arm(self, why: str) -> None:
@@ -123,6 +237,20 @@ class HotswapServer:
             print(f"[hotswap] SD_OTA armed ({why}); waiting for the next "
                   "camera poll (writes ffboot.bin/ffinit.bin to the SD card)",
                   flush=True)
+
+    def arm_delta(self, why: str) -> None:
+        with self._lock:
+            already = self._delta_armed
+            self._delta_armed = True
+        if not already:
+            print(f"[hotswap] DELTA armed ({why}); waiting for the next "
+                  "camera poll (patches changed 4 KiB pages in place)", flush=True)
+
+    def _take_delta_armed(self) -> bool:
+        with self._lock:
+            armed = self._delta_armed
+            self._delta_armed = False
+            return armed
 
     def _take_armed(self) -> bool:
         with self._lock:
@@ -169,6 +297,9 @@ class HotswapServer:
                 if self.sdota_trigger_file.exists():
                     self.sdota_trigger_file.unlink(missing_ok=True)
                     self.arm_sdota(f"trigger file {self.sdota_trigger_file}")
+                if self.delta_trigger_file.exists():
+                    self.delta_trigger_file.unlink(missing_ok=True)
+                    self.arm_delta(f"trigger file {self.delta_trigger_file}")
             except OSError as exc:
                 print(f"[hotswap] trigger file error: {exc}", flush=True)
             time.sleep(0.2)
@@ -179,6 +310,8 @@ class HotswapServer:
                 command = line.strip().lower()
                 if command in ("sdota", "ota", "base"):
                     self.arm_sdota("stdin")
+                elif command in ("delta", "patch"):
+                    self.arm_delta("stdin")
                 elif command in ("log", "l", "getlog"):
                     self.arm_log("stdin")
                 else:
@@ -412,6 +545,60 @@ class HotswapServer:
                     self._abi_warned = True
                 conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_NONE, 0))
                 return
+            if self._take_delta_armed():
+                try:
+                    payload = self.delta_file.read_bytes()
+                except OSError as exc:
+                    print(f"[hotswap] cannot read DELTA file: {exc}", flush=True)
+                    conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_NONE, 0))
+                    return
+                if len(payload) < 32:
+                    print("[hotswap] DELTA file is too short", flush=True)
+                    conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_NONE, 0))
+                    return
+                magic, version, fb_len, fi_len, fb_crc, fi_crc, records, _ = struct.unpack_from("<8I", payload, 0)
+                if magic != DELTA_MAGIC or version != DELTA_VERSION:
+                    print("[hotswap] DELTA file has bad magic/version", flush=True)
+                    conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_NONE, 0))
+                    return
+                conn.settimeout(120.0)
+                print(f"[hotswap] DELTA from {addr[0]}: sending {len(payload)} bytes, "
+                      f"{records} pages, ffboot {fb_len} crc={fb_crc:#010x}, "
+                      f"ffinit {fi_len} crc={fi_crc:#010x}", flush=True)
+                conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_DELTA, 0))
+                state: dict = {}
+                done = threading.Event()
+                reader = threading.Thread(target=delta_reader,
+                                          args=(conn, state, done), daemon=True)
+                reader.start()
+                try:
+                    conn.sendall(payload)
+                except OSError as exc:
+                    done.wait(0.5)
+                    print(f"[hotswap] DELTA: send failed: {exc}; "
+                          f"last camera stage={state.get('last')}", flush=True)
+                    return
+                if not done.wait(30.0):
+                    print("[hotswap] DELTA: camera did not send final status; "
+                          f"last stage={state.get('last')}", flush=True)
+                    return
+                if "status" not in state:
+                    print(f"[hotswap] DELTA: no final status ({state.get('error')}); "
+                          f"last stage={state.get('last')}", flush=True)
+                    return
+                status = state["status"]
+                status_names = {
+                    0: "OK", 1: "card lock unavailable", 2: "card not mounted",
+                    3: "network error", 4: "bad delta header", 5: "file open failed",
+                    6: "seek/read failed", 7: "file write failed", 8: "file close failed",
+                    9: "base page CRC mismatch", 10: "new page CRC mismatch",
+                    11: "read-back CRC mismatch", 12: "bad delta record",
+                }
+                print(f"[hotswap] DELTA finished: status={status} "
+                      f"({status_names.get(status, 'unknown')}); "
+                      "power-cycle and SD cold-boot (Fn1 + rear dial) to run the new base",
+                      flush=True)
+                return
             if self._take_sdota_armed():
                 pair = self.load_sdota_pair()
                 if pair is None:
@@ -430,14 +617,37 @@ class HotswapServer:
                 )
                 conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_SDOTA, 0))
                 conn.sendall(meta)
-                conn.sendall(ffboot)
-                conn.sendall(ffinit)
-                raw_status = recv_exact(conn, 4)
-                if raw_status is None:
-                    print("[hotswap] SD_OTA: camera closed before status",
+                state: dict = {}
+                done = threading.Event()
+                reader = threading.Thread(target=sdota_reader,
+                                          args=(conn, state, done), daemon=True)
+                reader.start()
+                try:
+                    sendall_with_progress(conn, ffboot, "ffboot")
+                    sendall_with_progress(conn, ffinit, "ffinit")
+                except OSError:
+                    # Let the reader consume frames that arrived before the RST.
+                    done.wait(0.5)
+                    last = state.get("last")
+                    if last is not None:
+                        phase, received, written = last
+                        print(f"[hotswap] SD_OTA last camera progress: file"
+                              f"{phase >> 8} stage={phase & 0xFF} "
+                              f"recv={received} written={written}", flush=True)
+                    print("[hotswap] SD_OTA aborted while sending; "
+                          "camera did not answer (check its screen and power)",
                           flush=True)
                     return
-                status = struct.unpack("<I", raw_status)[0]
+                if not done.wait(30.0):
+                    last = state.get("last")
+                    print("[hotswap] SD_OTA: camera did not send final status "
+                          f"(last progress={last})", flush=True)
+                    return
+                if "status" not in state:
+                    print(f"[hotswap] SD_OTA: no final status ({state.get('error')}); "
+                          f"last progress={state.get('last')}", flush=True)
+                    return
+                status = state["status"]
                 status_names = {
                     0: "OK",
                     1: "card lock unavailable",
@@ -550,6 +760,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lut-file", type=Path,
                         default=ROOT / "artifacts" / "xt4-2.12-hotswap-experimental" / "LUT.CUB",
                         help="LUT.CUB served on XT4W requests (default package LUT.CUB)")
+    parser.add_argument("--delta-file", type=Path,
+                        default=Path("/tmp/xt4-sdota-delta.bin"),
+                        help="precomputed page-delta file served to CMD_DELTA")
+    parser.add_argument("--delta-trigger-file", type=Path,
+                        default=Path("/tmp/xt4-hotswap.delta"),
+                        help="arms one page-delta update when this file appears")
     parser.add_argument("--arm", action="store_true",
                         help="arm one container delivery immediately at startup")
     args = parser.parse_args(argv)
@@ -562,7 +778,9 @@ def main(argv: list[str] | None = None) -> int:
                       args.sdota_ffinit.resolve(),
                       args.sdota_trigger_file.resolve(),
                       args.stage_blob.resolve() if args.stage_blob else None,
-                      args.lut_file.resolve()).serve_forever()
+                      args.lut_file.resolve(),
+                      args.delta_file.resolve(),
+                      args.delta_trigger_file.resolve()).serve_forever()
     except KeyboardInterrupt:
         print("\n[hotswap] stopped", flush=True)
     except OSError as exc:

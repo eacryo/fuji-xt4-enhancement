@@ -28,7 +28,8 @@ RESPONSE_MAGIC_V1 = 0x52345458
 LOG_MAGIC = 0x4C345458
 SDOTA_MAGIC = 0x46345458
 DIAG_MAGIC = 0x44345458
-CMD_NONE, CMD_HOTSWAP, CMD_SENDLOG, CMD_SDOTA = 0, 1, 2, 3
+CMD_NONE, CMD_HOTSWAP, CMD_SENDLOG, CMD_SDOTA, CMD_DELTA = 0, 1, 2, 3, 4
+DELTA_PROGRESS_MAGIC = 0x50525855
 
 
 def choose_port() -> int:
@@ -85,7 +86,8 @@ def wait_for(predicate, what: str, timeout: float = 10.0) -> None:
 
 class Server:
     def __init__(self, args, tmp: Path, port: int, ffboot: Path,
-                 ffinit: Path, mismatch: bool = False) -> None:
+                 ffinit: Path, mismatch: bool = False,
+                 delta_file: Path | None = None) -> None:
         self.tmp = tmp
         self.port = port
         self.log_path = tmp / "server.log"
@@ -93,6 +95,7 @@ class Server:
         self.trigger = tmp / "arm"
         self.log_trigger = tmp / "log"
         self.sdota_trigger = tmp / "sdota"
+        self.delta_trigger = tmp / "delta"
         self.log_dir.mkdir(exist_ok=True)
         self.log_handle = self.log_path.open("wb")
         cmd = [
@@ -105,7 +108,10 @@ class Server:
             "--sdota-ffboot", str(ffboot),
             "--sdota-ffinit", str(ffinit),
             "--sdota-trigger-file", str(self.sdota_trigger),
+            "--delta-trigger-file", str(self.delta_trigger),
         ]
+        if delta_file is not None:
+            cmd += ["--delta-file", str(delta_file)]
         env = dict(os.environ, PYTHONUNBUFFERED="1")
         self.proc = subprocess.Popen(cmd, stdout=self.log_handle,
                                      stderr=subprocess.STDOUT, env=env)
@@ -156,7 +162,13 @@ def run(args) -> None:
     with tempfile.TemporaryDirectory(prefix="xt4-hotswap-protocol-") as td:
         tmp = Path(td)
         port = args.port or choose_port()
-        srv = Server(args, tmp, port, ffboot, ffinit)
+        delta_file = tmp / "delta.bin"
+        delta_header = struct.pack("<8I", 0x4C445458, 1, len(ffboot_data),
+                                   len(ffinit_data), ffboot_crc, ffinit_crc, 1, 0)
+        delta_payload = delta_header + struct.pack("<5I", 1, 0, 8, 0x12345678,
+                                                   0x9ABCDEF0) + b"12345678"
+        delta_file.write_bytes(delta_payload)
+        srv = Server(args, tmp, port, ffboot, ffinit, delta_file=delta_file)
         cam = Camera(port)
         try:
             # Disarmed v2 poll.
@@ -234,6 +246,21 @@ def run(args) -> None:
             wait_for(lambda: "SD_OTA finished: status=0 (OK)" in srv.text(),
                      "SD_OTA completion log")
             print("PASS SD_OTA metadata, 70.5 MB ffboot, ffinit and status=0")
+
+            # Page delta: cmd=4, raw payload, camera stage frames and status.
+            srv.arm_file(srv.delta_trigger)
+            sock, cmd, length = cam.request_v2()
+            assert (cmd, length) == (CMD_DELTA, 0)
+            assert recv_exact(sock, len(delta_payload)) == delta_payload
+            sock.sendall(struct.pack("<4I", DELTA_PROGRESS_MAGIC, 1, 0, 1))
+            sock.sendall(struct.pack("<I", 0))
+            sock.close()
+            wait_for(lambda: "DELTA finished: status=0 (OK)" in srv.text(),
+                     "DELTA completion log")
+            sock, cmd, length = cam.request_v2()
+            assert (cmd, length) == (CMD_NONE, 0)
+            sock.close()
+            print("PASS DELTA cmd=4 payload, progress frame and one-shot status=0")
 
             # A mismatched pair must be refused without launching a transfer.
             bad_tmp = tmp / "bad"

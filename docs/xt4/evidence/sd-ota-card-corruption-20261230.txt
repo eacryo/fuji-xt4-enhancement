@@ -101,3 +101,37 @@ Conclusion:
     fires during the multi-minute write, whether the stock FileX exFAT
     overwrite path corrupts/crashes on this large file, and whether a small
     remote write (LUT) still succeeds on the same healthy card.
+
+
+CORRECTION AND FINAL ROOT CAUSE (2026-12-30, after this history was written)
+--------------------------------------------------------------------------
+The paragraphs above are retained as the historical record of the failed
+attempts, but their conclusion that the exFAT bitmap damage was merely a
+consequence of interruption/large-file writing was WRONG.
+
+Controlled experiments after Codex's disassembly review identified the real
+bug: stock FileX writable close (directory serializer 0x00E3D7FC, NameHash
+loop 0x00E3DA48-0x00E3DA94) hashes the raw serialized filename and does not
+up-case it as exFAT requires. A lower-case on-disk directory entry such as
+ffboot.bin therefore gets an invalid NameHash whenever it is closed writable;
+fsck_exfat reports "Invalid file name in /" and deletes that entry.
+
+Evidence:
+  - Idle v11 run for 2-3 minutes wrote only upper-case AF000001.LOG (900,608
+    bytes) via append-at-EOF and left the volume OK with correct base hashes.
+  - v10->v11 delta (lower-case ffboot.bin on disk) wrote the correct file bytes
+    through mode 2 but fsck reported exit 203 and removed ffboot.bin.
+  - v12->v13 used mode 3 ('s'), which internally becomes 'w' and truncates the
+    old file; ffboot.bin became 0 bytes and status was 6. Mode 3 is destructive
+    and is not an in-place update mode.
+  - v16->v17 delta used upper-case on-disk FFBOOT.BIN / FFINIT.BIN, mode 2
+    page writes and a final EOF seek. It returned status 0, the camera
+    cold-booted v17 (log event 0xBD a=0x00111601), diskutil verifyVolume
+    returned OK (exit 0), the upper-case entries survived, and both SHA-256
+    hashes matched the v17 target.
+
+Correct remediation: store and address the boot files with upper-case
+directory entries, and use the page-delta command (cmd=4) instead of the
+70.5 MB whole-image SD_OTA. See docs/xt4/SD-OTA-AND-DELTA.md and
+evidence/sd-delta-v16-v17-20261230.txt. The old repair/hardening notes above
+are historical; D-Cache/yield changes were not the root cause.

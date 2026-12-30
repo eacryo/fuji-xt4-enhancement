@@ -99,6 +99,8 @@ LUT_DIRECT_BL_HOOK_TARGETS = {
 }
 REQUIRED_LUT_DIRECT_BL_HOOKS = set(LUT_DIRECT_BL_HOOK_TARGETS)
 REQUIRED_FIXED_PATCHES = {"eye_window_count"}
+REQUIRED_ENTRY_HOOKS = set()
+REQUIRED_SYMBOL_PATCHES = set()
 
 
 class BuildError(RuntimeError):
@@ -176,7 +178,7 @@ def read_section(path: Path, name: str) -> bytes | None:
 
 
 def load_symbols_bytes(data: bytes, label: str = "ELF") -> dict[str, int]:
-    """Return unique defined global/weak function symbols from an ARM ELF snapshot."""
+    """Return unique defined global/weak function and object symbols from an ELF."""
     if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
         raise BuildError("expected a 32-bit little-endian ELF")
     e_type = struct.unpack_from("<H", data, 0x10)[0]
@@ -208,7 +210,7 @@ def load_symbols_bytes(data: bytes, label: str = "ELF") -> dict[str, int]:
                 continue
             bind = st_info >> 4
             typ = st_info & 0xF
-            if typ != 2 or bind not in (1, 2):  # STT_FUNC, global/weak
+            if typ not in (1, 2) or bind not in (1, 2):  # object/function, global/weak
                 continue
             end = strtab.find(b"\0", st_name)
             if end < 0:
@@ -534,7 +536,7 @@ def validate_manifest(manifest: dict) -> None:
     if manifest.get("schema") != 1:
         raise BuildError("unsupported hook manifest schema")
     lists = {}
-    for key in ("trampoline_hooks", "direct_bl_hooks", "fixed_patches"):
+    for key in ("trampoline_hooks", "direct_bl_hooks", "fixed_patches", "entry_hooks", "symbol_patches"):
         value = manifest.get(key)
         if not isinstance(value, list):
             raise BuildError(f"manifest {key} must be a list")
@@ -548,6 +550,8 @@ def validate_manifest(manifest: dict) -> None:
         "trampoline_hooks": REQUIRED_TRAMPOLINE_HOOKS,
         "direct_bl_hooks": REQUIRED_DIRECT_BL_HOOKS,
         "fixed_patches": REQUIRED_FIXED_PATCHES,
+        "entry_hooks": REQUIRED_ENTRY_HOOKS,
+        "symbol_patches": REQUIRED_SYMBOL_PATCHES,
     }
     for key, required_names in required.items():
         required_here = set(required_names)
@@ -596,6 +600,25 @@ def validate_manifest(manifest: dict) -> None:
                     "eye_result hook must stay optional so the default build can skip it"
                 )
         _hex_bytes(hook, "stock_bytes", 4)
+    for hook in lists["entry_hooks"]:
+        name = hook["name"]
+        for field in ("gfx_site", "xt4_site", "target", "stock_bytes"):
+            if field not in hook:
+                raise BuildError(f"{name}: missing {field}")
+        gfx_site = as_int(hook["gfx_site"], f"{name}.gfx_site")
+        xt4_site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        if gfx_site & 3 or xt4_site & 3:
+            raise BuildError(f"{name}: entry hook site must be word aligned")
+        _hex_bytes(hook, "stock_bytes", 8)
+    for hook in lists["symbol_patches"]:
+        name = hook["name"]
+        for field in ("xt4_site", "target", "stock_bytes"):
+            if field not in hook:
+                raise BuildError(f"{name}: missing {field}")
+        xt4_site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        if xt4_site & 3:
+            raise BuildError(f"{name}: symbol patch site must be word aligned")
+        _hex_bytes(hook, "stock_bytes", 4)
     for hook in lists["fixed_patches"]:
         name = hook["name"]
         for field in ("gfx_site", "xt4_site"):
@@ -618,6 +641,27 @@ def validate_symbol_targets(modules: list[dict], manifest: dict) -> None:
             raise BuildError(
                 f"{hook['name']}: target symbol {hook['target']} is not in the ELF"
             )
+        module, value = owner
+        if value & 3:
+            raise BuildError(f"{hook['name']}: target {hook['target']} at {value:#x} is unaligned")
+        if not _in_exec_segment(module, value):
+            raise BuildError(
+                f"{hook['name']}: target {hook['target']} at {value:#x} is not in "
+                f"an executable file-backed segment of module {module['role']}"
+            )
+    for hook in manifest.get("symbol_patches", []):
+        owner = _owner(modules, hook["target"])
+        if owner is None:
+            continue
+        _module, value = owner
+        if value & 3:
+            raise BuildError(f"{hook['name']}: target {hook['target']} at {value:#x} is unaligned")
+    for hook in manifest.get("entry_hooks", []):
+        owner = _owner(modules, hook["target"])
+        if owner is None:
+            # verify_xt4_hooks does not load the hotswap controller ELF; the
+            # real image builder checks the installed report count below.
+            continue
         module, value = owner
         if value & 3:
             raise BuildError(f"{hook['name']}: target {hook['target']} at {value:#x} is unaligned")
@@ -807,6 +851,14 @@ def protected_ranges(manifest: dict) -> list[tuple[int, int, str]]:
         name = hook["name"]
         site = as_int(hook["xt4_site"], f"{name}.xt4_site")
         ranges.append((site, site + 4, f"direct BL site {name}"))
+    for hook in manifest.get("entry_hooks", []):
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        ranges.append((site, site + 8, f"entry hook {name}"))
+    for hook in manifest.get("symbol_patches", []):
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        ranges.append((site, site + 4, f"symbol patch {name}"))
     for hook in manifest["fixed_patches"]:
         name = hook["name"]
         site = as_int(hook["xt4_site"], f"{name}.xt4_site")
@@ -851,6 +903,24 @@ def validate_base_hooks(image: bytes | bytearray, manifest: dict) -> None:
             raise BuildError(
                 f"{name}: X-T4 site {site:#x} has {actual.hex()}, expected {expected.hex()}"
             )
+    for hook in manifest.get("entry_hooks", []):
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        expected = _hex_bytes(hook, "stock_bytes")
+        actual = bytes(image[site:site + 8])
+        if actual != expected:
+            raise BuildError(
+                f"{name}: X-T4 site {site:#x} has {actual.hex()}, expected {expected.hex()}"
+            )
+    for hook in manifest.get("symbol_patches", []):
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        expected = _hex_bytes(hook, "stock_bytes")
+        actual = bytes(image[site:site + 4])
+        if actual != expected:
+            raise BuildError(
+                f"{name}: X-T4 site {site:#x} has {actual.hex()}, expected {expected.hex()}"
+            )
     for hook in manifest["fixed_patches"]:
         name = hook["name"]
         site = as_int(hook["xt4_site"], f"{name}.xt4_site")
@@ -869,6 +939,8 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict,
         "trampoline_hooks": [],
         "direct_bl_hooks": [],
         "fixed_patches": [],
+        "entry_hooks": [],
+        "symbol_patches": [],
         "skipped_hooks": [],
     }
     for hook in manifest["trampoline_hooks"]:
@@ -952,6 +1024,62 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict,
             "redirected": bool(redirect and target_name in redirect),
             "patched_bytes": payload.hex(),
             "patched_word": f"{word:#010x}",
+        })
+    for hook in manifest.get("entry_hooks", []):
+        name = hook["name"]
+        gfx_site = as_int(hook["gfx_site"], f"{name}.gfx_site")
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        target_name = hook["target"]
+        target = symbols.get(target_name)
+        if target is None:
+            report["skipped_hooks"].append({
+                "name": name,
+                "reason": f"symbol {target_name} not present (entry hook)",
+            })
+            continue
+        expected = _hex_bytes(hook, "stock_bytes")
+        actual = bytes(image[site:site + 8])
+        if actual != expected:
+            raise BuildError(
+                f"{name}: X-T4 site {site:#x} has {actual.hex()}, expected {expected.hex()}"
+            )
+        # ldr pc, [pc, #-4] ; literal target address.  The target is a naked
+        # wrapper that replays the two displaced instructions on fallback.
+        payload = struct.pack("<II", 0xE51FF004, target)
+        image[site:site + 8] = payload
+        report["entry_hooks"].append({
+            "name": name,
+            "gfx_site": f"{gfx_site:#x}",
+            "xt4_site": f"{site:#x}",
+            "target": target_name,
+            "target_address": f"{target:#x}",
+            "patched_bytes": payload.hex(),
+        })
+    for hook in manifest.get("symbol_patches", []):
+        name = hook["name"]
+        site = as_int(hook["xt4_site"], f"{name}.xt4_site")
+        target_name = hook["target"]
+        target = symbols.get(target_name)
+        if target is None:
+            report["skipped_hooks"].append({
+                "name": name,
+                "reason": f"symbol {target_name} not present (symbol patch)",
+            })
+            continue
+        expected = _hex_bytes(hook, "stock_bytes")
+        actual = bytes(image[site:site + 4])
+        if actual != expected:
+            raise BuildError(
+                f"{name}: X-T4 site {site:#x} has {actual.hex()}, expected {expected.hex()}"
+            )
+        payload = struct.pack("<I", target)
+        image[site:site + 4] = payload
+        report["symbol_patches"].append({
+            "name": name,
+            "xt4_site": f"{site:#x}",
+            "target": target_name,
+            "target_address": f"{target:#x}",
+            "patched_bytes": payload.hex(),
         })
     for hook in manifest["fixed_patches"]:
         name = hook["name"]
@@ -1393,6 +1521,16 @@ def main(argv: list[str] | None = None) -> int:
         tramp_base = int(str(hotswap_cfg["trampoline_base"]), 0)
         install_trampoline_table(image, tramp_base, dispatch_a)
     hook_report = install_hooks(image, symbols, manifest, redirect=redirect)
+    if len(hook_report["entry_hooks"]) != len(manifest.get("entry_hooks", [])):
+        raise BuildError(
+            "entry hooks were not all installed: "
+            f"installed={len(hook_report['entry_hooks'])} "
+            f"expected={len(manifest.get('entry_hooks', []))}")
+    if len(hook_report["symbol_patches"]) != len(manifest.get("symbol_patches", [])):
+        raise BuildError(
+            "symbol patches were not all installed: "
+            f"installed={len(hook_report['symbol_patches'])} "
+            f"expected={len(manifest.get('symbol_patches', []))}")
     wants_eye_result = af_features["empty_rescue"] or af_features["fourth"]
     eye_result_installed = any(
         hook["name"] == "eye_result" for hook in hook_report["direct_bl_hooks"])

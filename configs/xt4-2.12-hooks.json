@@ -240,5 +240,55 @@
       "patched_bytes": "2430a0e3",
       "note": "40 -> 36 eye search windows; paired with gfx_native_eye_missing_retry."
     }
+  ],
+  "entry_hooks": [
+    {
+      "name": "lut_menu_pred",
+      "gfx_site": "0x02170F44",
+      "xt4_site": "0x0206715C",
+      "target": "gfx_lut_menu_pred_entry",
+      "stock_bytes": "f04f2de920b08de2",
+      "note": "Experimental on-camera LUT menu: menu_pred entry trampoline."
+    },
+    {
+      "name": "lut_menu_get",
+      "gfx_site": "0x021697E4",
+      "xt4_site": "0x0205DB58",
+      "target": "gfx_lut_menu_get_entry",
+      "stock_bytes": "f04f2de920b08de2",
+      "note": "Experimental on-camera LUT menu: menu_get entry trampoline."
+    },
+    {
+      "name": "lut_menu_gate",
+      "gfx_site": "0x0215B650",
+      "xt4_site": "0x0205BE4C",
+      "target": "gfx_lut_menu_gate_entry",
+      "stock_bytes": "30482de90cb08de2",
+      "note": "Experimental on-camera LUT menu: menu_gate entry trampoline."
+    },
+    {
+      "name": "lut_menu_commit",
+      "gfx_site": "0x0215DEBC",
+      "xt4_site": "0x020517FC",
+      "target": "gfx_lut_menu_commit_entry",
+      "stock_bytes": "f04f2de920b08de2",
+      "note": "Experimental on-camera LUT menu: menu_commit entry trampoline."
+    }
+  ],
+  "symbol_patches": [
+    {
+      "name": "lut_menu_iq_entries",
+      "xt4_site": "0x01516FB4",
+      "target": "g_iq_entries",
+      "stock_bytes": "606a5101",
+      "note": "IMAGE QUALITY MenuTable.entries -> controller BSS extension table."
+    },
+    {
+      "name": "lut_menu_iq_props",
+      "xt4_site": "0x01516FB8",
+      "target": "g_iq_props",
+      "stock_bytes": "206b5101",
+      "note": "IMAGE QUALITY MenuTable.props48 -> controller BSS extension row properties."
+    }
   ]
 }

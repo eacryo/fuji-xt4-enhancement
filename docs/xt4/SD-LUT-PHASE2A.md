@@ -106,7 +106,9 @@ OFF
 
 1. 真机冷启动确认 Phase 2a（配置开启/关闭两种模式）和实际画面；
 2. 移植 GFX100S-3000LUT 的机内菜单：`CUSTOM 3D LUT`、`LUT FOLDER`、
-   `LUT FILE`（这是主要缺口；当前 X-T4 没有可复用的原厂菜单行）；
+   `LUT FILE`。**2026-12-30 已在模拟器中跑通三行菜单的显示和选择状态**
+   （见 [机内菜单原型](SD-LUT-MENU-PROTOTYPE.md)），但仍缺真实目录扫描和与
+   LUT 装载器的联动，且尚未部署到真机；
 3. 菜单可用后，把 `LUT.CFG` 的解析结果改成菜单状态的持久化/初始化值，
    并支持菜单中的 `STILLS + DISPLAY` / `DISPLAY ONLY` / `OFF` 选择；
 4. 改进/避免大文件 SD_OTA：2026-12-30 尝试用 SD_OTA 写新 ffboot 时连接中断，

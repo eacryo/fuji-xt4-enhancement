@@ -1420,6 +1420,10 @@ __attribute__((section(".text.hotswap_entry")))
 void gfx_hotswap_init(void) {
     if (__atomic_exchange_n(&g_hs_started, 1u, __ATOMIC_ACQ_REL) != 0u) return;
     for (volatile uint8_t *p = __hotswap_bss_start; p < __hotswap_bss_end; ++p) *p = 0u;
+    {
+        extern void gfx_lut_menu_init(void);
+        gfx_lut_menu_init();
+    }
     g_hs.magic = HS_STATE_MAGIC;
     g_hs.started = 1u;
     uint32_t task[6] = {

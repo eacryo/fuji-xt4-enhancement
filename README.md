@@ -8,6 +8,8 @@
 >
 > **LUT Phase 2a（2026-12-30）**：已废弃固定读取根目录 `A:\LUT.CUB` 的 Phase 1 行为。现在卡根目录的 `A:\LUT.CFG` 用一行 `LT1\NAME.CUB`..`LT64\NAME.CUB`（或 `OFF`/缺失）选择 LUT；`LTn` 文件夹和 `.CUB` 规则按 [GFX100S-3000LUT](https://github.com/kevin-hoomes/GFX100S-3000LUT)。**没有配置/OFF 时原厂胶片模拟不被改写；配置有效时才会把自定义表接入原厂 LUT 查询路径。** 旧的根目录 `LUT.CUB` 已被移到 `LT1\BW.CUB`，不再自动生效。该版本已在 FujiMod X-T4 模拟器验证，**真机冷启动验证待确认**。详见 [Phase 2a 说明](docs/xt4/SD-LUT-PHASE2A.md)。**注意：X-T4 原厂没有 `CUSTOM 3D LUT`、`LUT FOLDER`、`LUT FILE` 菜单，因此当前是配置文件选择，不是完整的 GFX100S-3000LUT 机内菜单。**
 >
+> **机内 LUT 菜单原型（2026-12-30，仅模拟器）**：已在 FujiMod X-T4 application-start 模拟器的 IMAGE QUALITY 菜单中新增 `CUSTOM 3D LUT`、`LUT FOLDER`、`LUT FILE` 三行，并验证能显示选项列表和切换状态；`CUSTOM 3D LUT` 可在 OFF / DISPLAY ONLY / STILLS + DISPLAY 间切换，`LUT FOLDER` 可选 LT1..LT64，`LUT FILE` 原型目前是占位列表（尚未枚举 SD 卡）。该原型镜像**尚未写入当前卡/当前包，也尚未在真机执行**；菜单状态还未接到 LUT 装载器。详见 [机内菜单原型](docs/xt4/SD-LUT-MENU-PROTOTYPE.md) 和 [模拟器证据](docs/xt4/evidence/sd-lut-menu-emulator-20261230.txt)。下一步是真实目录扫描与装载器联动；完成前仍以当前 Phase 2a `LUT.CFG` 版本为准。
+>
 > **SD_OTA 中断记录（2026-12-30）**：尝试远程写新 `ffboot.bin` 时连接中断（`Broken pipe`，未收到 status=0），卡上旧 `FFINIT.BIN` 仍在但 `ffboot.bin` 丢失；已从备份恢复之前真机验证的 `210a…162b` / `d34b…45d0` 对。未写机内闪存。在 SD_OTA 中断处理加固前，整包更新请优先用读卡器直接复制并核对 SHA-256。
 >
 > 除当前已验证的 A/B 模块热换、无线日志拉取和常规 Fn1 + 后拨轮启动外，仓库中的 `firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针和其余 `HOTSWAP.*DIAG*.BIN` 都是**仅离线验证或历史实验代码，禁止在真机上执行**；这些代码可能让热更任务或相机卡死。SD_OTA 的远程大文件写卡在本次中断后也暂不用于整包更新。服务端保持 DISARMED，不自动下发。

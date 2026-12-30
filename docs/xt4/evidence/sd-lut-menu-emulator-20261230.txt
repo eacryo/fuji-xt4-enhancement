@@ -1,0 +1,50 @@
+X-T4 LUT on-camera menu prototype — emulator evidence (2026-12-30)
+=================================================================
+
+Image: /tmp/xt4-hs-image-menu/ffboot.bin
+  SHA-256 e14ae2a884c688b7503268b0b3eb321b1ff29c7e4442040e52c3faaaf58b9dff
+ffinit: 077717380b4b79e2ba35bc788963e629992628bcae0a44f4603bd6f1e8e1b827
+
+Menu table: IMAGE QUALITY @ 0x01516FA0, extended from 23 to 26 rows.
+Rows added after FILM SIMULATION:
+  CUSTOM 3D LUT -> dgrp 0x7D9, options OFF / DISPLAY ONLY / STILLS + DISPLAY
+  LUT FOLDER    -> dgrp 0x7DA, options LT1..LT64
+  LUT FILE      -> dgrp 0x7DB, prototype static options BW.CUB / PORTRA.CUB / CINE1.CUB
+
+Function-entry hooks:
+  menu_pred   0x0206715C (stock bytes f04f2de920b08de2)
+  menu_get    0x0205DB58 (stock bytes f04f2de920b08de2)
+  menu_gate   0x0205BE4C (stock bytes 30482de90cb08de2)
+  menu_commit 0x020517FC (stock bytes f04f2de920b08de2)
+
+Build-time symbol patches:
+  IQ table entries @ 0x01516FB4 -> g_iq_entries (controller BSS)
+  IQ table props48 @ 0x01516FB8 -> g_iq_props (controller BSS)
+
+Emulator regression (tools/test_lut_menu_emulator.py):
+  mode:   state=(1,0,0)
+          dbg=(1,2467,138,22805,159,11842,13,6,2,9,0,0,0,0,0,0)
+  folder: state=(0,1,0)
+          dbg=(1,2772,443,22865,159,11905,16,6,2,9,0,0,0,0,0,0)
+  file:   state=(0,0,1)
+          dbg=(1,2467,138,22805,159,11848,19,6,2,9,0,0,0,0,0,0)
+  dbg[0]=init done, dbg[9]=9 completion stage,
+  dbg[2]/[4]/[6]/[8] > 0 show custom pred/get/gate/commit hooks were called.
+  "LUT menu emulator test OK (mode/folder/file)"
+
+Additional regression:
+  tools/test_lut_emulator.py on the same image:
+    PASS (LUT.CFG/LT1 path still loads the table; view 1 destination matched)
+  tools/verify_xt4_hooks.py:
+    PASS (10 trampoline, 16 direct BL, 1 fixed patch; entry/symbol hooks
+    skipped when the hotswap ELF is not loaded in that self-test)
+
+Screenshots:
+  artifacts/xt4-lut-menu-emulator-20261230/custom-3d-lut.png
+  artifacts/xt4-lut-menu-emulator-20261230/lut-folder.png
+  artifacts/xt4-lut-menu-emulator-20261230/lut-file.png
+
+Not yet implemented:
+  - real directory enumeration for LUT FILE (currently static placeholder list)
+  - menu state consumption by native_lut.c (OFF/DISPLAY/STILLS control and reload)
+  - any hardware validation (camera left off; image not written to card)

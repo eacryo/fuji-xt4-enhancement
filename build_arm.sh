@@ -183,8 +183,11 @@ if [ "$HOTSWAP" = 1 ]; then
     -DGFX_HOTSWAP_LOG_PATH_ADDR="$LOGGER_PATH" \
     -DGFX_HOTSWAP_LOG_INDEX_ADDR="$LOGGER_INDEX" \
     -Os -c "$ROOT/firmware/native_hotswap.c" -o "$OUT/native_hotswap.o"
+  "$CLANG" $COMMON $DEFINES -Os -c "$ROOT/firmware/native_lut_menu.c" \
+    -o "$OUT/native_lut_menu.o"
   "$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-hotswap.ld" \
-    -Wl,-e,gfx_hotswap_init "$OUT/native_hotswap.o" -o "$OUT/hotswap.elf"
+    -Wl,-e,gfx_hotswap_init "$OUT/native_hotswap.o" "$OUT/native_lut_menu.o" \
+    -o "$OUT/hotswap.elf"
 
   # Slot B: the same AF log sources plus the eye ranker and retry helper,
   # linked at the independent 0x04510000 relocation.  Shared AF BSS stays at

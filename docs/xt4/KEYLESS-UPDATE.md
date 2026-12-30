@@ -86,6 +86,30 @@ R1 = 0x00010AEC
 在模拟器/离线环境验证四核停驻和内存所有权，再做低风险实机诊断；在此之前不要
 直接覆盖运行中的 RAM 或尝试未知 MMIO/reset 写操作。
 
+## 已准备的下一轮只读诊断
+
+Codex 建议在继续 RAM 重载前，先被动读取四核同步标记、SGI 回调、SRAM 指针和 MMU
+状态。仓库中已准备：
+
+- `firmware/experiments/keyless_diag.c`：Slot B 只读 payload，地址 `0x0452F000`；
+- `tools/build_keyless_diag.sh`：编译为 `keyless_diag.bin`；
+- `tools/build_hotswap_probe_container.py`：把 payload 作为 Slot B 第四段装入
+  诊断容器，并把 `0x0452FF00` 探针改为跳转到该 payload。
+
+```sh
+OUT=/tmp/xt4-keyless sh tools/build_keyless_diag.sh
+python3 tools/build_hotswap_probe_container.py \
+  --payload-bin /tmp/xt4-keyless/keyless_diag.bin \
+  --generation 0x42500004 \
+  --output /tmp/xt4-keyless/HOTSWAP.KEYLESS.DIAG.BIN
+```
+
+payload 只读取 `0x00082C1C`、`0x019828C0..CC`、`0x017893B0..EC`、
+`0x02D1620C/10`、`0x0005B088`、`0x01A230A4` 和 CP15 `TTBR0/TTBCR`，写日志事件
+`BC`–`C0` 后返回 `0xB00700DD`（拒绝提交 Slot B）。当前只完成了编译和容器打包
+验证，**尚未在真机执行**；执行前要确保服务端日志读取可靠，避免再次把控制器
+任务卡在日志上。
+
 ## 当前可用流程
 
 - 模块级在线热换：`touch /tmp/xt4-hotswap.arm`，约 45 KB ABI 2 XTH1 容器，

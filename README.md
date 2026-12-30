@@ -67,7 +67,7 @@ artifacts/xt4-2.12-hotswap-experimental/
 
    现有日志 `AF*.LOG`、`LUT.CFG`、`FFDB/` 等可以保留。`LUT.CFG` 已不再读取。
 
-4. 可选：放自定义 LUT。新版菜单按文件夹扫描，例如 `A:\LT1\BW.CUB`、`A:\LT2\PORTRA.CUB`；建议用大写 `.CUB` 后缀。当前包只用于验证，默认模式是 `OFF`。
+4. 可选：放自定义 LUT。新版菜单按文件夹扫描，例如 `A:\LT1\BW.CUB`。仓库自带 13 个风格明显的 16³ 测试 LUT（[luts/test/](luts/test/)），可直接复制到卡的 `LT2/`；建议用大写 `.CUB` 后缀，单个文件不超过 8 MiB。当前包默认模式是 `OFF`。
 
 5. 校验目录项、哈希和文件系统：
 
@@ -101,6 +101,7 @@ artifacts/xt4-2.12-hotswap-experimental/
   - `DISPLAY ONLY`：只改变取景/显示，静帧照片仍用原厂；
   - `STILLS + DISPLAY`：取景和静帧照片都使用自定义 LUT。
   - `LUT FOLDER` 选择 `LT1..LT64`；`LUT FILE` 实时枚举当前文件夹内的 `.CUB`（按名字排序，最多 64 个）。切换文件夹/文件后无需重启即重载。
+  - **生效媒体范围**：`STILLS + DISPLAY` 作用于相机渲染的静帧（直出 JPG / HEIF）和取景/显示；`DISPLAY ONLY` 只作用于 EVF/LCD/取景显示，不影响静帧成片。**不会改写 RAW（.RAF）中的传感器数据**；RAW+JPG 时是 JPG 带效果，电脑 RAW 软件仍需自行加载同一个 `.cube`。RAW 内嵌预览和机内 RAW 转换是否带 LUT 尚未单独验证。当前 X-T4 版本只对静帧和取景路径做了实现/模拟器验证，**视频成片尚未验证，不保证生效**；测视频请用 OFF 与 STILLS + DISPLAY 各录一段对比。
   - 当前 LUT 菜单代码已通过模拟器回归；v17 真机已冷启动成功，**三行显示与实际出图仍建议你目视确认一次**。
 - **日志**：卡根目录 `AFxxxxxx.LOG` 记录 AF/眼与控制器事件；每行 8 个十六进制字段（序号、事件、时间戳 lo/hi、a/b/c/d）。事件 `0xBD` 是启动构建标记，v17 为 `a=0x00111601`、`b=2`。
 - **Wi‑Fi**：只有需要远程更新/拉日志时才配置。相机用原厂功能连接 **2.4 GHz** Wi‑Fi，连接模式选“**无线TETHER拍摄固定**”；`HS_NET.TXT` 写电脑局域网 `IP:端口`（如 `192.168.0.101:18765`）。进入 TETHER 界面后 AF 钩子可能暂停，退出 TETHER 后可继续拍摄，RAM 中的修改版仍在。

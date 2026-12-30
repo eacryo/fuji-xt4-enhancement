@@ -314,8 +314,13 @@ python3 tools/build_xt4_image.py \
 
 ```sh
 BASE=/tmp/xt4-sdboot/normal
-FAST=/tmp/xt4-openfugaku-base/ffinit-xt4212crc.bin
+# openfugaku xp4_fast_sd_card 从官方 FWUP0024.DAT 生成的 fast ffinit
+FAST_SRC=/tmp/xt4-stock-fast/ffinit.bin
+FAST=/tmp/xt4-fast-xt212/ffinit.bin
 OUT=/tmp/xt4-hs-build
+# 只把 fast ffinit 的 base 期望 CRC 对齐到 X-T4-SDboot base；fast-read 代码不变
+python3 tools/retarget_fast_ffinit.py \
+  --ffinit "$FAST_SRC" --ffboot "$BASE/ffboot.bin" --output "$FAST"
 GFX_AF3_FULL=1 GFX_HOTSWAP=1 OUT="$OUT" sh build_arm.sh
 python3 tools/build_xt4_image.py \
   --ffboot "$BASE/ffboot.bin" --ffinit "$FAST" \

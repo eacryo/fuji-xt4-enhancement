@@ -1,105 +1,297 @@
 # X-T4 对焦增强固件（基于 fuji-xp4-face）
 
-本项目基于 [fuji-xp4-face](https://github.com/xlxsui/fuji-xp4-face) 的 XP4 人脸/人眼识别与搜索优化，面向富士 X-T4 2.12 增强人脸/人眼对焦。固件通过 SD 卡冷启动加载到 RAM，**不写机内闪存**，每次重启都从原厂固件启动。
+面向 **FUJIFILM X-T4 固件 2.12** 的人脸/人眼对焦增强与机内 LUT 实验固件。修改版从 SD 卡冷启动加载到 RAM，**不刷写机内闪存、不改 NOR**；关机、拔卡或普通开机都会回到原厂固件。
 
-> **当前使用约定（2026-12-30）：本阶段只使用 SD 卡冷启动，即关机后按住 Fn1 + 后拨轮开机。**
+当前已验证版本为 **v17**：用 **Fn1 + 后拨轮**冷启动，启动日志记录 `0xBD a=0x00111601`。v16→v17 的 4 KiB 页差分远程更新已真机通过（24,728 字节、6 页、`status=0`），更新后卡文件系统 `diskutil verifyVolume` 返回 OK。
+
+> **三条硬约束**
 >
-> 卡上 base 实际文件名必须是 **`FFBOOT.BIN` / `FFINIT.BIN` 大写**。`FFBOOT.BIN`/`FFINIT.BIN` 更新（包括页差分或旧整包 SD_OTA 写卡成功之后）仍必须用 **Fn1 + 后拨轮**冷启动加载。整包固件的免按键自动激活**没有实现**；不要期待自动重启进入修改版，也不要使用“关机后普通开机/按键唤醒”的替代流程。
->
-> **机内 LUT 菜单与实时装载（2026-12-30，模拟器验证 + v17 真机冷启动）**：IMAGE QUALITY 菜单在 FILM SIMULATION 后新增 `CUSTOM 3D LUT`（OFF / DISPLAY ONLY / STILLS + DISPLAY）、`LUT FOLDER`（LT1..LT64）、`LUT FILE`（真实枚举当前文件夹里的 `.CUB`，按名字排序，最多 64 个）。菜单状态通过共享 RAM 实时驱动 `native_lut.c`：切换模式/文件夹/文件后无需重启即加载或卸载；`OFF` 保持原厂，`DISPLAY ONLY` 只影响取景/显示，`STILLS + DISPLAY` 同时影响静帧照片。默认 OFF，不覆盖原厂胶片模拟；`A:\LUT.CFG` 已不再读取。新镜像已通过真实目录扫描、实时重载、三种模式取景/静帧路由、LUT 解析边界、钩子验证和 A/B 热换回归；当前 v17 已真机冷启动成功，**菜单三行显示和实际出图的手动确认仍建议补做**。详见 [机内 LUT 菜单与实时装载](docs/xt4/SD-LUT-MENU-PROTOTYPE.md) 和 [模拟器证据](docs/xt4/evidence/sd-lut-menu-live-emulator-20261230.txt)。
->
-> **SD_OTA 根因已定位，远程更新改用 4 KiB 页差分（2026-12-30，真机验证）**：根因是原厂 FileX 在可写关闭时重算 exFAT `NameHash` 没有把文件名转大写；卡上由 Mac 创建的小写 `ffboot.bin` 目录项因此被写成非法项，`fsck_exfat` 报 `Invalid file name in /` 并删除它。大写 `AF*.LOG` 一直健康，`mode 3 ('s')` 则会截断旧文件。修复为：卡根目录实际使用大写 **`FFBOOT.BIN` / `FFINIT.BIN`**、固件路径同样大写、差分写用 mode 2 并逐页校验旧/新 CRC 与回读。**v16→v17 只发送 24,728 字节（6 页），`status=0`，冷启动日志确认 v17 标记 `0x00111601`，卡 `verifyVolume` OK、大写目录项和两个哈希全部正确。** 整包 70.5 MB SD_OTA（cmd=3）不再推荐；推荐页差分（cmd=4），详见 [SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md) 和 [真机证据](docs/xt4/evidence/sd-delta-v16-v17-20261230.txt)。
->
-> 除当前已验证的 A/B 模块热换、无线日志拉取和常规 Fn1 + 后拨轮启动外，仓库中的 `firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针和其余 `HOTSWAP.*DIAG*.BIN` 都是**仅离线验证或历史实验代码，禁止在真机上执行**；这些代码可能让热更任务或相机卡死。服务端保持 DISARMED，不自动下发。远程更新推荐 `cmd=4` 页差分；旧的整包 `cmd=3` 仅保留作历史验证。
+> 1. 启动修改版必须关机后按住 **Fn1 + 后拨轮**同时开机；普通开机仍是原厂固件。
+> 2. 卡根目录实际文件名必须是 **`FFBOOT.BIN` / `FFINIT.BIN`（大写）**，不能是 Mac 创建的小写 `ffboot.bin`。原厂 FileX 的小写 exFAT NameHash bug 会破坏小写目录项。
+> 3. 还没实现免按键激活。远程写入 `HOTSWAP.BIN` 可以立即热换 AF/眼模块；更新 base（`FFBOOT.BIN`/`FFINIT.BIN`）后仍要手动冷启动。
 
-> **当前状态（2026-12-29）**
->
-> - **A/B RAM 热更新已实现并在 X-T4 2.12 真机验证通过**：固定跳转表 `0x0089B000..0x0089B7FF`、控制器 `.text` 从 `0x0089C008` 开始（代码槽上限 `0x3FF8`）；控制器元数据/guard 在 `0x0089B800..0x0089B82F`，日志器 guard 仍在 `0x0089C000..0x0089C007`；Slot A 为现有固定地址 AF/眼模块，Slot B 重定位到 `0x04510000`（128 KiB 槽）；`HOTSWAP.BIN`（XTH1）包含两个槽和 dispatch 表，当前 Slot B 有 3 个段（含 `0x0452FF00` 探针段）。真机日志确认 L1 页表清 XN（`B6`：`0x04516c16 → 0x04516c06`）、Slot B 探针返回 `0x5A`（`B7/B8`）、提交 Slot B（`B4`）；最早官方 stock 2.12 fast base 构建提交后记录 14,267 条 AF 事件，2026-12-30 的 xt4-212 / ABI 2 构建提交后继续记录 926 条 AF 事件，`HS000001.TXT` 显示 `slot=1`。关键修复：清 XN 后必须对修改的 L1 页表项做 D-Cache clean；只清 XN 而不做 D-Cache clean 的版本仍会在 B4 后立即卡死。**新布局（含探针段）及 ABI 2 容器已于 2026-12-30 真机验证通过。** 详见 [docs/xt4/HOTSWAP.md](docs/xt4/HOTSWAP.md)、[2026-12-29 真机证据](docs/xt4/evidence/hotswap-success-20261229.txt) 与 [2026-12-30 ABI 2 证据](docs/xt4/evidence/hotswap-abi2-success-20261230.txt)。
-> - **网络传输与无线日志拉取已真机验证**（官方 stock 2.12 fast base 构建）：相机仅在卡根目录存在 `A:\HS_NET.TXT` 时，通过原厂 Wi-Fi/KASAGO 每约 2 秒轮询电脑 TCP 服务（“无线TETHER拍摄固定”连接模式、2.4 GHz AP；不自行初始化射频）；无 `HS_NET.TXT` 时退回 `A:\HOTSWAP.BIN`。`tools/hotswap_server.py` 默认 **DISARMED**，`touch /tmp/xt4-hotswap.arm` 或回车下发一次容器，`touch /tmp/xt4-hotswap.log` 或输入 `log` 拉取一次当前 AF 日志。真机拉取样例保存于 `artifacts/xt4-wifi-logs/AF000001-20261229-222717.LOG`（162,304 字节，CRC-32 `0xbd4c78e7`）。
-> - **页差分远程更新 base（v16→v17，真机验证通过）**：服务端 `touch /tmp/xt4-hotswap.delta`（或输入 `delta`/`patch`）触发一次 `cmd=4`；相机逐页校验旧页 CRC，用 mode 2 seek/写新页、close 前 seek 回原 EOF，再用独立 mode 0 句柄回读校验，结果记日志 `0xB9` 并回传状态。**只发送 24,728 字节、6 页；`status=0`；冷启动 v17 日志 `0xBD a=0x00111601`；卡 `verifyVolume` 退出码 0，大写 `FFBOOT.BIN`/`FFINIT.BIN` 哈希正确。** 写后相机仍运行旧 RAM 镜像，必须关机再按 Fn1 + 后拨轮冷启动才加载新 base。**已实验原厂关机/唤醒请求（0x020EC798，request 0x86）会回到原厂固件，不能免按键激活；整包免按键仍需 RAM 重新引导，尚未实现。** 在线 A/B HOTSWAP 仍只替换注入的 AF/眼模块（约 45 KB XTH1）；胶片模拟/菜单等 base 变更要走页差分 + 冷启动（或读卡器替换），不是在线整机热换。页差分非原子、无自动回滚；写入中断可能留下混合页，需用读卡器恢复完整 base。旧整包 SD_OTA（`cmd=3`，70.5 MB）仅保留历史验证，不再推荐。
-> - **最新构建已重定基到 xt4-212-patcher base**，包含该 base 提供的 REALA ACE / NOSTALGIC Neg. 等胶片模拟；新包已用新布局重新构建（含页差分），`verify_hotswap.py` 与 `test_hotswap_emulator.py` 热更新回归均通过（`active_slot=1`、`commits=1`、探针/XN 检查），并已真机冷启动运行（xt4-212 base + fast `ffinit` 混合），新布局 ABI 2 A/B 热换已通过真机验证，v16→v17 页差分更新与冷启动现已通过真机验证。**2026-12-30 真机胶片模拟菜单已确认出现 REALA ACE / NOSTALGIC Neg.（替换黑白 / SEPIA 槽位）。** LUT 与热更新同时使用仍待真机验证。
-> - **安全 FULL AF/眼增强（P0）**：保留原厂眼结果调用与空候选补救，不编译主动第四窗和 5 个 GFX100S 高地址；AFC 平移时的画面缩放抽搐根因尚未证实，安全包不是抽搐修复版。
-> - **SD 卡 LUT（Phase 1 原型）**：独立 `lut.elf` 自动读取 `A:\LUT.CUB`，已在模拟器验证读卡/解析/原厂查询取表，**真机未验证**；A/C 分类表门槛调整与原厂菜单“开启增强对焦”开关尚未接入。
+---
 
-## 快速开始（当前推荐：A/B 热更新 + v17 页差分实验包）
+## 一、使用已构建固件（最快）
 
-1. 备份 SD 卡；卡根目录放 `artifacts/xt4-2.12-hotswap-experimental/` 中的 v17 镜像，**卡上的实际文件名必须是大写 `FFBOOT.BIN`、`FFINIT.BIN`**（不是小写；这是避免原厂 FileX NameHash bug 的关键），以及 `HOTSWAP.BIN`、`HS_NET.TXT`（内容为电脑的局域网 `IP:端口`，例如 `192.168.0.101:18765`；可从 `HS_NET.TXT.example` 复制修改）。`LUT.CUB` 可选；实际多文件使用 `LT1/`、`LT2/` 等子目录。
-2. 相机用原厂功能连接 **2.4 GHz** Wi-Fi（X-T4 的 BCM43438 只支持 802.11 b/g/n），连接模式选择“**无线TETHER拍摄固定**”。
-3. 电脑运行服务端（`--container` 指向后续要更新的 `HOTSWAP.BIN`；服务端每次请求都会重新读取该文件，后续重建只需覆盖它，不必重启服务）：
+### 1. 取得修改版固件包
 
-   ```sh
-   python3 tools/hotswap_server.py \
-     --container artifacts/xt4-2.12-hotswap-experimental/HOTSWAP.BIN \
-     --port 18765
-   ```
+仓库不提交厂商镜像和构建产物（`artifacts/` 被忽略）。请从项目发布页/Release 取得固件压缩包；在本工作区中，**当前已验证包**就是：
 
-   默认 **DISARMED**：相机轮询但不会收到容器。按回车或执行 `touch /tmp/xt4-hotswap.arm` 显式下发一次；输入 `log` 或执行 `touch /tmp/xt4-hotswap.log` 请求上传当前 AF 日志一次。日志默认保存到 `artifacts/xt4-wifi-logs/`。
-   页差分由同一服务端提供：`--delta-file` 指向要发送的差分包（默认 `/tmp/xt4-sdota-delta.bin`），`--delta-trigger-file` 默认 `/tmp/xt4-hotswap.delta`。执行 `touch /tmp/xt4-hotswap.delta` 或输入 `delta`/`patch` 触发一次；服务端逐页打印相机进度并等待最终状态。差分包可用 `tools/make_sdota_delta.py` 生成，base 必须匹配卡上当前版本。旧的整包 SD_OTA（`cmd=3`，`touch /tmp/xt4-hotswap.sdota`，约 70.5 MB）不再推荐。协议细节见 [docs/xt4/SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md) 和 [docs/xt4/HOTSWAP.md](docs/xt4/HOTSWAP.md)。
-4. 相机冷启动：关机状态下按住 **Fn1 + 后拨轮**开机。热更新成功后卡根目录生成 `HSxxxxxx.TXT`（`slot=1` 表示已切到 Slot B）。进入 TETHER/遥控界面后 AF 钩子可能不执行；更新后可退出 TETHER 回到普通拍摄，热换后的代码仍在 RAM 中。
-5. 在线 A/B 热更新只存在于 RAM；重启或重新冷启动后回到 SD 卡 `FFBOOT.BIN` 的版本。若用页差分更新 base，成功后相机仍运行旧 RAM 镜像；必须关机后重新按 **Fn1 + 后拨轮** 冷启动才会加载新 `FFBOOT.BIN`/`FFINIT.BIN`。整包变更不能用在线 5 秒 A/B 热换代替（在线热换只替换 AF/眼模块，约 45 KB XTH1）。当前卡已运行 v17，v16→v17 差分包保存在 artifacts 包内，可用于回放/对照。
-
-> **安全边界**：网络协议为明文 TCP，XTH1/TCP、页差分和 SD_OTA 都仅 CRC32 完整性校验，无认证/加密；仅限可信局域网和自己控制的服务器。在线 A/B 热换只改 RAM；页差分只改 SD 卡上的 `FFBOOT.BIN`/`FFINIT.BIN` 中发生变化的 4 KiB 页，不写 NOR/机内闪存。每页写前校验旧页、写后回读，但整个多页更新仍非原子事务、无自动回滚；写入中断可能留下混合页。失败时不要重启相机继续写，关机后把卡插到 Mac 检查 `diskutil verifyVolume`，并用读卡器恢复完整的已验证 base/target。若固件导致无法启动：关闭电源、拔电池、拔 SD 卡，不插卡正常开机回到原厂；不要把这套实验固件刷入机内闪存。
-
-## 当前测试包
-
-本地构建产物（`artifacts/` 被 `.gitignore` 忽略，不随仓库提交）：
-
-- **当前推荐：`artifacts/xt4-2.12-hotswap-experimental/`**（v17：xt4-212 base + fast `ffinit` + 安全 FULL AF/眼 + 日志 + LUT 菜单 + 热更新/无线拉日志 + 页差分）：
-  - `ffboot.bin` SHA-256：`88c96fe26c182018364b7f7dc0675e1fce313fc52c707694412707e68243622b`
-  - `ffinit.bin` SHA-256：`2e0c8f3c8dc19652eb8540ae6d4fe972729d808a1c17ab4ecac053404349ba5a`
-  - `HOTSWAP.BIN` SHA-256：`b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd`
-  - `sdota-delta.bin`（v16→v17，6 页/24,728 字节）SHA-256：`702faf7756824b3373c66c28b69ec6af412f6af2d98869ca446fb8ae73d3a7cd`
-  - 验证状态：v17 已真机冷启动运行，启动标记 `0x00111601`；v16→v17 页差分返回 `status=0`，卡 `verifyVolume` OK、大写文件名与哈希正确；A/B ABI 2 热换此前已真机通过。`verify_xt4_hooks.py`、`verify_hotswap.py`、`test_hotswap_sdota.py`（含 delta 成功/base 不匹配）和 `test_hotswap_protocol.py`（含 cmd=4）均通过。
-- 旧的 P0 安全包 `artifacts/xt4-2.12-af-full-log-safe-p0-experimental/` 仍保留作纯安全 FULL 对照，不含热更新/LUT/无线拉日志。
-- 其余历史实验包（fastboot、LUT Phase 1）及其哈希、验证边界见 [README-XT4.md](README-XT4.md)；旧 v1/v2 等包已清理。
-
-## 构建与检查
-
-```sh
-sh tools/run_checks.sh                                             # 默认 AF/眼/logger 检查
-GFX_AF3_FULL=1 GFX_HOTSWAP=1 OUT=/tmp/xt4-hs-build sh build_arm.sh # 安全 FULL + 热更新模块
-
-python3 tools/verify_hotswap.py \
-  --ffboot artifacts/xt4-2.12-hotswap-experimental/ffboot.bin \
-  --hotswap-elf /tmp/xt4-hs-build/hotswap.elf \
-  --container artifacts/xt4-2.12-hotswap-experimental/HOTSWAP.BIN \
-  --lut-elf /tmp/xt4-hs-build/lut.elf
-
-python3 tools/test_hotswap_sdota.py --hotswap-elf /tmp/xt4-hs-build/hotswap.elf  # 相机端写卡与页差分状态机（Unicorn）
-python3 tools/test_hotswap_protocol.py                                          # 电脑端 v2/v1 协议（本地回环）
+```text
+artifacts/xt4-2.12-hotswap-experimental/
 ```
 
-需要 ARM LLVM 工具链（`clang --target=armv7-none-eabi`、`ld.lld`）和 Python 的 `capstone`/`unicorn`/`pyelftools`；仓库不附带厂商固件二进制，镜像构建需自备 X-T4-SDboot 兼容 base。当前 xt4-212 重定基镜像的完整重建命令见 README-XT4.md。
+包内至少应包含：
 
-## 快速入口
+| 文件 | 作用 |
+|---|---|
+| `ffboot.bin` | 修改版 RAM 镜像主体（拷到卡上必须命名为 **`FFBOOT.BIN`**） |
+| `ffinit.bin` | 冷启动 loader（拷到卡上必须命名为 **`FFINIT.BIN`**） |
+| `HOTSWAP.BIN` | A/B 在线热换容器（AF/眼模块，约 45 KB） |
+| `HS_NET.TXT.example` | Wi‑Fi 服务端配置示例；复制为 `HS_NET.TXT` 并填写 `IP:端口` |
+| `LUT.CUB` | 黑白测试 LUT；实际使用时可放入 `LT1/` 等文件夹 |
+| `SHA256SUMS` | 文件校验值 |
 
-- [README-XT4.md](README-XT4.md)：详细状态、验证边界、硬件结果、构建与用法
-- [docs/xt4/HOTSWAP.md](docs/xt4/HOTSWAP.md)：A/B 热更新布局、XTH1 容器、TCP 协议、诊断与风险
-- [docs/xt4/SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md)：exFAT NameHash 根因、4 KiB 页差分协议与 v16→v17 真机验证
-- [docs/xt4/KEYLESS-UPDATE.md](docs/xt4/KEYLESS-UPDATE.md)：整包免按键激活研究现状（关机/唤醒返回原厂，RAM 重载尚未实现）
-- [docs/xt4/SD-BOOT-SPEED.md](docs/xt4/SD-BOOT-SPEED.md)：SD 冷启动与 fast-read 分析
-- [docs/xt4/SD-LUT-PHASE1.md](docs/xt4/SD-LUT-PHASE1.md)：SD 卡 LUT 原型
-- [docs/xt4/evidence/](docs/xt4/evidence/)：离线与真机验证证据
-- [docs/xt4/EMULATOR.md](docs/xt4/EMULATOR.md)：FujiMod X-T4 2.12 模拟器复现
-- [docs/xt4/PORTING-CHECKLIST.md](docs/xt4/PORTING-CHECKLIST.md)、[docs/xt4/M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)：地址/钩子/镜像格式分析
+当前 v17 文件哈希：
 
-## 下一步
+| 文件 | SHA-256 |
+|---|---|
+| `FFBOOT.BIN`（包内 `ffboot.bin`） | `88c96fe26c182018364b7f7dc0675e1fce313fc52c707694412707e68243622b` |
+| `FFINIT.BIN`（包内 `ffinit.bin`） | `2e0c8f3c8dc19652eb8540ae6d4fe972729d808a1c17ab4ecac053404349ba5a` |
+| `HOTSWAP.BIN` | `b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd` |
 
-1. 继续真机验证 v17 的 AF/眼长时间稳定性、反复 A/B 热更新、LUT 菜单三行显示与实际出图；测量 fast `ffinit` 的实际启动耗时，单独验证热更新与 LUT 同时使用。页差分 v16→v17（status 0、冷启动标记、文件系统健康）和新布局 ABI 2 热换已在 2026-12-30 通过。
-2. 继续验证页差分的失败路径：错误 base（status 9）、网络中断、CRC 不符、断电后的恢复流程，以及从 Mac 重新写入大写 base；保持明文网络仅用于可信局域网。不要再做无必要的整包 SD_OTA。
-3. 处理 AFC 平移时的画面缩放抽搐：先补切窗原因日志，做同场景 A/B，不要直接沿用未证实的场景重捕归因；同时处理已知的待修问题。
-4. 接入 A/C 分类表门槛调整；评估原厂菜单“开启增强对焦”运行时开关。
-5. 第四窗不再默认启用（v2 本地第四窗真机卡死）；如要恢复，需单独定位卡点后再验证。
+包内 `sdota-delta.bin` 是 **v16→v17** 差分包，只适用于 v16 基底；当前卡已经是 v17，不要直接拿它去更新。
 
-## 许可与致谢
+如果你拿到的是源码而不是成品包，按本文第三节自行构建。
 
-本项目沿用上游的 **GPL-2.0-only** 许可，详见 [LICENSE](LICENSE) 与 [UPSTREAM.md](UPSTREAM.md)。
+### 2. 准备 SD 卡（Mac 示例）
 
-- [xlxsui/fuji-xp4-face](https://github.com/xlxsui/fuji-xp4-face)（GPL-2.0）——人脸/人眼识别与搜索增强基础。
-- [xlxsui/gfx100s-firmware](https://github.com/xlxsui/gfx100s-firmware)（GPL-2.0）——GFX100S AF 钩子、SD 冷启动打包和诊断日志参考。
-- [kevin-hoomes/GFX100S-3000LUT](https://github.com/kevin-hoomes/GFX100S-3000LUT)（GPL-2.0-only）——SD 卡 LUT 加载、流式 `.cube` 解析/重采样、`LT1..LT64` 目录规则和 LUT 硬件路由参考；本项目的 `firmware/native_lut.c` 由其 `pro_card_load.c`/`pro_hw_lut_rawconv.c` 移植并改为 X-T4 地址。
-- [Kailujiang/X-T4-SDboot](https://github.com/Kailujiang/X-T4-SDboot)（MIT）——X-T4 SD 冷启动 `ffinit.bin`/`ffboot.bin` 布局参考。
-- [XT4-research/xt4-212-patcher](https://github.com/XT4-research/xt4-212-patcher)（未声明许可证，仅参考）——X-T4 2.12 固件容器与校验和相关研究。
-- [nice-winter/fuji-xt4-firmware-reverse](https://github.com/nice-winter/fuji-xt4-firmware-reverse)（未声明许可证，仅参考）——X-T4 固件结构与逆向笔记。
-- [openfugaku/openfugaku-tools](https://github.com/openfugaku/openfugaku-tools)（GPL-2.0）——XP4 模拟器、控制模型、SD 启动/恢复工具链参考。
-- [XT4-research/XT4-research](https://github.com/XT4-research/XT4-research)（未声明许可证，仅参考）——固件研究方法与证据边界参考。
+1. 备份卡内照片；建议用相机格式化卡（exFAT/FAT32），至少留 100 MB 空闲。
+2. 相机电池充满，关闭自动关机，先切到 `PROVIA`。
+3. 删除卡根目录旧的启动文件，再以大写名拷入当前包。**不要只做大小写改名，也不要在小写文件上覆盖写入**：
+
+   ```sh
+   DISK=/Volumes/Untitled   # 改成你的卡卷名
+   PKG=/Users/ceres/IdeaProjects/fuji-xt4-face/artifacts/xt4-2.12-hotswap-experimental
+
+   rm -f "$DISK/ffboot.bin" "$DISK/FFBOOT.BIN" "$DISK/ffinit.bin" "$DISK/FFINIT.BIN"
+   cp "$PKG/ffboot.bin" "$DISK/FFBOOT.BIN"
+   cp "$PKG/ffinit.bin" "$DISK/FFINIT.BIN"
+   cp "$PKG/HOTSWAP.BIN" "$DISK/HOTSWAP.BIN"
+
+   # 要远程更新：复制配置模板，并把内容改成电脑局域网 IP:端口
+   cp "$PKG/HS_NET.TXT.example" "$DISK/HS_NET.TXT"
+   # 例如 192.168.0.101:18765；只做离线使用时可以不放 HS_NET.TXT
+   ```
+
+   现有日志 `AF*.LOG`、`LUT.CFG`、`FFDB/` 等可以保留。`LUT.CFG` 已不再读取。
+
+4. 可选：放自定义 LUT。新版菜单按文件夹扫描，例如 `A:\LT1\BW.CUB`、`A:\LT2\PORTRA.CUB`；建议用大写 `.CUB` 后缀。当前包只用于验证，默认模式是 `OFF`。
+
+5. 校验目录项、哈希和文件系统：
+
+   ```sh
+   ls -la "$DISK" | grep -E 'FFBOOT|FFINIT|HOTSWAP'   # 必须显示大写名
+   shasum -a 256 "$DISK/FFBOOT.BIN" "$DISK/FFINIT.BIN" "$DISK/HOTSWAP.BIN"
+   diskutil verifyVolume "$DISK"                       # 必须 "The volume appears to be OK"
+   diskutil eject "$DISK"                              # 安全推出后再插回相机
+   ```
+
+   `FFBOOT.BIN` 应为 `88c96fe2…43622b`，`FFINIT.BIN` 应为 `2e0c8f3c…49ba5a`。
+
+### 3. 在相机上启动修改版
+
+1. 关机，把卡插到相机的 1 号卡槽。
+2. 按住 **Fn1 + 后拨轮**，同时把相机电源打开（Fn1 是默认驱动热换功能的键；若你改过 Fn 键，请恢复对应设置）。
+3. 保持电池供电。标准 `ffinit` 冷启动约 65 秒；当前 fast `ffinit` 的启动时间尚未精确测量。黑屏/绿灯期间不要拔卡、不要关机。
+4. 成功后进入修改版界面。可按以下方式辨认：
+   - `IMAGE QUALITY` 菜单在 `FILM SIMULATION` 后有新增的 `CUSTOM 3D LUT` / `LUT FOLDER` / `LUT FILE` 三行；
+   - 当前 v17 的 base 保留 `REALA ACE` / `NOSTALGIC Neg.`（替换原黑白 / SEPIA 槽位）；
+   - 关机取卡后根目录有 `AF000001.LOG`、`AF000002.LOG` 等 AF 日志。
+5. 如果 3 分钟后仍黑屏或绿灯异常：关闭电源，拔电池，拔 SD 卡，不插卡正常开机即可回到原厂；检查卡文件系统后再重试。
+
+**回到原厂**：正常关机并拔卡（或直接普通开机）即可。修改版不存在于机内闪存，不会覆盖原厂固件。
+
+### 4. 使用
+
+- **AF/眼增强**：启动修改版后自动生效；不需要额外菜单操作。`AF`/`M` 对焦模式、拍摄和回放仍使用原厂界面。
+- **机内 LUT**：`IMAGE QUALITY → CUSTOM 3D LUT`：
+  - `OFF`：保持原厂 Look（默认，不覆盖胶片模拟）；
+  - `DISPLAY ONLY`：只改变取景/显示，静帧照片仍用原厂；
+  - `STILLS + DISPLAY`：取景和静帧照片都使用自定义 LUT。
+  - `LUT FOLDER` 选择 `LT1..LT64`；`LUT FILE` 实时枚举当前文件夹内的 `.CUB`（按名字排序，最多 64 个）。切换文件夹/文件后无需重启即重载。
+  - 当前 LUT 菜单代码已通过模拟器回归；v17 真机已冷启动成功，**三行显示与实际出图仍建议你目视确认一次**。
+- **日志**：卡根目录 `AFxxxxxx.LOG` 记录 AF/眼与控制器事件；每行 8 个十六进制字段（序号、事件、时间戳 lo/hi、a/b/c/d）。事件 `0xBD` 是启动构建标记，v17 为 `a=0x00111601`、`b=2`。
+- **Wi‑Fi**：只有需要远程更新/拉日志时才配置。相机用原厂功能连接 **2.4 GHz** Wi‑Fi，连接模式选“**无线TETHER拍摄固定**”；`HS_NET.TXT` 写电脑局域网 `IP:端口`（如 `192.168.0.101:18765`）。进入 TETHER 界面后 AF 钩子可能暂停，退出 TETHER 后可继续拍摄，RAM 中的修改版仍在。
+
+---
+
+## 二、远程更新（Wi‑Fi）
+
+服务端在仓库目录运行，默认 **DISARMED**，只有你显式触发才发送：
+
+```sh
+cd /Users/ceres/IdeaProjects/fuji-xt4-face
+PYTHONUNBUFFERED=1 python3 tools/hotswap_server.py \
+  --container artifacts/xt4-2.12-hotswap-experimental/HOTSWAP.BIN \
+  --bind 0.0.0.0 --port 18765 \
+  --trigger-file /tmp/xt4-hotswap.arm \
+  --log-trigger-file /tmp/xt4-hotswap.log \
+  --log-dir artifacts/xt4-wifi-logs \
+  --delta-file /path/to/matching-delta.bin \
+  --delta-trigger-file /tmp/xt4-hotswap.delta
+```
+
+确认服务端日志里出现相机轮询后，在另一个终端执行：
+
+| 目的 | 命令 | 说明 |
+|---|---|---|
+| 更新 AF/眼模块（约 45 KB） | `touch /tmp/xt4-hotswap.arm` | 在线 A/B 热换，不需要重启；成功写 `HSxxxxxx.TXT`（`slot=1`） |
+| 拉取当前 AF 日志 | `touch /tmp/xt4-hotswap.log` | 保存到 `artifacts/xt4-wifi-logs/AFxxxxxx-时间戳.LOG` |
+| 更新 base（推荐，4 KiB 页差分） | `touch /tmp/xt4-hotswap.delta` | 必须使用与卡上当前 base 匹配的差分包；完成后关机、Fn1+后拨轮冷启动 |
+| 更新 base（旧整包方式） | `touch /tmp/xt4-hotswap.sdota` | **不再推荐**：约 70.5 MB 整文件写卡，无原子回滚 |
+
+### 生成新的 base 差分包
+
+当前卡是 v17；要升级到下一个版本，必须从 **当前卡上的 base** 和目标版本重新生成差分包：
+
+```sh
+python3 tools/make_sdota_delta.py \
+  --base-ffboot /path/to/current-FFBOOT.BIN --base-ffinit /path/to/current-FFINIT.BIN \
+  --target-ffboot /path/to/new/ffboot.bin --target-ffinit /path/to/new/ffinit.bin \
+  --output /tmp/xt4-delta-next.bin
+```
+
+要求两个文件在新旧版本之间长度不变；生成器只打包实际变化的 4 KiB 页。把 `--delta-file` 指向新的差分包后触发 `/tmp/xt4-hotswap.delta`。相机逐页：校验旧页 CRC（不匹配 `status=9`，该页不写）→ 接收并校验新页 → `mode 2` 写入 → 独立读句柄回读校验；服务端实时显示每页阶段和最终状态。
+
+成功后相机仍运行旧 RAM 镜像，必须关机，再用 **Fn1 + 后拨轮**冷启动。随后可 `touch /tmp/xt4-hotswap.log` 拉日志确认 `0xBD` 标记，或关机取卡核查 `FFBOOT.BIN` / `FFINIT.BIN` 哈希和 `diskutil verifyVolume`。失败恢复与协议详见 [SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md)。
+
+> 页差分不是原子事务、无自动回滚。写入中断可能留下部分页已更新的混合镜像；此时不要反复重试不匹配的差分，关机后用读卡器重新写入完整的已验证 base。网络为明文 TCP + CRC32，无认证/加密，只用于可信局域网。
+
+---
+
+## 三、自行从原厂固件构建（开发者）
+
+仓库不附带任何厂商或第三方固件二进制。构建前准备：
+
+- 官方 X-T4 2.12 升级文件 `FWUP0024.DAT`（51,278,280 字节，SHA-256 `853d273b5603d3a2b93493f0ebd6a762b0b4b6bdc70317777775ae5f8ed93bc5`）；
+- ARM LLVM 工具链（`clang`、`ld.lld`、`llvm-nm`、`llvm-objdump`、`llvm-objcopy`；macOS 可用 Homebrew LLVM，脚本会优先用 `/opt/homebrew/opt/llvm/bin`，也可用 `CLANG=` 指定）；
+- Python 3；运行 Unicorn 回归还需 `capstone`、`unicorn`、`pyelftools`；
+- 生成 openfugaku base 需要 Rust/Cargo 和 Git。
+
+### 1. 从官方原厂固件生成干净的 fast-read base
+
+openfugaku 的 `xp4_fast_sd_card` 示例会校验官方 DAT 身份，输出**纯原厂 2.12** + fast SD read 的 `ffboot.bin` / `ffinit.bin`：
+
+```sh
+git clone https://github.com/openfugaku/openfugaku-tools
+cd openfugaku-tools
+cargo run -p fujimod-recovery --example xp4_fast_sd_card -- \
+  xt4-212 /path/to/FWUP0024.DAT /tmp/xt4-stock-fast
+cd /Users/ceres/IdeaProjects/fuji-xt4-face
+```
+
+预期输出：`/tmp/xt4-stock-fast/ffboot.bin` 与 `ffinit.bin`。该 base 是纯原厂内容，**不含** `xt4-212-patcher` 的额外胶片模拟/Nostalgic Neg./REALA ACE 等改动。
+
+### 2. 构建本项目的模块
+
+```sh
+GFX_AF3_FULL=1 GFX_HOTSWAP=1 OUT=/tmp/xt4-hs-build sh build_arm.sh
+```
+
+`GFX_AF3_FULL=1` 启用安全 FULL AF/眼增强；`GFX_HOTSWAP=1` 同时构建 A/B 热更新控制器、无线日志和页差分路径。输出包括 `af3-log.elf`、`logger.elf`、`eye_flow_model_log.elf`、`eye_window36.elf`、`lut.elf`、`hotswap.elf`、`HOTSWAP.BIN`。
+
+### 3. 组装修改后的 `ffboot.bin` / `ffinit.bin`
+
+```sh
+python3 tools/build_xt4_image.py \
+  --ffboot /tmp/xt4-stock-fast/ffboot.bin \
+  --ffinit /tmp/xt4-stock-fast/ffinit.bin \
+  --elf /tmp/xt4-hs-build/af3-log.elf \
+  --logger-elf /tmp/xt4-hs-build/logger.elf \
+  --eye-flow-elf /tmp/xt4-hs-build/eye_flow_model_log.elf \
+  --eye-window36-elf /tmp/xt4-hs-build/eye_window36.elf \
+  --lut-elf /tmp/xt4-hs-build/lut.elf \
+  --hotswap-elf /tmp/xt4-hs-build/hotswap.elf \
+  --hotswap-container /tmp/xt4-hs-build/HOTSWAP.BIN \
+  --output /tmp/xt4-firmware
+```
+
+输出目录必须尚不存在。成功会得到修改后的 `/tmp/xt4-firmware/ffboot.bin`、`ffinit.bin`、`HOTSWAP.BIN`、`build-report.json`、`rollback.json`；构建器会自动更新 `ffinit` 中期望的新 `ffboot` CRC32，并校验所有模块/钩子地址。**注意：这条纯原厂路线产出的是 stock base 的修改版，不含额外胶片模拟；功能上包含 AF/眼、LUT 菜单、日志、A/B 热换和页差分。**
+
+### 4. 生成与当前 v17 相同功能组合的包（推荐发布配置）
+
+当前 v17 的 base 来自 [Kailujiang/X-T4-SDboot v1.0](https://github.com/Kailujiang/X-T4-SDboot) 的 `X-T4-2.12-SDboot.zip`：它的 `ffboot.bin` 是 **xt4-212-patcher 改版**，带 `REALA ACE` / `NOSTALGIC Neg.` 等附加改动；它不是纯原厂。第三方 base 不在本仓库内，需自行下载并遵守其许可。
+
+1. 从 Releases 下载 `X-T4-2.12-SDboot.zip` 并解压，例如 `/tmp/xt4-sdboot/normal/`（原始 `ffboot.bin` SHA-256 `9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163`）。
+2. 当前 v17 使用 fast `ffinit`。把上一步 openfugaku 生成的 fast `ffinit.bin` 对齐到 X-T4-SDboot base 的期望 CRC（只改 `0x4788` 的 4 字节，fast-read 代码不动）：
+
+   ```sh
+   python3 tools/retarget_fast_ffinit.py \
+     --ffinit /tmp/xt4-stock-fast/ffinit.bin \
+     --ffboot /tmp/xt4-sdboot/normal/ffboot.bin \
+     --output /tmp/xt4-fast-xt212/ffinit.bin
+   ```
+
+   如果不需要 fast-read，也可以直接用 X-T4-SDboot 自带的 `normal/ffinit.bin`（启动约 65 秒），跳过此步。
+3. 用第 2 节的命令构建模块，再运行 `build_xt4_image.py`，把 `--ffboot` 改为 `/tmp/xt4-sdboot/normal/ffboot.bin`，把 `--ffinit` 改为 `/tmp/xt4-fast-xt212/ffinit.bin`（或 normal 组合自带的 `ffinit.bin`）。`build_xt4_image.py` 会再次把最终修改后 ffboot 的 CRC 写入 `ffinit`。
+
+当前 v17 预构建包对应的输入组合是：
+
+```text
+ffboot 输入: X-T4-SDboot v1.0 normal/ffboot.bin (9d1ef1e8…03163)
+ffinit 输入: openfugaku xp4_fast_sd_card 输出 (02893d17…8c454)
+             retarget 到 xt4-212 base 后为 373ea60d…bfa7（用作 base ffinit）
+最终输出:    ffboot SHA-256 88c96fe2…43622b
+             ffinit SHA-256 2e0c8f3c…49ba5a
+生成标记:    0x00111601
+```
+
+> 说明：X-T4-SDboot 的 base 是由 `XT4-research/xt4-212-patcher` 对官方 2.12 固件改版后生成的；本项目只负责在其上叠加 AF/眼、LUT、日志和远程更新模块。要严格从原厂 DAT 出发且不引入第三方改版 base，请用第 1–3 节的纯原厂路线；要完整复现当前 v17 的附加胶片模拟，则需使用第 4 节的第三方 base。
+
+### 5. 验证与回归
+
+```sh
+/tmp/xt4-venv/bin/python tools/test_hotswap_sdota.py --hotswap-elf /tmp/xt4-hs-build/hotswap.elf
+/tmp/xt4-venv/bin/python tools/test_hotswap_protocol.py \
+  --ffboot /tmp/xt4-firmware/ffboot.bin \
+  --ffinit /tmp/xt4-firmware/ffinit.bin \
+  --container /tmp/xt4-firmware/HOTSWAP.BIN
+/tmp/xt4-venv/bin/python tools/verify_hotswap.py \
+  --ffboot /tmp/xt4-firmware/ffboot.bin \
+  --hotswap-elf /tmp/xt4-hs-build/hotswap.elf \
+  --container /tmp/xt4-firmware/HOTSWAP.BIN \
+  --lut-elf /tmp/xt4-hs-build/lut.elf
+```
+
+`test_hotswap_sdota.py` 覆盖相机端写卡状态机及页差分成功/base 不匹配 `status=9`；`test_hotswap_protocol.py` 覆盖服务端 `cmd=4` 差分载荷、进度帧、最终状态、旧整包写卡与 `ffinit`/`ffboot` 校验。模拟器回归（`test_hotswap_emulator.py`、`test_lut_menu_emulator.py`）需要本机安装 FujiMod 模拟器；v17 已通过 `active_slot=1`、`commits=1`、真实 LUT 扫描/在线重载/OFF/DISPLAY/STILLS 路由。完整构建与老版本细节见 [README-XT4.md](README-XT4.md)。
+
+---
+
+## 四、当前 v17 状态与边界
+
+- **已验证**
+  - X-T4 2.12 真机冷启动（Fn1 + 后拨轮）运行 v17；启动日志 `0xBD a=0x00111601`。
+  - 新布局 ABI 2 A/B 模块热换：`B6/B7/B8/B4`，提交后继续 926 条 AF 事件。
+  - 无线日志拉取与 v16→v17 页差分：6 页/24,728 字节，`status=0`，卡 `verifyVolume` 退出码 0，大写目录项和 v17 哈希正确。
+  - 安全 FULL AF/眼、胶片模拟菜单新增 `REALA ACE` / `NOSTALGIC Neg.`（当前 v17 的 xt4-212 base）。
+- **仍待手动确认/未实现**
+  - v17 的 LUT 菜单三行显示与实际取景/静帧出图建议人工确认；热更新与 `LUT.CUB` 同时长时间使用仍待验证。
+  - **免按键激活未实现**：原厂关机/唤醒请求会回到原厂固件；远程更新后仍需 Fn1 + 后拨轮冷启动。
+  - A/C 分类阈值调整、原厂“开启增强对焦”菜单开关、AFC 平移缩放抽搐修复尚未完成。
+  - **禁止使用** `firmware/experiments/` 的旧诊断探针、`--stage-blob` 暂存接收器、L2/MMIO 诊断 payload 和 `HOTSWAP.*DIAG*.BIN`；它们仅离线验证，真机可能卡死。不要使用 `GFX_AF3_EXPERIMENTAL_FOURTH=1` 的主动第四窗。
+
+---
+
+## 五、恢复与故障排查
+
+- **黑屏/卡死/异常重启**：关闭电源 → 拔电池 → 拔 SD 卡 → 不插卡正常开机，确认原厂恢复；再检查卡和电池。
+- **`fsck_exfat` 报 `Invalid file name in /` / bitmap 需修复**：这是小写目录项触发原厂 FileX 的 NameHash 缺陷。执行 `diskutil repairVolume`，然后按第一节用**大写** `FFBOOT.BIN` / `FFINIT.BIN` 重新写入完整 base；不要只覆盖旧小写文件。
+- **按 Fn1 + 后拨轮无法进入修改版**：确认卡在 1 号槽、文件为大写、文件系统 OK、哈希正确、电池充足；确认按住了 Fn1 与后拨轮再上电。普通开机本来就是原厂。
+- **页差分 `status=9`**：差分包 base 与卡上当前版本不匹配，该页未写入。重新从当前 base 生成差分包；不要反复重试错误差分。
+- **卡插到 Mac 时**：先 `diskutil verifyVolume`，再核对哈希；操作前安全推出。
+
+---
+
+## 六、构建与文件说明
+
+- 主构建脚本：[build_arm.sh](build_arm.sh)，镜像组装：[tools/build_xt4_image.py](tools/build_xt4_image.py)，A/B 容器：[tools/build_hotswap.py](tools/build_hotswap.py)。
+- 服务端：[tools/hotswap_server.py](tools/hotswap_server.py)；页差分生成：[tools/make_sdota_delta.py](tools/make_sdota_delta.py)；fast ffinit base 对齐：[tools/retarget_fast_ffinit.py](tools/retarget_fast_ffinit.py)。
+- 开发与硬件证据：[README-XT4.md](README-XT4.md)、[HOTSWAP.md](docs/xt4/HOTSWAP.md)、[SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md)、[SD-LUT-MENU-PROTOTYPE.md](docs/xt4/SD-LUT-MENU-PROTOTYPE.md)、[KEYLESS-UPDATE.md](docs/xt4/KEYLESS-UPDATE.md)。
+- 真机证据目录：[docs/xt4/evidence/](docs/xt4/evidence/)；当前 v17 差分证据：[sd-delta-v16-v17-20261230.txt](docs/xt4/evidence/sd-delta-v16-v17-20261230.txt)；此前损坏历史与根因更正：[sd-ota-card-corruption-20261230.txt](docs/xt4/evidence/sd-ota-card-corruption-20261230.txt)。
+
+---
+
+## 七、许可与来源
+
+本项目代码沿用上游 **GPL-2.0-only**（见 [LICENSE](LICENSE) 与 [UPSTREAM.md](UPSTREAM.md)）。仓库不附带原厂或第三方固件镜像；构建需自备合法取得的官方 2.12 `FWUP0024.DAT`。当前 v17 的 base 来自第三方的 X-T4-SDboot / xt4-212-patcher，对外发布含该 base 的固件前请自行核对各上游仓库的许可/授权与再分发条件（`xt4-212-patcher` 未声明许可证，`X-T4-SDboot` 为 MIT）。
+
+参考与致谢：
+
+- [xlxsui/fuji-xp4-face](https://github.com/xlxsui/fuji-xp4-face)（GPL-2.0）——AF/眼增强基础。
+- [xlxsui/gfx100s-firmware](https://github.com/xlxsui/gfx100s-firmware)（GPL-2.0）——SD 日志器、AF 钩子和热更新参考。
+- [openfugaku/openfugaku-tools](https://github.com/openfugaku/openfugaku-tools)（GPL-2.0）——从官方 `FWUP0024.DAT` 生成 fast-read base 的 `xp4_fast_sd_card` 示例。
+- [Kailujiang/X-T4-SDboot](https://github.com/Kailujiang/X-T4-SDboot)（MIT）——X-T4 2.12 SD 启动 base（基于 xt4-212 改版）。
+- [XT4-research/xt4-212-patcher](https://github.com/XT4-research/xt4-212-patcher)（未声明许可证，仅参考）——官方 2.12 固件的额外胶片模拟/画幅/F-Log2 补丁。
+- [kevin-hoomes/GFX100S-3000LUT](https://github.com/kevin-hoomes/GFX100S-3000LUT)（GPL-2.0-only）——SD 卡 LUT 加载与菜单参考。

@@ -6,7 +6,9 @@
 >
 > `ffboot.bin`/`ffinit.bin` 更新（包括无线 SD_OTA 写卡成功之后）仍必须用 **Fn1 + 后拨轮**冷启动加载。整包固件的免按键自动激活**没有实现**；不要期待自动重启进入修改版，也不要使用“关机后普通开机/按键唤醒”的替代流程。
 >
-> 仓库中的 `firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针和各类 `HOTSWAP.*DIAG*.BIN` 都是**未在真机验证的实验代码，禁止在真机上执行**；这些代码可能让热更任务或相机卡死。除当前已验证的 A/B 模块热换、无线日志拉取、SD_OTA 写卡和常规 Fn1 + 后拨轮启动外，不要触发任何实验命令。服务端保持 DISARMED，不自动下发。
+> **LUT.CUB 远程写入（2026-12-30）**：已用一次性 Slot B `XT4W` 写入 payload 把包内 `LUT.CUB`（970,388 字节，SHA-256 `4d5e93…918b`）写入相机 `A:\LUT.CUB`，服务端收到 payload 状态 `status=0 (OK)`；写入后相机仍能正常轮询，payload 返回 `0xB00700F0` 后未提交 Slot B。该 LUT 是黑白测试 LUT；写入后仍必须用 **Fn1 + 后拨轮**冷启动，装载器才会读取，冷启动后的真机画面效果尚待确认。详见 [XT4W 写入证据](docs/xt4/evidence/lut-remote-write-20261230.txt)。
+>
+> 除这次受控的 XT4W LUT 写入外，仓库中的 `firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针和其余 `HOTSWAP.*DIAG*.BIN` 都是**未在真机验证的实验代码，禁止在真机上执行**；这些代码可能让热更任务或相机卡死。除当前已验证的 A/B 模块热换、无线日志拉取、SD_OTA 写卡和常规 Fn1 + 后拨轮启动外，不要触发其他实验命令。服务端保持 DISARMED，不自动下发。
 
 > **当前状态（2026-12-29）**
 >

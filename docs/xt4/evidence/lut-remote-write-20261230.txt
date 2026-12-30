@@ -1,0 +1,41 @@
+XT4W remote LUT.CUB write evidence (2026-12-30)
+==============================================
+
+Target: FUJIFILM X-T4 2.12, modified SD cold-boot image (ffboot SHA-256
+210a3d7cc9b3293507b0340205f73de26adb11407c678a9c211c30917162162b,
+ffinit SHA-256 d34bf55bd845804e30444367e6b91a1e70733625c9cb6cf0af7ab546018845d0).
+Server: Mac 192.168.0.101:18765. Camera: 192.168.0.103, active Slot A.
+
+Payload:
+  firmware/experiments/keyless_lut_write.c
+  linked at 0x0452F000; packed as the fourth Slot B segment.
+  Container /tmp/xt4-keyless/HOTSWAP.LUT.DIAG.BIN:
+    size 47,210 bytes
+    header CRC32 0xb0df4886, generation 0x4250000d, ABI 2
+    SHA-256 05d522cf42a6a5b524d5d4d47ad9e61d8adac025438bdef83230e111ad569edf
+  Payload .text only: 0x5E8 bytes (0x0452F000..0x0452F5E8), no .rodata.
+
+Offline validation before deployment:
+  tools/test_keyless_lut_write.py PASS
+    - XT4W request {0x57345458, 0, 0, 1}
+    - full synthetic LUT receive
+    - FileX open/seek/write/close stubs and final status=0
+    - success marker 0xB00700F0
+  Local server test with actual package LUT.CUB: 970,388 bytes received,
+    SHA-256 4d5e932ade2b99c4ff4399b82d53a97d77b400b66c50c8946c775f351907918b.
+
+Hardware run (2026-12-30 11:54:41 +08:00):
+  [hotswap] container armed (trigger file /private/tmp/xt4-hotswap.arm)
+  [hotswap] 192.168.0.103:... active=0 old=0x00000000 -> serving 47210 bytes crc=0xb0df4886
+  [hotswap] LUT sent to 192.168.0.103 (970388 bytes, crc=0x62d9f3e0)
+  [hotswap] LUT write finished: status=0 (OK)
+
+The server was then restored to the normal HOTSWAP.BIN container and reported
+camera 192.168.0.103 polling active=0 again.  The payload returned a value
+other than 0x5A, so the controller did not commit Slot B.  No ffboot.bin,
+ffinit.bin or internal flash was modified by this operation.
+
+Pending: Fn1 + rear dial cold boot so the LUT loader reads A:\LUT.CUB, then
+visual confirmation of the LUT effect.  The package LUT is a black-and-white
+test cube (33^3); standard film simulations use it, while REALA ACE and
+NOSTALGIC Neg. keep their own LUTs.

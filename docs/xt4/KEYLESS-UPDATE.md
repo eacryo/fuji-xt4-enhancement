@@ -273,3 +273,25 @@ XT4P 请求、XT4T 响应和完整接收，验证候选区写入内容、头部/
 均 PASS；XT4R 还原校验 PASS；暂存包 35,076,264 字节适配 36 MiB 候选区；
 资源表/L1 分析 PASS；真机 L2 快照仍 pending。该记录不改变“整包免按键未实现、
 暂存接收器禁止真机执行”的边界。
+
+## XT4W 远程 LUT.CUB 写入（2026-12-30）
+
+按操作员确认的“方案二”，用一次性 Slot B payload 写卡，不拔 SD 卡：
+
+- `firmware/experiments/keyless_lut_write.c` 通过第二条 KASAGO TCP 连接发送
+  `XT4W` 请求，服务端回传 `{XT4W, length, CRC32, 1}` 和包内 `LUT.CUB`。
+- payload 调用 stock FileX 同步接口写入 `A:\LUT.CUB`，使用卡锁
+  `0x00897F78`，完成后校验接收数据的 CRC32 并回传 4 字节状态。
+- 真机服务端日志：`LUT sent to 192.168.0.103 (970388 bytes,
+  crc=0x62d9f3e0)`，随后 `LUT write finished: status=0 (OK)`。恢复普通
+  `HOTSWAP.BIN` 服务端后相机仍以 `active=0` 轮询。
+- payload 返回 `0xB00700F0`（非 `0x5A`），因此控制器拒绝提交 Slot B，
+  活动槽保持 Slot A；本次没有写 `ffboot.bin`/`ffinit.bin`，也没有写机内闪存。
+- **仍需 Fn1 + 后拨轮冷启动**才能让启动时的 LUT 装载器读取新文件；LUT
+  真机画面效果尚未确认。该 LUT 为黑白测试 LUT，标准胶片模拟会使用它，
+  REALA ACE / NOSTALGIC Neg. 仍使用各自 LUT。
+
+证据：`evidence/lut-remote-write-20261230.txt`。离线构建脚本：
+`tools/build_keyless_lut_write.sh`；Unicorn 回归：
+`tools/test_keyless_lut_write.py`（请求、完整 LUT 接收、FileX 写入、CRC
+和成功标记均通过）。

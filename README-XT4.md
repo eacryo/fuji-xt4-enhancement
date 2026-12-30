@@ -2,6 +2,13 @@
 
 本项目基于 `xlxsui/fuji-xp4-face`，将 XP4 人脸/人眼对焦增强移植到 **FUJIFILM X-T4 v2.12**。固件通过 **SD 卡冷启动**加载到 RAM，不写机内闪存；关机后重新从原厂固件启动。详细地址/钩子分析见 [PORTING-CHECKLIST.md](docs/xt4/PORTING-CHECKLIST.md) 和 [M2-FINDINGS.md](docs/xt4/M2-FINDINGS.md)；模拟器复现见 [EMULATOR.md](docs/xt4/EMULATOR.md)。
 
+> **当前使用约定（2026-12-30）：只使用 Fn1 + 后拨轮冷启动。**
+>
+> - `ffboot.bin`/`ffinit.bin` 更新（包括 SD_OTA 无线写卡成功之后）必须关机后按住 **Fn1 + 后拨轮**冷启动才生效。
+> - 整包固件的免按键自动激活**未实现**：原厂 shutdown/wake 实测会回到原厂固件；RAM 重载器尚未实现和验证。
+> - `firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针及所有 `HOTSWAP.*DIAG*.BIN` 都是**仅离线验证、禁止真机执行**的实验代码；它们可能让热更任务或相机卡死。不要触发。
+> - 当前可用的真机能力只有：A/B 模块在线热换、无线日志拉取、SD_OTA 写卡，以及常规 Fn1 + 后拨轮冷启动。服务端保持 DISARMED，不自动下发。
+
 > **当前状态（2026-12-29）**
 >
 > - **真机已验证**：SD 卡冷启动（Fn1 + 后拨轮）多次成功进入拍摄界面；AF/眼搜索钩子、日志写卡、眼模型日志和空候选补救已在真实 X-T4 2.12 上运行。

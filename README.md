@@ -2,6 +2,12 @@
 
 本项目基于 [fuji-xp4-face](https://github.com/xlxsui/fuji-xp4-face) 的 XP4 人脸/人眼识别与搜索优化，面向富士 X-T4 2.12 增强人脸/人眼对焦。固件通过 SD 卡冷启动加载到 RAM，**不写机内闪存**，每次重启都从原厂固件启动。
 
+> **当前使用约定（2026-12-30）：本阶段只使用 SD 卡冷启动，即关机后按住 Fn1 + 后拨轮开机。**
+>
+> `ffboot.bin`/`ffinit.bin` 更新（包括无线 SD_OTA 写卡成功之后）仍必须用 **Fn1 + 后拨轮**冷启动加载。整包固件的免按键自动激活**没有实现**；不要期待自动重启进入修改版，也不要使用“关机后普通开机/按键唤醒”的替代流程。
+>
+> 仓库中的 `firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针和各类 `HOTSWAP.*DIAG*.BIN` 都是**未在真机验证的实验代码，禁止在真机上执行**；这些代码可能让热更任务或相机卡死。除当前已验证的 A/B 模块热换、无线日志拉取、SD_OTA 写卡和常规 Fn1 + 后拨轮启动外，不要触发任何实验命令。服务端保持 DISARMED，不自动下发。
+
 > **当前状态（2026-12-29）**
 >
 > - **A/B RAM 热更新已实现并在 X-T4 2.12 真机验证通过**：固定跳转表 `0x0089B000..0x0089B7FF`、控制器 `.text` 从 `0x0089C008` 开始（代码槽上限 `0x3FF8`）；控制器元数据/guard 在 `0x0089B800..0x0089B82F`，日志器 guard 仍在 `0x0089C000..0x0089C007`；Slot A 为现有固定地址 AF/眼模块，Slot B 重定位到 `0x04510000`（128 KiB 槽）；`HOTSWAP.BIN`（XTH1）包含两个槽和 dispatch 表，当前 Slot B 有 3 个段（含 `0x0452FF00` 探针段）。真机日志确认 L1 页表清 XN（`B6`：`0x04516c16 → 0x04516c06`）、Slot B 探针返回 `0x5A`（`B7/B8`）、提交 Slot B（`B4`）；最早官方 stock 2.12 fast base 构建提交后记录 14,267 条 AF 事件，2026-12-30 的 xt4-212 / ABI 2 构建提交后继续记录 926 条 AF 事件，`HS000001.TXT` 显示 `slot=1`。关键修复：清 XN 后必须对修改的 L1 页表项做 D-Cache clean；只清 XN 而不做 D-Cache clean 的版本仍会在 B4 后立即卡死。**新布局（含探针段）及 ABI 2 容器已于 2026-12-30 真机验证通过。** 详见 [docs/xt4/HOTSWAP.md](docs/xt4/HOTSWAP.md)、[2026-12-29 真机证据](docs/xt4/evidence/hotswap-success-20261229.txt) 与 [2026-12-30 ABI 2 证据](docs/xt4/evidence/hotswap-abi2-success-20261230.txt)。

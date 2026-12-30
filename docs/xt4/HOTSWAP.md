@@ -222,6 +222,13 @@ u32 CRC-32
   这是“无线写卡 + 冷启动”，不是在线整机热换。在线 5 秒 A/B HOTSWAP（`cmd=1`）仍然
   只替换注入的 AF/眼模块（约 45 KB XTH1），无法更新胶片模拟、菜单资源等整包 base；
   整包变更必须走 SD_OTA 后冷启动（或拔卡在电脑上替换文件）。
+  **免按键激活实验（2026-12-30）**：从 Slot B 探针调用原厂关机发送函数
+  `0x020EC798`（request `0x86`、deadline `1`、token `0x01020001`）后相机断电/重启，
+  但最终回到原厂固件（REALA ACE / NOSTALGIC Neg. 消失），需要 Fn1 + 后拨轮恢复。
+  因此普通 shutdown+wake 不能用于免按键激活。Codex 复查未找到可调用的 SoC 暖复位/
+  看门狗入口；剩余软件路线是 RAM 重新引导（非零页暂存、四核停驻、MMU 重建、
+  从 `0x000576AC` 进入内核），尚未实现。证据见
+  [evidence/keyless-shutdown-test-20261230.txt](evidence/keyless-shutdown-test-20261230.txt)。
 - **耗时与供电**：当前包 `ffboot.bin` 约 70.5 MB、`ffinit.bin` 约 43 KB，经 2.4 GHz
   Wi-Fi 传输，耗时取决于网络；写卡期间不要关机、拔卡或断开 Wi-Fi，必须保持稳定供电。
   **失败处理**：写入失败或中断后不要重启相机（旧 RAM 镜像仍在运行），重新触发

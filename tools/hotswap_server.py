@@ -385,6 +385,9 @@ class HotswapServer:
             if self._take_log_armed():
                 print(f"[hotswap] requesting camera log from {addr[0]}",
                       flush=True)
+                # The live AF log can grow to several MiB; allow enough time
+                # for the camera's 2.4 GHz link to upload it.
+                conn.settimeout(120.0)
                 conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_SENDLOG, 0))
                 self.receive_log(conn, addr)
                 return

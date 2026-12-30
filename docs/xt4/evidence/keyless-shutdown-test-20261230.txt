@@ -1,0 +1,82 @@
+X-T4 v2.12 keyless activation experiments (2026-12-30)
+=====================================================
+
+Build: xt4-212-patcher base + fast ffinit + ABI 2 hot-swap controller
+  ffboot.bin  210a3d7c...162b
+  ffinit.bin  d34bf55b...45d0
+  HOTSWAP.BIN b77ca0a4...f1dfbd
+
+The camera was running the modified SD image in TETHER mode and was
+connected to the Mac hot-swap server at 192.168.0.101:18765.
+
+Experiment 1 - passive Slot B probe (no commit)
+-----------------------------------------------
+A temporary Slot B probe read the runtime Boot Reason at 0x00082C1C and
+returned a marker 0xB0070002 so the controller would reject the probe
+commit and keep the active Slot A modules.
+Log: artifacts/xt4-wifi-logs/AF000004-20261230-101127.LOG
+  B6 a=0x04516c16 b=0x04516c06 c=0x0011c000 d=1
+  B7 a=0x0452ff00
+  B8 a=0xB0070002 b=0x0000005a c=0 d=0
+  B3 a=6 (expected HS_ERR_LAYOUT after deliberate probe rejection)
+The active slot remained Slot A; no B4 commit was emitted.  This proved
+the probe channel can execute diagnostic code without changing the
+active modules.  The measured Boot Reason low word was 0x0002 (not the
+0x0004 used as an example in the earlier model).
+
+Experiment 2 - stock shutdown request from the probe
+----------------------------------------------------
+A temporary fourth Slot B segment at 0x0452F000 was entered from the
+0x0452FF00 probe trampoline.  It called the stock shutdown sender
+0x020EC798 with a 12-byte request:
+  request  = 0x86
+  deadline = 1
+  token    = 0x01020001
+The sender returned into the probe; the camera then went black.
+The operator pressed focus keys; the screen lit and the camera showed
+the stock internal firmware: REALA ACE / NOSTALGIC Neg. were gone.
+The camera was recovered with Fn1 + rear dial cold boot.
+
+Conclusion: the stock shutdown/wake path did power the camera down (or
+reset it), but it did not re-enter the SD-modified firmware.  This path
+cannot be used as a keyless whole-firmware activation mechanism.  The
+alarm wake behavior and the exact reset domain could not be isolated
+because the operator had to press a key; even if a PMIC alarm wake had
+occurred, the observed result was stock firmware.
+
+Experiment 3 - clock diagnostic (incomplete)
+--------------------------------------------
+A later Slot B payload sampled the stock power clock (0x011D708C) before
+and after a 2 s sleep and attempted to log event 0xBB.  The resulting
+AF log grew to several MiB and the camera-side upload stalled at 128 KiB
+in the TCP log-pull path; the upload timed out and the controller task
+stopped polling until a cold boot.  No clock values were captured.  The
+server log-upload socket timeout was subsequently raised from 15 s to
+120 s, but this diagnostic did not produce usable data.  Further
+clock-timing tests should prefer a small probe result or an on-card log
+retrieval rather than uploading a multi-MiB live log.
+
+Codex follow-up (read-only review)
+----------------------------------
+- Request handling for message type 3 / queue 2 recognizes request codes
+  0x86, 0xB5, 0xB6 and 0x119.  0x86 and 0xB6 reach the same
+  shutdown/power-release path; 0xB5 is an SD-monitor stop/wait path;
+  0x119 is converted to 0x86 by the sender.
+- UI_POWER_RESTART/UI_RESTART_* strings are UI setting/option enums, not
+  a CPU reset entry.
+- No validated watchdog, ARM SystemReset, PSCI SYSTEM_RESET, or
+  non-power-cut SoC warm-reset entry was found.  Directly writing
+  unknown 0xFF70xxxx control groups is not justified.
+- The remaining software-only route is a kexec-like RAM reload: stage
+  the nonzero pages (~35.1 MB) of the new ffboot outside the live image,
+  stop/park all four cores, quiesce DMA/peripherals, rebuild the low
+  memory image, restore boot information, and enter the kernel reset
+  entry 0x000576AC with R0=0x012910C4, R1=0x00010AEC.  The follow-up
+  identified four-core cache-maintenance/SGI paths (0x01280A04,
+  0x01280D90, 0x0005B088) but this reloader is NOT implemented or
+  hardware-validated and is a substantially larger project.
+
+Do not infer keyless activation from this work: SD_OTA still requires
+a power-off followed by Fn1 + rear dial cold boot.  No internal NOR or
+flash was modified in any of these experiments.  The normal hot-swap
+server was restored to the official HOTSWAP.BIN and left DISARMED.

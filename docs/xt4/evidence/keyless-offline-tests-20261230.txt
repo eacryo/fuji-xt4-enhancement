@@ -1,0 +1,31 @@
+X-T4 keyless activation offline verification (2026-12-30)
+========================================================
+
+No camera was operated for these tests.  Results:
+  PASS keyless Diag payload: BC/BD/BE/BF/C0 reads, flush, marker
+  PASS fixed L2 diag: 6 sends, 1280 words, no out-of-container access
+  PASS stage receiver: XT4P request, full blob receive, CRC and marker
+  XT4R check OK: /tmp/xt4-keyless/ffboot.xt4r reconstructs 70504448 bytes
+  L2 snapshot: not found (pending; no hardware data yet)
+  XT4R blob: 35076264 bytes; candidate capacity 0x2400000; headroom 0x28c758
+  PASS blob fits candidate capacity (memory safety still unproven)
+
+Component status:
+- Log-diagnostic payload (keyless_diag.c): Unicorn PASS. Not executed on hardware.
+- Fixed L2 payload (keyless_diag_l2.c): static .text-only check and Unicorn PASS.
+  The earlier L2 container hung the controller because its const table array
+  landed in .rodata at 0x0453F198 outside the packed container; fixed version
+  uses explicit immediate addresses. Hardware L2 snapshot still pending.
+- XT4R staging blob format: pack/unpack and byte-exact reconstruction PASS.
+- Stage receiver payload (keyless_stage_recv.c): Unicorn protocol PASS, but it
+  writes candidate RAM 0x05000000 and MUST NOT be run on hardware until L2 and
+  ownership checks are complete.
+- Resource table/L1 analysis: 15 active ranges; candidate 0x05000000..0x07400000
+  has no resource overlap by the captured table; L1 mapped; L2 only supported
+  by emulator dumps so far.
+- No warm-reset entry was found; stock shutdown/wake returned stock firmware.
+- RAM reloader (four-core park, DMA/ISP/WLAN quiesce, MMU/bootinfo restore,
+  0x000576AC handoff) is not implemented.
+
+Current usable flows remain A/B module hot-swap and SD_OTA + Fn1+rear-dial cold
+boot only.  No internal NOR/flash was modified.

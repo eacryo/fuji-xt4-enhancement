@@ -265,3 +265,11 @@ L2 快照并证明暂存区不会被内核/DMA 使用，之后才可由操作员
 /tmp/xt4-keyless/keyless_stage_recv.elf` 用合成 XT4R 包在 Unicorn 中模拟
 XT4P 请求、XT4T 响应和完整接收，验证候选区写入内容、头部/CRC 校验及成功标记
 `0xB00700EE`，测试通过。**仍禁止真机执行**，直到 L2/内存所有权验证完成。
+
+## 离线验证汇总（2026-12-30）
+
+`evidence/keyless-offline-tests-20261230.txt` 记录全量离线回归：
+`test_keyless_diag.py`、`test_keyless_diag_l2.py`、`test_keyless_stage_recv.py`
+均 PASS；XT4R 还原校验 PASS；暂存包 35,076,264 字节适配 36 MiB 候选区；
+资源表/L1 分析 PASS；真机 L2 快照仍 pending。该记录不改变“整包免按键未实现、
+暂存接收器禁止真机执行”的边界。

@@ -1,0 +1,95 @@
+# X-T4 整包固件免按键激活研究状态
+
+**结论：目前仍只能“无线写卡 + Fn1 + 后拨轮冷启动”。普通关机/唤醒不能保留 SD 启动
+选择，尚未实现整包免按键激活。** 当前工作重点是 Codex 评估的 RAM 重新引导路线。
+
+## 已完成的实验
+
+### 1. 原厂关机/唤醒路径返回原厂固件
+
+2026-12-30 使用 ABI 2 Slot B 探针执行了一个临时诊断 payload（第四段位于
+`0x0452F000`），通过 `0x0452FF00` 探针跳转进入，调用原厂关机请求发送函数：
+
+```text
+0x020EC798(request=0x86, deadline=1, token=0x01020001)
+```
+
+相机随后黑屏/断电，但重新亮屏后是原厂内部固件（REALA ACE / NOSTALGIC Neg.
+消失），需要用 Fn1 + 后拨轮冷启动恢复修改版。该实验说明普通 shutdown+wake
+不能作为免按键激活路径。记录见
+[keyless-shutdown-test-20261230.txt](evidence/keyless-shutdown-test-20261230.txt)。
+
+### 2. Slot B 只读诊断探针可用
+
+在 `0x0452FF00` 安装 trampoline，并用第四段存放只读诊断代码，可以让控制器
+执行一次诊断代码而不提交 Slot B（返回非 `0x5A`，`hs_commit` 拒绝并保持当前槽）。
+实测读到 Boot Reason 运行时副本 `0x00082C1C` 的低字为 `0x0002`，日志为：
+
+```text
+B7 a=0x0452FF00
+B8 a=0xB0070002 b=0x0000005A c=0 d=0
+B3 a=6   # 预期的 HS_ERR_LAYOUT（故意拒绝提交）
+```
+
+可用 `tools/build_hotswap_probe_container.py` 基于正式 `HOTSWAP.BIN` 和任意
+ARM payload 重复构造这种诊断容器：
+
+```sh
+python3 tools/build_hotswap_probe_container.py \
+  --payload-bin /tmp/payload.bin --generation 0x42500010 \
+  --output /tmp/HOTSWAP.DIAG.BIN
+```
+
+探针只应通过 TCP 单次下发，不要把诊断容器留在 SD 根目录作为正式 `HOTSWAP.BIN`。
+
+### 3. 日志上传注意点
+
+相机端上传当前 AF 日志时，日志可能已增长到数 MB。服务端原先 15 秒超时会导致
+上传中断；已把 `cmd=2` 的 socket 超时提高到 120 秒。诊断实验中曾出现上传在
+128 KiB 后停滞、控制器任务需要冷启动才能恢复轮询的情况，因此大日志诊断应谨慎，
+或优先使用更小的探针结果/取卡读取日志。
+
+## 暖复位结论
+
+Codex 复查了当前 `210a3d7c…` 镜像和 openfugaku 资料：
+
+- XP4 Boot ROM 启动选择寄存器 `0xFFF4A000` 只读，X-T4 实机 strap 电气实现未测量；
+- 找到的 `0x011A18E4` / `0x011A2320` 是释放 `0xFFF4A400` power hold 的关机路径；
+- 关机消息类型 3 / RTOS 队列 2 的请求码只有 `0x86`、`0xB6`（同一关机末端）、
+  `0xB5`（SD 监控停止）和 `0x119`（sender 转成 `0x86`）；
+- `UI_POWER_RESTART` 等字符串是 UI 设置枚举，不是 CPU 复位；
+- 未找到可确认的 watchdog、PSCI `SYSTEM_RESET`、ARM Reset Management 或
+  非释放 power hold 的 SoC 暖复位入口。
+
+因此 **不能靠一个未知 reset 寄存器或普通电源循环实现免按键进入 SD 固件**。
+
+## 剩余软件路线：RAM 重新引导（尚未实现）
+
+Codex 的详细报告保存在本机
+`/tmp/codex-keyless-plan.md` 与 `/tmp/codex-keyless-reset.md`。核心设计：
+
+1. 新的 `ffboot.bin` 约 70.5 MB，但按 4 KiB 页统计只有约 35.1 MB 非零页；
+   暂存非零页 + 零页位图/区间即可构造完整镜像。
+2. 需要一个已验证独占的暂存 RAM 区（尚未证明）、四核停驻和 DMA/ISP/WLAN/SD
+   停机机制。原厂有跨核缓存维护/SGI 基础设施（`0x01280A04`、`0x01280D90`、
+   `0x0005B088` 等），但尚未验证可用于安全重载。
+3. 最终需要重建低地址镜像、恢复 Boot Information、重建 MMU/缓存，并让四核进入
+   内核 reset 入口：
+
+```text
+PC = 0x000576AC
+R0 = 0x012910C4
+R1 = 0x00010AEC
+```
+
+这是比 SD_OTA 大得多的工程，当前没有可运行的重载器，也没有真机验证。下一步应先
+在模拟器/离线环境验证四核停驻和内存所有权，再做低风险实机诊断；在此之前不要
+直接覆盖运行中的 RAM 或尝试未知 MMIO/reset 写操作。
+
+## 当前可用流程
+
+- 模块级在线热换：`touch /tmp/xt4-hotswap.arm`，约 45 KB ABI 2 XTH1 容器，
+  不需要重启（仅替换注入的 AF/眼模块）。
+- 整包 base：`touch /tmp/xt4-hotswap.sdota` 下载并写 `ffboot.bin`/`ffinit.bin`，
+  写完后必须关机，按 **Fn1 + 后拨轮**冷启动；这是当前已真机验证的整包更新方式。
+- 服务端默认 DISARMED；不修改内部 NOR/闪存。

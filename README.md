@@ -64,6 +64,7 @@ python3 tools/test_hotswap_protocol.py                                          
 
 - [README-XT4.md](README-XT4.md)：详细状态、验证边界、硬件结果、构建与用法
 - [docs/xt4/HOTSWAP.md](docs/xt4/HOTSWAP.md)：A/B 热更新布局、XTH1 容器、SD_OTA（无线写整包 base）、TCP 协议、诊断与风险
+- [docs/xt4/KEYLESS-UPDATE.md](docs/xt4/KEYLESS-UPDATE.md)：整包免按键激活研究现状（关机/唤醒返回原厂，RAM 重载尚未实现）
 - [docs/xt4/SD-BOOT-SPEED.md](docs/xt4/SD-BOOT-SPEED.md)：SD 冷启动与 fast-read 分析
 - [docs/xt4/SD-LUT-PHASE1.md](docs/xt4/SD-LUT-PHASE1.md)：SD 卡 LUT 原型
 - [docs/xt4/evidence/](docs/xt4/evidence/)：离线与真机验证证据

@@ -260,3 +260,8 @@ bitmap+payload CRC32，然后返回 `0xB00700EE`（成功）或 `0xB00700E0..E8`
 **该 payload 会写入尚未证明安全的候选 RAM，当前禁止在真机上执行。** 必须先取得真机
 L2 快照并证明暂存区不会被内核/DMA 使用，之后才可由操作员现场执行。编译检查确认
 修复后的 payload 只有 `.text`（`0x452F000`，`0x2BC`），没有 `.rodata` 外跳。
+
+离线回归：`python3 tools/test_keyless_stage_recv.py --elf
+/tmp/xt4-keyless/keyless_stage_recv.elf` 用合成 XT4R 包在 Unicorn 中模拟
+XT4P 请求、XT4T 响应和完整接收，验证候选区写入内容、头部/CRC 校验及成功标记
+`0xB00700EE`，测试通过。**仍禁止真机执行**，直到 L2/内存所有权验证完成。

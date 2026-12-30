@@ -6,8 +6,8 @@
 >
 > - `ffboot.bin`/`ffinit.bin` 更新（包括 SD_OTA 无线写卡成功之后）必须关机后按住 **Fn1 + 后拨轮**冷启动才生效。
 > - 整包固件的免按键自动激活**未实现**：原厂 shutdown/wake 实测会回到原厂固件；RAM 重载器尚未实现和验证。
-> - **机内 LUT 菜单与实时装载（2026-12-30，模拟器验证）**：IMAGE QUALITY 新增 `CUSTOM 3D LUT` / `LUT FOLDER` / `LUT FILE` 三行；`LUT FILE` 真实扫描 `A:\LTn\*.CUB`（按名字排序，最多 64 个），菜单状态经共享 RAM 驱动 LUT 装载器实时重载，无需重启。`OFF` 保持原厂、`DISPLAY ONLY` 只影响取景/显示、`STILLS + DISPLAY` 同时影响静帧；默认 OFF，不再读取 `LUT.CFG`。模拟器中已验证真实目录扫描、文件夹/文件切换重载和取景/静帧路由；**新镜像尚未真机冷启动验证，当前卡仍是旧的占位菜单原型**。`ffboot` SHA-256 `5b5324e0…28fe8`，`ffinit` `3f2c2bbe…74fb`。详见 [机内 LUT 菜单与实时装载](docs/xt4/SD-LUT-MENU-PROTOTYPE.md)。
-> - **SD_OTA 两次中断已定位（2026-12-30）**：两次都在写 `ffboot.bin` 时 `Broken pipe`，卡上 `ffboot.bin` 丢失；控制器代码与成功时相同，`diskutil verifyVolume` 发现卡 exFAT active bitmap 损坏（退出码 203）。已修复并复查 OK，随后用读卡器写入最终镜像；控制器补上了 SD_OTA 的 D-Cache 维护和长写卡线程让出，远程 SD_OTA 尚未再次真机验证。未写机内闪存。详见 [SD_OTA 卡损坏证据](docs/xt4/evidence/sd-ota-card-corruption-20261230.txt)。
+> - **机内 LUT 菜单与实时装载（2026-12-30，模拟器验证）**：IMAGE QUALITY 新增 `CUSTOM 3D LUT` / `LUT FOLDER` / `LUT FILE` 三行；`LUT FILE` 真实扫描 `A:\LTn\*.CUB`（按名字排序，最多 64 个），菜单状态经共享 RAM 驱动 LUT 装载器实时重载，无需重启。`OFF` 保持原厂、`DISPLAY ONLY` 只影响取景/显示、`STILLS + DISPLAY` 同时影响静帧；默认 OFF，不再读取 `LUT.CFG`。模拟器中已验证真实目录扫描、文件夹/文件切换重载和取景/静帧路由；**已用读卡器写入当前 SD 卡，真机冷启动验证待做**。当前卡 `ffboot` SHA-256 `5b5324e0…28fe8`，`ffinit` `3f2c2bbe…74fb`，卡文件系统已复查为 OK。详见 [机内 LUT 菜单与实时装载](docs/xt4/SD-LUT-MENU-PROTOTYPE.md)。
+> - **SD_OTA 远程大文件写卡仍不可靠（2026-12-30）**：第三次远程写 `ffboot.bin`（15:39，已含 D-Cache/线程让出加固，操作前卡文件系统复查 OK）约 75 秒后再次 `Broken pipe`，`ffboot.bin` 丢失，卡再次报 exFAT active bitmap 损坏（退出码 203）；`repairVolume` 修复并复查 OK 后用读卡器写入新镜像。反复“健康卡→远程写中断→bitmap 损坏”说明损坏是写卡被中断的结果，中断源（相机掉电/自动关机、崩溃或 FileX 大文件写入问题）仍待定位；**整包更新不要再用远程 SD_OTA，改用读卡器并校验 SHA-256**。未写机内闪存。详见 [SD_OTA 卡损坏证据](docs/xt4/evidence/sd-ota-card-corruption-20261230.txt)。
 > - 除已验证的 A/B 模块热换、无线日志拉取和常规 Fn1 + 后拨轮启动外，`firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针及其余 `HOTSWAP.*DIAG*.BIN` 都是**仅离线验证或历史实验代码，禁止真机执行**；它们可能让热更任务或相机卡死。不要触发。
 > - 当前可用的真机能力只有：A/B 模块在线热换、无线日志拉取、SD_OTA 写卡，以及常规 Fn1 + 后拨轮冷启动。服务端保持 DISARMED，不自动下发。
 

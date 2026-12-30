@@ -1,5 +1,5 @@
-SD_OTA failure root cause and remediation (2026-12-30)
-======================================================
+SD_OTA failure analysis and remediation (2026-12-30)
+====================================================
 
 Two SD_OTA attempts failed in the same stage:
   - 12:31 (writing the Phase 2a pair)
@@ -62,3 +62,42 @@ Offline regression after hardening:
 Not yet re-tested:
   - remote SD_OTA on the repaired card with the hardened controller
   - hardware cold boot of the menu prototype
+
+
+Third attempt and corrected interpretation (2026-12-30 15:39)
+--------------------------------------------------------------
+Before this attempt the card had been repaired and verified healthy, and the
+menu-prototype image was written with the card reader and verified again.
+The camera was awake and polled the DISARMED server.  The server then armed
+SD_OTA for the new menu+loader image:
+  SD_OTA from 192.168.0.103: sending ffboot 70504448 bytes + ffinit 43112 bytes
+  (ffboot crc=0xafe99e66)
+  ...
+  ~75 s later: 192.168.0.103:15427 error: [Errno 32] Broken pipe
+No status word was received.  When the card was inserted into the Mac:
+  - ffboot.bin was gone again; FFINIT.BIN still had the old 84c012df... hash
+  - diskutil verifyVolume again reported "The bitmap needs to be repaired",
+    exit code 203
+  - diskutil repairVolume repaired it and verifyVolume then reported OK
+  - the new v5 image (ffboot 5b5324e0..., ffinit 3f2c2bbe...) was written
+    directly with the card reader and verifyVolume again reported OK
+The archived AF000002.LOG ends abruptly mid-record without the final B9 status
+event that hs_net_sdota() logs after finish; the AF task was still emitting
+normal events up to the cut.  This is consistent with the camera losing power
+or resetting during the write (for example stock auto-power-off while idle),
+not with a graceful FileX/network error.  It is also possible that FileX's
+large exFAT overwrite path or the receive/write loop itself crashes the
+controller.  That distinction is not yet proven.
+
+Conclusion:
+  - The exFAT bitmap damage is a CONSEQUENCE of the interrupted large write,
+    not an independent initial cause.  Every remote attempt starting from a
+    healthy verified card reproduces it.
+  - The earlier claim that repairing the card fixed the failure was wrong;
+    the hardened controller (D-Cache clean/inv + yields) also did not prevent
+    the third failure.
+  - Do not retry remote SD_OTA for whole-image updates.  Use the card reader.
+  - Next investigation: whether the camera's idle/auto-power-off or watchdog
+    fires during the multi-minute write, whether the stock FileX exFAT
+    overwrite path corrupts/crashes on this large file, and whether a small
+    remote write (LUT) still succeeds on the same healthy card.

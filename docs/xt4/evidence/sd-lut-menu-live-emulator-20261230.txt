@@ -1,7 +1,8 @@
 X-T4 real LUT menu scan + live loader — emulator evidence (2026-12-30)
 ====================================================================
 
-Image (built, not yet written to the current card at the time of this run):
+Image (emulator-tested build; later written to the current card with a reader
+at 2026-12-30 15:42 after the third remote SD_OTA attempt failed):
   /tmp/xt4-hs-image-menu-v5/ffboot.bin
   SHA-256 5b5324e0910d615f5d0ad9f77b78821e3ccc0e4e23055858361b822082b28fe8
   CRC32   0xafe99e66

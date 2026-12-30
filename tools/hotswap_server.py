@@ -50,6 +50,7 @@ LOG_MAGIC = 0x4C345458          # 'XT4L'
 DIAG_MAGIC = 0x44345458         # 'XT4D' (diagnostic probe result)
 STAGE_REQUEST_MAGIC = 0x50345458   # 'XT4P' (camera asks for an XT4R staging blob)
 STAGE_RESPONSE_MAGIC = 0x54345458  # 'XT4T' (staging blob response)
+LUT_REQUEST_MAGIC = 0x57345458      # 'XT4W' (camera asks for LUT.CUB)
 
 CMD_NONE = 0
 CMD_HOTSWAP = 1
@@ -76,7 +77,8 @@ class HotswapServer:
                  sdota_ffboot: Path | None = None,
                  sdota_ffinit: Path | None = None,
                  sdota_trigger_file: Path | None = None,
-                 stage_blob: Path | None = None) -> None:
+                 stage_blob: Path | None = None,
+                 lut_file: Path | None = None) -> None:
         self.container = container
         self.bind = bind
         self.port = port
@@ -88,6 +90,7 @@ class HotswapServer:
         self.sdota_ffinit = sdota_ffinit or (package / "ffinit.bin")
         self.sdota_trigger_file = sdota_trigger_file or Path("/tmp/xt4-hotswap.sdota")
         self.stage_blob = stage_blob
+        self.lut_file = lut_file or (package / 'LUT.CUB')
         self._lock = threading.Lock()
         self._last_error_sig: str | None = None
         self._last_state: dict[str, tuple[int, int]] = {}
@@ -316,6 +319,29 @@ class HotswapServer:
                 print(f"[hotswap] staging blob sent to {addr[0]} "
                       f"({len(data)} bytes)", flush=True)
                 return
+            if magic == LUT_REQUEST_MAGIC:
+                try:
+                    data = self.lut_file.read_bytes()
+                except OSError as exc:
+                    print(f"[hotswap] cannot read LUT file: {exc}", flush=True)
+                    return
+                if len(data) < 4096 or len(data) > 0x00100000:
+                    print("[hotswap] LUT file has invalid size", flush=True)
+                    return
+                conn.settimeout(120.0)
+                crc = zlib.crc32(data) & 0xFFFFFFFF
+                conn.sendall(struct.pack("<IIII", LUT_REQUEST_MAGIC, len(data), crc, 1))
+                conn.sendall(data)
+                print(f"[hotswap] LUT sent to {addr[0]} ({len(data)} bytes, crc={crc:#010x})",
+                      flush=True)
+                status_raw = recv_exact(conn, 4)
+                status = struct.unpack("<I", status_raw)[0] if status_raw else None
+                names = {0: "OK", 1: "card lock", 2: "open", 3: "seek",
+                         4: "network receive", 5: "write", 6: "close",
+                         7: "CRC mismatch"}
+                print(f"[hotswap] LUT write finished: status={status} "
+                      f"({names.get(status, 'no status')})", flush=True)
+                return
             if magic == DIAG_MAGIC:
                 count = active_slot
                 if count > 4608:
@@ -521,6 +547,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stage-blob", type=Path,
                         help="experimental XT4R stage blob served on XT4P requests "
                              "(do not enable until staging memory ownership is proven)")
+    parser.add_argument("--lut-file", type=Path,
+                        default=ROOT / "artifacts" / "xt4-2.12-hotswap-experimental" / "LUT.CUB",
+                        help="LUT.CUB served on XT4W requests (default package LUT.CUB)")
     parser.add_argument("--arm", action="store_true",
                         help="arm one container delivery immediately at startup")
     args = parser.parse_args(argv)
@@ -532,7 +561,8 @@ def main(argv: list[str] | None = None) -> int:
                       args.sdota_ffboot.resolve(),
                       args.sdota_ffinit.resolve(),
                       args.sdota_trigger_file.resolve(),
-                      args.stage_blob.resolve() if args.stage_blob else None).serve_forever()
+                      args.stage_blob.resolve() if args.stage_blob else None,
+                      args.lut_file.resolve()).serve_forever()
     except KeyboardInterrupt:
         print("\n[hotswap] stopped", flush=True)
     except OSError as exc:

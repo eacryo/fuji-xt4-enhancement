@@ -18,7 +18,7 @@
 > - **0748 真机结果**：安全版初版在完成 92 个请求后、人脸框首次出现时卡死；根因是眼模型 ELF 仍调用旧日志入口 `0x8958A8`，而 RTOS 日志器入口为 `0x8958BC`。已用正确入口重建眼模型 ELF。
 > - **P0 修复（当前代码）**：安全 FULL 构建已彻底移除主动第四窗搜索和 5 个 GFX100S 高地址宏，只保留原厂眼结果调用 + 独立空候选补救；所有注入模块增加 `.modulemeta` 版本元数据，眼模型由 `tools/build_eye_model.py` 从当前 `logger.elf` 自动生成并校验 `.logdeps`；构建器拒绝旧版/无版本眼模型、错误日志地址和 AF/眼模型日志混配。当前综合测试包为 `xt4-2.12-hotswap-experimental`（在 P0 安全 FULL 基础上加入热更新/无线拉日志/SD_OTA，见下）。
 > - **0824 真机结果**：整体可用性较高；切 AFC、半按快门连续对焦并前后平移相机时，画面出现整个缩放的抽搐。日志有大量稳定命中后的 local↔main 切换，但正常三窗反馈本身也能在 `sdk>0` 后双向切窗，日志又没有切窗原因事件，**不能把抽搐全部归因于场景重捕**。P0 安全包不含场景策略和主动第四窗，不能当作抽搐修复版；AFC 抽搐仍需后续单独验证。
-> - **尚未接入**：A/C 分类表门槛调整；原厂菜单里的“开启增强对焦”运行时开关。
+> - **尚未进入默认构建**：A/C 分类器门槛调整已实现为可选 AC48 候选（`GFX_AF3_AC48=1`，模拟器验证通过、待真机 A/B）；原厂菜单里的“开启增强对焦”运行时开关仍未实现。
 > - **快速启动实验版（2026-12-29，openfugaku Fast SD read）**：官方 stock 2.12 fast-read base（`ffinit` 偏移 `0x2000` 装 fast-read 程序，SD 主机 CMD18+SDMA 读 70.5 MB `ffboot`）已用于构建带安全 FULL AF/日志/LUT 的镜像；该包在模拟器 application-start 验证通过（warm、BW、只按快门；view 0/1 均匹配 LUT）。其 fast-read 路径已在此前官方 stock fast base 的热更新真机验证中完成冷启动，但**启动耗时未测量**；该 base 不含 xt4-212-patcher 附加功能。历史包：`artifacts/xt4-2.12-lut-fastboot-experimental/`，详见 [docs/xt4/SD-BOOT-SPEED.md](docs/xt4/SD-BOOT-SPEED.md)。
 > - **SD 卡 LUT（2026-12-29，Phase 1 原型）**：新增独立 `lut.elf` 模块，固定从卡根目录 `A:\LUT.CUB` 自动加载 3D LUT，不新增菜单。已在 FujiMod X-T4 2.12 application-start 模拟器里验证读卡、流式解析/重采样、原厂 LUT 查询取用自定义表，以及**只按快门（S1 半按/S2 全按）不碰菜单**时拍照/录制目标（view 0）与监视/应用目标（view 1）两个 32 KiB 缓冲区都收到该表；静置不做动作时表已读入但不触发重建。**未在真机验证**。详见 [docs/xt4/SD-LUT-PHASE1.md](docs/xt4/SD-LUT-PHASE1.md)。
 > - **A/B RAM 热更新（2026-12-29/30，真机验证通过）**：固定跳转表（`0x0089B000..0x0089B7FF`，256 项）和固定热更控制器（`.text @ 0x0089C008`，代码槽上限 `0x3FF8`；元数据/guard 在 `0x0089B800..0x0089B82F`，日志器 guard 仍在 `0x0089C000..0x0089C007`），配套 `HOTSWAP.BIN`（XTH1 容器；Slot A 现有固定地址 AF/眼模块，Slot B 在 `0x04510000` 重定位，128 KiB 槽；当前 Slot B 有 3 个段，含 `0x0452FF00` 的 8 字节探针段；包含两个槽和 dispatch 表）。**当前热更新 ABI 为 2**，与 ABI 1 的旧布局不兼容，旧相机应拒绝新容器。AF/眼 17 个钩子入口全部经跳转表，LUT 钩子保持固定地址。控制器每约 2 秒轮询：卡根目录有 `A:\HS_NET.TXT` 时通过原厂 Wi-Fi/KASAGO 网络栈连接电脑 TCP 服务（“无线TETHER拍摄固定”连接模式、2.4 GHz AP；不自行初始化射频），否则退回轮询 `A:\HOTSWAP.BIN`。**真机验证通过**：2026-12-29 官方 stock 2.12 fast base（ABI 1 布局）提交后继续记录 14,267 条 AF 事件；2026-12-30 xt4-212 重定基包的 ABI 2 容器（新布局）记录 `B6`（`0x04516c16 → 0x04516c06`，清 XN）、`B7/B8`（Slot B 探针返回 `0x5A`）、`B4`（提交 Slot B），提交后继续记录 926 条 AF 事件，未再卡死。关键修复：清 XN 后必须对修改的 L1 页表项做 D-Cache clean；只清 XN 而不做 D-Cache clean 的版本仍会在 B4 后立即卡死。服务端默认 DISARMED（开机不自动下发），用回车或 `/tmp/xt4-hotswap.arm` 显式触发一次。新布局（跳转表/控制器地址、元数据/guard、Slot B 3 段含探针、ABI 2）已通过构建、离线校验、模拟器热更新回归和真机验证。日志事件 `B0`–`BA`、KASAGO 映射见 [evidence/wifi-symbol-map.txt](docs/xt4/evidence/wifi-symbol-map.txt)，验证记录见 [evidence/hotswap-success-20261229.txt](docs/xt4/evidence/hotswap-success-20261229.txt) 与 [evidence/hotswap-abi2-success-20261230.txt](docs/xt4/evidence/hotswap-abi2-success-20261230.txt)，完整说明见 [docs/xt4/HOTSWAP.md](docs/xt4/HOTSWAP.md)。LUT.CUB 在本次热换验证中未放入，LUT 路径仍需单独验证。
@@ -86,6 +86,7 @@ LUT Phase 1 原型实验包（安全 FULL + 日志 + `lut.elf`，**模拟器验�
 - 快速眼重采样、36 窗缺眼补搜和缺失眼重试。
 - GFX100S 眼排序模型：12 棵树、`accept=7000`、`margin=0`，只读数据在 `0x0089A000`，代码在 `0x00899000`；由 `tools/build_eye_model.py` 从 `configs/eye-ranker.json` 和当前 `logger.elf` 自动构建，不再手工改地址。
 - 空候选补救：原厂候选池为空时，从原厂原始候选中选择满足 `threshold + 1/8 threshold` 余量的最高分候选，写回一个种子；事件 `0xA8`。
+- A/C 分类器阈值（可选候选）：已定位 X-T4 2.12 的 P/A/B/C 描述符为 `0x026a3b14/0x026a3a00/0x026a3aa0/0x026a3a40`（检测器初始化 `0x024caa18` 实际引用），低 RAM 模型数据与 GFX100S 2.13 的 A/C 表一致。`GFX_AF3_AC48=1` 时在 AF init 中只把 A/C 组门槛减 48（下限 -2048），P/B 不变，带模型签名校验/幂等保护，并记事件 `0xAE a=状态 b=10`（0 已应用、1 已应用过、2 模型不符不写）。默认 v17 不启用；模拟器已通过（6153 个门槛全部按预期变化、启动/显示正常），**尚未做真机检出率/误框 A/B**。详见 [docs/xt4/AF-AC48-THRESHOLDS.md](docs/xt4/AF-AC48-THRESHOLDS.md)。
 - 第四窗：安全 FULL 已彻底不编译主动第四窗搜索及 5 个高地址宏；原厂眼结果调用点现在由 `gfx_af3_native_eye_result` 接管，只执行原厂调用和空候选补救。主动第四窗只能在显式实验开关 `GFX_AF3_EXPERIMENTAL_FOURTH=1` 下构建，未通过真机安全验证。v2 的 X-T4 本地第四窗状态/`0xA9` 已证实会导致真机卡死，不启用。
 
 ### 日志
@@ -111,7 +112,8 @@ LUT Phase 1 原型实验包（安全 FULL + 日志 + `lut.elf`，**模拟器验�
 | `0xA6` | 第四窗候选写入池 | a=第四窗 ID，b=脸中心，c=窗口宽，d=stage/保持状态 |
 | `0xA7` | 第四窗公开匹配 | a=第四窗 ID，b=当前请求 ID，c/d=匹配脸中心/尺寸 |
 | `0xAA` | 眼排序模型评估 | a=eye/mode/changed，b=count/best+1，c=score，d=原眼点 |
-| `0xAB` | 眼排序模型改选 | a/b=新眼点，c=second score，d=best/count |
+| `0xAB` | 眼排序模型采用结果（坐标可与原厂相同） | a/b=模型眼点，c=second score，d=best/count |
+| `0xAE` | AC48 分类器门槛状态（仅 `GFX_AF3_AC48=1`） | a=0 已应用 / 1 已应用过 / 2 模型不符未写，b=检查的组数（10），c/d=0 |
 
 `0xA5/0xA6/0xA7` 只有在第四窗真正被进入并成功写出/匹配时才会出现；P0 安全构建已不编译第四窗，日志中应为 0。2026-12-29 热更新真机日志（`artifacts/xt4-card-logs-backup-20261229/run-3/AF000001.LOG`，共 16,302 条事件）中未出现 `0xA5–0xA7`/`0xA9`。`0xA9` 是 v2 新增过的第四窗门控事件，已随 v2 代码回退移除。
 
@@ -243,7 +245,7 @@ LUT Phase 1 原型实验包（安全 FULL + 日志 + `lut.elf`，**模拟器验�
 ## 未完成
 
 - **v17 与页差分验证**：v17 已真机冷启动运行；v16→v17 页差分（6 页、status 0）后重新冷启动成功，卡 `verifyVolume` OK、大写文件名与哈希正确。新布局 ABI 2 A/B 热换此前已通过。仍需验证 fast `ffinit` 实际启动耗时、LUT 菜单显示/出图与热更新同时使用、页差分失败/恢复路径和长时间稳定性。
-- **A/C 分类表门槛调整**：上游只在离线 Rust 检测模型 `prepare_model.py --profile ac48` 中把 A/C 组门槛减 48；X-T4 的运行期分类表地址/加载副本尚未定位，GFX 的 `0x0287xxxx` 表地址和 `0x0491xxxx` 缓冲不能直接当作 X-T4 地址写入，因此当前版本没有改动 X-T4 分类表。
+- **A/C 分类表门槛调整**：已定位 X-T4 的表并实现可选 `GFX_AF3_AC48=1` 候选（模拟器验证、默认不启用）；仍需真机 A/B 判断检出率、侧脸与误框变化；未验证前不要把 AC48 当成默认安全版。见 [AF-AC48-THRESHOLDS.md](docs/xt4/AF-AC48-THRESHOLDS.md)。
 - **原厂菜单开关“开启增强对焦”**：尚未实现。新增原厂菜单项需要设置注册表、菜单布局、文本/图标、设置存储和 AF 运行时旁路；当前增强逻辑是按编译时开关接入多个钩子的，简单加一个 UI 项并不等于能可靠还原原厂行为。
 - **完整菜单 UI 验证**：openfugaku-tools 的 X100V 65:24 研究给出了在 XP4 SD 卡上新增原生菜单行/文本/图标/保存链的参考，但 X-T4 的菜单资源、可用性数组和设置 RAM 还没有按该流程逐层验证。
 - **第四窗安全启用**：v2 的本地第四窗路径在真机卡死，当前已回退；后续需要在明确卡点、增加 flush 诊断并修复内部眼搜索调用后再单独启用。
@@ -285,6 +287,18 @@ GFX_AF3_FULL=1 GFX_HOTSWAP=1 OUT=/tmp/xt4-hs-build sh build_arm.sh
 ```sh
 GFX_AF3_EXPERIMENTAL_FOURTH=1 OUT=/tmp/xt4-fourth-build sh build_arm.sh
 ```
+
+AC48 候选构建在安全 FULL 基础上增加：
+
+```sh
+GFX_AF3_FULL=1 GFX_HOTSWAP=1 GFX_AF3_AC48=1 HS_BUILD_MARKER=0x00121701 \
+  OUT=/tmp/xt4-hs-build-ac48 sh build_arm.sh
+```
+
+`GFX_AF3_AC48=1` 只在 AF init 时修改已确认的 A/C 门槛数组；不带该选项时构建结果与 v17 相同。
+`HS_BUILD_MARKER` 可选，用于给候选构建设置不同的 `0xBD` 日志标记。验证命令：
+`/tmp/xt4-venv/bin/python tools/test_af3_ac48.py --af3-elf /tmp/xt4-ac48-build/af3.elf`
+（需要非热更新、AC48 构建的 `af3.elf`）。
 
 该命令会定义 `GFX_AF3_FOURTH` 和 5 个未验证高地址，并打印警告；对应的 AF 特征 flags 为 `0x7`。实验第四窗镜像的打包和验证都必须额外显式传入 `--allow-experimental-fourth`（`build_xt4_image.py`、`verify_elf.py`、`verify_xt4_hooks.py`）；默认安全检查会拒绝它。不要把实验第四窗构建当成安全版，v2 本地第四窗状态仍在 git 历史 `a9e9514` 中。
 
@@ -373,7 +387,7 @@ python3 tools/test_hotswap_protocol.py
 - `crates/recovery/examples/xp4_fast_sd_card.rs` 可以从官方 X-T4 2.12 `FWUP0024.DAT` 生成 base 对（需在干净的 openfugaku checkout 中编译，本机约 2 分 20 秒）。已实测生成 `ffboot.bin`/`ffinit.bin`，并用本项目 `tools/build_xt4_image.py` 成功在其上构建全量镜像且在模拟器中启动到拍摄界面。当前 xt4-212 重定基热更新包的 fast `ffinit` 即来自该项目的 fast-read 程序（已按新 ffboot 更新 CRC）；xt4-212 `ffboot` + fast `ffinit` 的混合组合已真机冷启动成功。不同构建的 `ff*` 文件不要混用，切换 base 时应先单独做真机启动验证。
 - `research/x100v-65-24/` 是 X-Processor 4 上通过 SD 卡扩展原生菜单的完整开源先例：包含新增菜单行、Q/主菜单标签、图标、设置保存和启动后资源重载的注意事项。它与 X-T4 的“开启增强对焦”菜单目标最接近，可作为下一阶段菜单方案的蓝本；但它不是 X-T4 的可直接运行补丁，X-T4 的菜单地址和设置存储仍需单独验证。
 - `catalog/firmware/xt4/2.12/` 的 `control-ids`、`memory-reservations`、`state` 等资料可帮助确认控制输入路径、保留内存区和可安全放置的地址；之前已用其 timer/interval-timer 资料辅助确认 X-T4 日志时钟候选。
-- 它不包含 X-T4 的人脸检测/分类表模型，也不能直接给出 A/C 分类表的运行期地址；A/C 门槛仍需从 X-T4 固件/DAT/RAM 另行定位。
+- 它主要研究菜单 UI；X-T4 分类表已由本项目独立定位（见 [AF-AC48-THRESHOLDS.md](docs/xt4/AF-AC48-THRESHOLDS.md)），不再需要从其模型直接推导 X-T4 地址。
 
 ## 许可与来源
 

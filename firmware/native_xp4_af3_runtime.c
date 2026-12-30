@@ -172,12 +172,97 @@ static void fourth_publish(const af3_u8 *out);
 #ifdef GFX_AF3_REARM
     #include "native_xp4_recovery.h"
 #endif
+
+#ifdef GFX_AF3_AC48
+/* X-T4 2.12 relocation of the four classifier descriptor groups.  The
+ * descriptors at 0x026a3b14 (P), 0x026a3a00 (A), 0x026a3aa0 (B) and
+ * 0x026a3a40 (C) are byte-identical to the GFX100S tables and are consumed by
+ * the detector init at 0x024caa18 (movw/movt at 0x024cab8c..0x024cabc4).
+ * The model payloads themselves are loaded into low RAM at the same addresses
+ * as GFX100S.  P and B are left untouched; only A/C thresholds are relaxed. */
+static const af3_u32 gfx_af3_ac48_banks[2] = {0x026a3a00u, 0x026a3a40u};
+static const af3_u32 gfx_af3_ac48_groups[2] = {4u, 6u};
+/* Signed 12-bit first threshold of each A-group then C-group, read from the
+ * X-T4 2.12 stock model.  This makes the runtime patch idempotent and refuses
+ * to touch a different/unknown model. */
+static const af3_i32 gfx_af3_ac48_first[10] = {
+    -77, -116, -94, -111, -86, -107, -91, -114, -112, -112
+};
+
+static af3_i32 gfx_af3_ac48_signed(u16 value) {
+    return value >= 2048u ? (af3_i32)value - 4096 : (af3_i32)value;
+}
+
+static void gfx_af3_ac48_clean(void *address, af3_u32 bytes) {
+    af3_u32 ctr;
+    __asm__ volatile("mrc p15,0,%0,c0,c0,1":"=r"(ctr));
+    af3_u32 step = 4u << ((ctr >> 16) & 15u);
+    af3_u32 first = (af3_u32)(unsigned long)address & ~(step - 1u);
+    af3_u32 last = (af3_u32)(unsigned long)address + bytes;
+    __asm__ volatile("dsb sy":::"memory");
+    for (af3_u32 at = first; at < last; at += step)
+        __asm__ volatile("mcr p15,0,%0,c7,c14,1"::"r"(at):"memory");
+    __asm__ volatile("dsb sy":::"memory");
+}
+
+/* Return 0 after applying A/C-48, 1 if already applied, 2 if the model does
+ * not match the known X-T4 2.12 tables (no threshold is written in that case). */
+static af3_u32 gfx_af3_apply_ac48(void) {
+    af3_u32 original = 1u, patched = 1u, index = 0u;
+    for (af3_u32 bank = 0u; bank < 2u; ++bank) {
+        af3_u32 base = gfx_af3_ac48_banks[bank];
+        af3_u32 groups = gfx_af3_ac48_groups[bank];
+        const volatile u16 *sizes = (const volatile u16 *)(unsigned long)base;
+        const volatile af3_u32 *pointers =
+            (const volatile af3_u32 *)(unsigned long)(base + groups * 12u);
+        for (af3_u32 g = 0u; g < groups; ++g) {
+            af3_u32 count = sizes[g];
+            af3_u32 address = pointers[g];
+            if (count == 0u || count > 4096u || address < 0x00080000u ||
+                address + count * 2u > 0x0433d000u)
+                return 2u;
+            const volatile u16 *thresholds =
+                (const volatile u16 *)(unsigned long)address;
+            af3_i32 first = gfx_af3_ac48_signed(thresholds[0]);
+            if (first != gfx_af3_ac48_first[index]) original = 0u;
+            if (first != gfx_af3_ac48_first[index] - 48) patched = 0u;
+            ++index;
+        }
+    }
+    if (!original && !patched) return 2u;
+    if (patched) return 1u;
+    for (af3_u32 bank = 0u; bank < 2u; ++bank) {
+        af3_u32 base = gfx_af3_ac48_banks[bank];
+        af3_u32 groups = gfx_af3_ac48_groups[bank];
+        const volatile u16 *sizes = (const volatile u16 *)(unsigned long)base;
+        const volatile af3_u32 *pointers =
+            (const volatile af3_u32 *)(unsigned long)(base + groups * 12u);
+        for (af3_u32 g = 0u; g < groups; ++g) {
+            af3_u32 count = sizes[g];
+            volatile u16 *thresholds =
+                (volatile u16 *)(unsigned long)pointers[g];
+            for (af3_u32 i = 0u; i < count; ++i) {
+                af3_i32 value = gfx_af3_ac48_signed(thresholds[i]);
+                if (value > -2048) value -= 48;
+                if (value < -2048) value = -2048;
+                thresholds[i] = (u16)(value < 0 ? value + 4096 : value);
+            }
+            gfx_af3_ac48_clean((void *)(unsigned long)pointers[g], count * 2u);
+        }
+    }
+    return 0u;
+}
+#endif
+
 /* 方法说明：在原厂fdet初始化结束后建立本模块状态，输入和历史缓冲随后按首次使用填充。 */
 af3_u32 gfx_af3_native_init(void) {
     for (volatile af3_u8 *p = (volatile af3_u8 *)(unsigned long)__af3_bss_start;
          p < (volatile af3_u8 *)(unsigned long)__af3_bss_end; ++p)
         *p = 0;
     af3_u32 result=((af3_u32 (*)(void))0x024CB33C)();
+#ifdef GFX_AF3_AC48
+    af3_u32 ac48_state = gfx_af3_apply_ac48();
+#endif
     Af3Runtime *s=&gfx_af3_runtime;
     gfx_af3_live_reset(&s->live);gfx_170_reset(&s->main_policy);trust_reset();
     gfx_af3_resize_init(s->resize_work);
@@ -207,6 +292,11 @@ af3_u32 gfx_af3_native_init(void) {
 #ifdef GFX_AF3_SD_LOG
     /* Optional diagnostic build: start the separate low-priority SD logger task. */
     ((void (*)(void))GFX_AF3_LOG_INIT)();
+#endif
+#ifdef GFX_AF3_AC48
+    /* 0xAE: AC48 runtime margin state (0 applied, 1 already applied, 2 model
+     * mismatch).  No threshold is touched on state 2. */
+    trace(174u, ac48_state, 10u, 0u, 0u);
 #endif
 #ifdef GFX_HOTSWAP_ENABLE
     /* Fixed cold-boot helper: start the SD-triggered A/B swap worker once. */

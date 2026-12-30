@@ -27,6 +27,9 @@ COMMON="--target=armv7-none-eabi -mcpu=cortex-a7 -marm -mfloat-abi=soft -ffreest
 DEFINES=""
 # Keep this list in sync with configs/xt4-2.12-runtime.json.
 DEFINES="$DEFINES -DGFX_AF3_TARGET_XT4 -DGFX_AF3_REARM"
+if [ -n "${HS_BUILD_MARKER:-}" ]; then
+  DEFINES="$DEFINES -DHS_BUILD_MARKER=$HS_BUILD_MARKER"
+fi
 FULL=0
 FOURTH_EXPERIMENTAL=0
 HOTSWAP=0
@@ -60,6 +63,12 @@ if [ "$FOURTH_EXPERIMENTAL" = 1 ]; then
 fi
 if [ "${GFX_AF3_TONE_TEST:-0}" = 1 ]; then
   DEFINES="$DEFINES -DGFX_AF3_TEST_TONE_0_10"
+fi
+if [ "${GFX_AF3_AC48:-0}" = 1 ]; then
+  # Relax only the A/C classifier thresholds by 48 at runtime (X-T4 2.12
+  # model tables).  P/B remain unchanged; state 2 in log event 0xAE means
+  # the model did not match and no threshold was written.
+  DEFINES="$DEFINES -DGFX_AF3_AC48"
 fi
 
 # X-T4's system tick is read through the stock 100 Hz tick getter at 0x0127EC30;

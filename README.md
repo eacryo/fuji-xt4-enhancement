@@ -260,7 +260,7 @@ ffinit 输入: openfugaku xp4_fast_sd_card 输出 (02893d17…8c454)
 - **仍待手动确认/未实现**
   - v17 的 LUT 菜单三行显示与实际取景/静帧出图建议人工确认；热更新与 `LUT.CUB` 同时长时间使用仍待验证。
   - **免按键激活未实现**：原厂关机/唤醒请求会回到原厂固件；远程更新后仍需 Fn1 + 后拨轮冷启动。
-  - A/C 分类阈值调整、原厂“开启增强对焦”菜单开关、AFC 平移缩放抽搐修复尚未完成。
+  - 原厂“开启增强对焦”菜单开关和 AFC 平移缩放抽搐修复尚未完成；A/C 分类阈值 `-48` 已有可选 AC48 候选（模拟器验证、默认不启用，待真机 A/B），见 [AF-AC48-THRESHOLDS.md](docs/xt4/AF-AC48-THRESHOLDS.md)。
   - **禁止使用** `firmware/experiments/` 的旧诊断探针、`--stage-blob` 暂存接收器、L2/MMIO 诊断 payload 和 `HOTSWAP.*DIAG*.BIN`；它们仅离线验证，真机可能卡死。不要使用 `GFX_AF3_EXPERIMENTAL_FOURTH=1` 的主动第四窗。
 
 ---

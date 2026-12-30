@@ -1,0 +1,149 @@
+X-T4 2.12 A/C-48 classifier threshold port — model/emulator evidence (2026-12-30)
+====================================================================================
+
+Status: candidate only.  Unicorn unit test and FujiMod emulator boot pass; no real
+camera face-detection A/B has been performed.
+
+1. Source of the runtime snapshot
+---------------------------------
+Official X-T4 2.12 stock application emulator run, full RAM dumps:
+  /tmp/xt4-emu-run/stock-fulldump-out/dump-{0,1000000,2000000,3000000,4000000}.bin
+Concatenated size 0x0433d000 (70,504,448 bytes), used read-only as the reference
+snapshot for the stock X-T4 memory at boot/shooting screen.
+
+The X-T4 ffboot image carries the four classifier heads:
+  P 0x026a3b14, A 0x026a3a00, B 0x026a3aa0, C 0x026a3a40.
+The low-RAM payloads they point to are loaded by the stock boot path and are
+present in the runtime snapshot:
+  P/A/B/C coordinate arrays, lookup tables and signed-12-bit threshold arrays.
+
+Exactly matching the GFX100S 2.13 model extracted by upstream prepare_model.py
+(GFX DAT read with classifier_dat_bias=0xc60274), every byte of the P/A/B/C
+payload arrays was equal in X-T4 stock RAM and GFX 2.13 DAT:
+  P: 1 group size 50
+  A: sizes (1056, 376, 1112, 387)
+  B: sizes (1219, 400, 1235, 400, 1224, 400)
+  C: sizes (690, 379, 700, 373, 692, 388)
+
+Descriptor pointer layout (stock X-T4 RAM, identical to GFX model):
+  P 0x026a3b14 size=50 at +0, threshold ptr group at +0x4:
+      0x00b01a90
+  A 0x026a3a00 sizes at +0x0, pointer groups at +0x10/+0x20/+0x30:
+      coords  0xb01b00 0xb05ec0 0xb03c00 0xb06a80
+      lookup  0xb076a0 0xb4b2a0 0xb286a0 0xb56ea0
+      thresh  0xb63020 0xb64110 0xb63860 0xb64400
+  B 0x026a3aa0 sizes at +0x0, pointer groups at +0x18/+0x30/+0x48:
+      coords  0xbd1030 0xbd5cf0 0xbd3650 0xbd6970 0xbd8270 0xbd75f0
+      lookup  0xbda8b0 0xc273b0 0xc00a30 0xc33bb0 0xc4cbb0 0xc403b0
+      thresh  0xc72fb0 0xc742f0 0xc73940 0xc74610 0xc74c50 0xc74930
+  C 0x026a3a40 sizes at +0x0, pointer groups at +0x18/+0x30/+0x48:
+      coords  0xb64710 0xb67280 0xb65ca0 0xb67e60 0xb69630 0xb68a10
+      lookup  0xb6abd0 0xb962d0 0xb804d0 0xba2050 0xbb9cd0 0xbadad0
+      thresh  0xbcf6d0 0xbd01c0 0xbcfc40 0xbd04c0 0xbd0ac0 0xbd07b0
+
+2. Runtime consumer evidence (X-T4 ffboot)
+------------------------------------------
+Disassembly of /tmp/xt4-openfugaku-base/ffboot.bin (official 2.12 image, same
+region as the SDboot base):
+  0x024caa18  classifier initializer; called from 0x024d5370
+  0x024cab8c  movw r0,#0x3b14 ; 0x024cab90 movt r0,#0x26a
+              add r0,r0,r4,lsl #4 ; bl 0x11c9490            (P)
+  0x024cab9c  movw r0,#0x3a00 ; 0x024caba0 movt r0,#0x26a
+              add r0,r0,r4,lsl #6 ; bl 0x11c9540            (A)
+  0x024cabb0  movw r0,#0x3aa0 ; 0x024cabb4 movt r0,#0x26a
+              add r0,r0,r6 ; bl 0x11c9810                   (B)
+  0x024cabc0  movw r0,#0x3a40 ; 0x024cabc4 movt r0,#0x26a
+              add r0,r0,r6 ; bl 0x11c9c40                   (C)
+The four init helpers read the u16 sizes and pointer groups of their descriptor
+and register them into the detector hardware buffers (they do not copy only the
+threshold values into the AF module).  At default detector configuration the
+four descriptor addresses resolve to the heads above.  The emulator memory test
+below confirms the threshold arrays actually change in RAM at runtime.
+
+3. AC48 patch behavior
+----------------------
+Build flag: GFX_AF3_AC48=1 (adds -DGFX_AF3_AC48).
+Runtime: gfx_af3_native_init() calls the displaced stock init 0x024CB33C, then
+gfx_af3_apply_ac48() before initialising the AF state.
+It checks the first signed-12-bit threshold of every A/C group:
+  A first values: -77, -116, -94, -111
+  C first values: -86, -107, -91, -114, -112, -112
+All originals -> subtract 48 (clamp -2048) on all A/C threshold entries only;
+all originals-48 -> idempotent no-op; any other model -> status 2, write nothing.
+It writes the 10 arrays with D-Cache clean+invalidate using CTR line size.
+It logs event 0xAE: a=state (0 applied, 1 already, 2 mismatch), b=10 groups.
+P and B are not touched; coordinates/lookup arrays are not touched.
+
+4. Offline/Unicorn regression
+-----------------------------
+Command:
+  /tmp/xt4-venv/bin/python tools/test_af3_ac48.py \
+    --af3-elf /tmp/xt4-ac48-build/af3.elf
+Result:
+  PASS ac48-original-applies-once
+  PASS ac48-unknown-model-is-refused
+  AF3 A/C-48 runtime threshold regression: PASS
+The test also verifies a second gfx_af3_native_init() is a no-op and a P/B-like
+marker is not modified.
+
+5. FujiMod emulator boot with the AC48 candidate
+------------------------------------------------
+Candidate build:
+  GFX_AF3_FULL=1 GFX_HOTSWAP=1 GFX_AF3_AC48=1 \
+    HS_BUILD_MARKER=0x00121701 OUT=/tmp/xt4-hs-build-ac48 sh build_arm.sh
+  ffboot assembled from /tmp/xt4-sdboot/normal/ffboot.bin +
+  /tmp/xt4-readme-fast/ffinit.bin (retargeted fast ffinit) + the new modules.
+  /tmp/xt4-hs-image-ac48/ffboot.bin  SHA-256 e0938800c49dd0f9e0358754c664879f8704624c1095d8cca69c13320d1855cd
+  /tmp/xt4-hs-image-ac48/ffinit.bin  SHA-256 4b77ad1c4c4fee55b8148ab47a4fab108692bb05503531d949d03c5e2220dc6b
+  /tmp/xt4-hs-image-ac48/HOTSWAP.BIN SHA-256 d0990817e7fbaa8579d0f778646f23beea0cdff02d5b1b9ef221c32f954a4669
+
+Emulator run:
+  /tmp/fujimod-cli/extracted/bin/fujimod-emulator boot \
+    --camera /tmp/xt4-ac48-emu/run-57838-1798629727817/camera.json \
+    --seconds 14 --wall-seconds 420 \
+    --output /tmp/xt4-ac48-emu/run-57838-1798629727817/out \
+    --dump '0xb63000:0x2100;0xbcf000:0x3100;0x26a3a00:0x200;0x44d0000:0x9000;0x44e0000:0x7000'
+  exit 0; state.failure=null; state.unmodeled_system=[]
+  bank1 publication: frames=5, width=900, height=600, nonblack=true, sequence=5.
+
+RAM comparison:
+  A/C threshold entries: 6,153 total; 6,153 changed; 0 mismatches vs expected
+  max(-2048, signed12(value)-48) encoding.
+  first dumped values A-group first: 0x0f83,0x0f5c,0x0f72,0x0f61
+                         C-group first: 0x0f7a,0x0f65,0x0f75,0x0f5e,0x0f60,0x0f60
+  (stock originals: 0x0fb3,0x0f8c,0x0fa2,0x0f91; 0x0faa,0x0f95,0x0fa5,0x0f8e,0x0f90,0x0f90)
+  descriptor dump 0x026a3a00.. unchanged and identical to ffboot.
+  logger ring: event 0xAE a=0 b=0xA; event 0xBD a=0x00121701 b=2.
+
+Default regression:
+  A normal GFX_AF3_FULL=1 GFX_HOTSWAP=1 build after the source change (AC48
+  undefined) produced byte-identical ffboot/ffinit/HOTSWAP to verified v17:
+    ffboot 88c96fe26c182018364b7f7dc0675e1fce313fc52c707694412707e68243622b
+    ffinit 2e0c8f3c8dc19652eb8540ae6d4fe972729d808a1c17ab4ecac053404349ba5a
+    HOTSWAP b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+  Also: test_hotswap_sdota.py PASS; verify_xt4_hooks.py PASS; verify_hotswap.py PASS.
+  Full `OUT=/tmp/xt4-runchecks-ac48 sh tools/run_checks.sh` PASS (includes the
+  AC48 build + test_af3_ac48.py at the end).
+
+6. Candidate delta from verified v17
+------------------------------------
+  /tmp/xt4-delta-v17-ac48.bin (published in candidate dir as sdota-delta-v17-ac48.bin)
+  32,960 bytes, 8 pages (ffboot 7, ffinit 1)
+  SHA-256 61a55e053d9cd89beb9638d601f51b102d45785727cf2ee69b9470dd2882dbe9
+  base v17 ffboot/ffinit -> target AC48 candidate ffboot/ffinit.
+  The page delta updates only FFBOOT.BIN/FFINIT.BIN. The old v17 HOTSWAP.BIN on
+  the card has a Slot B without AC48; copy the candidate HOTSWAP.BIN or send it
+  once through cmd=1 before testing, otherwise the networkless SD fallback may
+  hot-swap to a non-AC48 Slot B.
+After remote delta succeeds: power off, Fn1 + rear dial cold boot. Expected boot
+marker 0x00121701 and AC48 event 0xAE a=0 b=10.  The patch is not retroactive:
+the v17 image currently on the card must receive this delta (or be replaced by
+the reader) to run AC48.
+
+7. Not yet tested / risks
+-------------------------
+No real-camera face input has been run with AC48.  The emulator verifies table
+binding, memory updates and boot/display; it does not establish detection-rate
+or false-positive improvement.  A/C threshold reduction can add false boxes as
+well as recover difficult faces.  Keep v17 as default safe build until a true
+hardware A/B test (normal/side/low-light photos and video) is completed.

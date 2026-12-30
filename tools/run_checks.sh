@@ -96,3 +96,11 @@ if "$PY" "$ROOT/tools/verify_abi_negative.py" \
 fi
 "$PY" "$ROOT/tools/verify_abi_negative.py" \
   --build-dir "$FOURTH_OUT" --expect-af3-flags 7 --allow-experimental-fourth
+
+# Optional A/C classifier threshold-48 runtime patch: build it explicitly and
+# verify the source-level memory transform in Unicorn.
+AC48_OUT=${AC48_OUT:-"$OUT/ac48"}
+GFX_AF3_FULL=1 GFX_AF3_EXPERIMENTAL_FOURTH=0 GFX_AF3_AC48=1 \
+  OUT="$AC48_OUT" sh "$ROOT/build_arm.sh"
+"$PY" "$ROOT/tools/verify_elf.py" --expect-af3-flags 5 "$AC48_OUT/af3.elf"
+"$PY" "$ROOT/tools/test_af3_ac48.py" --af3-elf "$AC48_OUT/af3.elf"

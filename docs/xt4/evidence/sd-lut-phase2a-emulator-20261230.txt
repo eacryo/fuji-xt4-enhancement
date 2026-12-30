@@ -1,0 +1,77 @@
+X-T4 Phase 2a LUT loader emulator evidence (2026-12-30)
+=====================================================
+
+No camera was operated for these emulator runs.
+Image: /tmp/xt4-hs-image-phase2/ffboot.bin
+  SHA-256 d3a950a88304f9e756acdb331662301b9f330d008df57d6229c1a5afde67b110
+LUT ELF: /tmp/xt4-hs-build-phase2/lut.elf
+  .text 0x00896000..0x00897EAE (0x1EAE bytes)
+
+Passing scenarios (FujiMod X-T4 2.12 application-start, 14 guest seconds,
+default actions: menu open/close after LUT ready to force stock lookup):
+
+1) LUT.CFG = "LT1\LUT.CUB\n"; LT1/LUT.CUB = generated 17^3 warm LUT:
+   state: ATTEMPTS=1 DRIVE_OK=4 OPEN_OK=1 READ_OK=18 BYTES=132735
+          PARSE_RC=0 HITS_ENABLE=74 HITS_PARAM=3 HITS_COUNT=3 HITS_PTR=3
+          HITS_CUSTOM=3 TASK_CREATED=1 READY=1
+   stock LUT destination view 1 matches the custom table: [1]
+   LUT emulator test OK
+
+2) No LUT.CFG:
+   state: ATTEMPTS=0 DRIVE_OK=4 OPEN_OK=0 READ_OK=0 BYTES=0
+          PARSE_RC=4294967255 (-41) HITS_CUSTOM=0 READY=0
+   LUT emulator test OK
+
+3) Only legacy root LUT.CUB, no LUT.CFG:
+   state: ATTEMPTS=0 PARSE_RC=-41 HITS_CUSTOM=0 READY=0
+   LUT emulator test OK
+
+4) LUT.CFG = "OFF\n":
+   state: ATTEMPTS=0 PARSE_RC=-41 HITS_CUSTOM=0 READY=0
+   LUT emulator test OK
+
+5) LUT.CFG = "LT65\LUT.CUB\n":
+   state: ATTEMPTS=0 PARSE_RC=4294967295 (-1) HITS_CUSTOM=0 READY=0
+   LUT emulator test OK
+
+6) LUT_3D_SIZE 10 in LT1/LUT.CUB:
+   state: ATTEMPTS=1 OPEN_OK=1 READ_OK=1 BYTES=6027 PARSE_RC=-2 READY=0
+   LUT emulator test OK
+
+7) LUT_3D_SIZE 16abc:
+   state: ATTEMPTS=1 OPEN_OK=1 READ_OK=1 BYTES=36 PARSE_RC=-3 READY=0
+   LUT emulator test OK
+
+8) 16^3 identity in scientific notation:
+   state: ATTEMPTS=1 OPEN_OK=1 READ_OK=21 BYTES=159831 PARSE_RC=0 READY=1
+   all 4096 nodes match; destination view [1] matches
+   LUT emulator test OK
+
+9) luts/BW.CUB (970,388 bytes):
+   state: ATTEMPTS=1 OPEN_OK=1 READ_OK=120 BYTES=970388 PARSE_RC=0 READY=1
+   BW distinct grey values: 1846
+   destination view [1] matches
+   LUT emulator test OK
+
+10) test_hotswap_emulator.py on the same new ffboot/HOTSWAP.BIN:
+    active_slot=1 commits=1, task result=0, HOTSWAP emulator test OK
+
+Static/link checks:
+  verify_elf.py lut.elf: PASS (no old GFX constants, no out-of-slot refs)
+  verify_xt4_hooks.py ... --lut-elf lut.elf: PASS (10 trampoline hooks,
+    16 direct BL hooks, 1 fixed patch; Unicorn wrapper/direct-hook checks)
+  LUT object BSS: 0x04500000..0x0450C1C0 (49,600 bytes) under 0x10000 cap
+
+Not yet verified on real camera:
+- Phase 2a cold boot with LUT.CFG OFF and with LT1 file selected;
+- sync FileX read 0x0127A6C4 in the camera;
+- actual ISP color output and photo/live-view behavior.
+
+Deployment incident note:
+  During an attempted remote SD_OTA write of the new ffboot/ffinit pair,
+  the server sent 70,504,448 + 43,112 bytes and then got Broken pipe; no
+  status=0.  Card inspection showed FFINIT.BIN was still the old verified
+  d34bf5... pair while ffboot.bin was missing.  The verified old pair was
+  restored from backup and SHA-checked; no internal flash was modified.
+  Direct card-reader copy is preferred for large firmware updates until
+  SD_OTA interruption handling is improved.

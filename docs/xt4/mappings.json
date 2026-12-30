@@ -393,7 +393,7 @@
     "af_zerobss": "0x00893e6c (default) / 0x00893f8c (logging); declares the external BSS range",
     "logger_zerobss": "inside the first load segment after .text",
     "card_lock": "0x00897F78..0x00897F7C (one u32 in the ffboot zero gap; shared by logger gfx_sdlog_flush and LUT loader; 0=free)",
-    "lut_text": "0x00896000..0x00897F00 (0x1C6F used with -Oz; .modulemeta 0x897f00, .zerobss 0x897f10, .bss.cardlock 0x897f78, .bss.guard 0x897f80..0x897fcc)",
+    "lut_text": "Phase 2a: .text 0x00896000..0x00897EAE (0x1EAE used; slot limit 0x1F58), .modulemeta 0x897F58, .zerobss 0x897F68, .bss.cardlock 0x897F78, .bss.guard 0x897F80..0x897FCC",
     "lut_bss": "0x04500000..0x0450C120 (table 0x4500000, stack 0x4508000, cube 0x450a000, piece 0x450a100, fs_dead 0x450c100)",
     "lut_cardlock": "0x00897F78..0x00897F7C, ELF NOLOAD section .bss.cardlock in the LUT guard segment (segment 0x897f78..0x897fcc)"
   },
@@ -518,9 +518,9 @@
       ]
     },
     "module_placement": {
-      "lut_text": "0x00896000..0x00897F00 (0x1C6F used with -Oz)",
-      "lut_modulemeta": "0x00897F00",
-      "lut_zerobss": "0x00897F10",
+      "lut_text": "Phase 2a: 0x00896000..0x00897EAE (0x1EAE used; limit 0x1F58)",
+      "lut_modulemeta": "0x00897F58",
+      "lut_zerobss": "0x00897F68",
       "lut_guard": "0x00897F78..0x00897FCC (.bss.cardlock at 0x897f78 + .bss.guard 0x897f80..0x897fcc)",
       "lut_bss": "0x04500000..0x0450C120"
     },

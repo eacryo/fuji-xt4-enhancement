@@ -6,8 +6,9 @@
 >
 > - `ffboot.bin`/`ffinit.bin` 更新（包括 SD_OTA 无线写卡成功之后）必须关机后按住 **Fn1 + 后拨轮**冷启动才生效。
 > - 整包固件的免按键自动激活**未实现**：原厂 shutdown/wake 实测会回到原厂固件；RAM 重载器尚未实现和验证。
-> - **LUT.CUB 远程写入已于 2026-12-30 真机验证写入成功**：一次性 Slot B `XT4W` payload 把 970,388 字节的包内 `LUT.CUB` 写入 `A:\LUT.CUB`，服务端记录 `status=0 (OK)`；写入后相机恢复正常轮询。该 LUT 是黑白测试 LUT，写入后仍须 **Fn1 + 后拨轮**冷启动才会加载，装载效果待冷启动确认。详见 [XT4W 写入证据](docs/xt4/evidence/lut-remote-write-20261230.txt)。
-> - 除上述已授权的 XT4W LUT 写入外，`firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针及其余 `HOTSWAP.*DIAG*.BIN` 都是**仅离线验证、禁止真机执行**的实验代码；它们可能让热更任务或相机卡死。不要触发。
+> - **LUT Phase 2a（2026-12-30）**：不再自动读取根目录 `A:\LUT.CUB`。改用卡根目录 `LUT.CFG` 一行 `LT1\NAME.CUB`..`LT64\NAME.CUB`（或 `OFF`/缺失）选择 LUT；`LTn` 文件夹与 `.CUB` 规则仿照 GFX100S-3000LUT。无配置/OFF 时原厂胶片模拟保持原状；配置有效时才把自定义 LUT 接入原厂 LUT 查询路径。卡上旧 `LUT.CUB` 已移到 `LT1\BW.CUB`。模拟器验证通过，**真机冷启动待确认**。详见 [Phase 2a 说明](docs/xt4/SD-LUT-PHASE2A.md)。X-T4 原厂没有 `CUSTOM 3D LUT`/`LUT FOLDER`/`LUT FILE` 菜单，当前是配置文件选择，完整机内菜单尚未移植。
+> - **SD_OTA 中断记录（2026-12-30）**：一次远程写新 `ffboot.bin` 时连接中断（`Broken pipe`，无 status=0），卡上旧 `FFINIT.BIN` 保留但 `ffboot.bin` 丢失；已从备份恢复旧验证对，未写机内闪存。SD_OTA 暂不用于整包更新；优先读卡器直接复制并验证 SHA。
+> - 除已验证的 A/B 模块热换、无线日志拉取和常规 Fn1 + 后拨轮启动外，`firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针及其余 `HOTSWAP.*DIAG*.BIN` 都是**仅离线验证或历史实验代码，禁止真机执行**；它们可能让热更任务或相机卡死。不要触发。
 > - 当前可用的真机能力只有：A/B 模块在线热换、无线日志拉取、SD_OTA 写卡，以及常规 Fn1 + 后拨轮冷启动。服务端保持 DISARMED，不自动下发。
 
 > **当前状态（2026-12-29）**

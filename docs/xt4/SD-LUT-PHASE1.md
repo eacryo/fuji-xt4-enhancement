@@ -1,4 +1,9 @@
-# X-T4 Phase 1：SD 卡 LUT 自动加载（无菜单原型）
+# X-T4 Phase 1：SD 卡 LUT 自动加载（无菜单原型，已由 Phase 2a 取代）
+
+> 2026-12-30：Phase 1 的固定根目录 `A:\LUT.CUB` 自动覆盖行为已被
+> [Phase 2a](SD-LUT-PHASE2A.md) 取代：现在只有 `A:\LUT.CFG` 明确选择
+> `LT1..LT64` 中的文件时才启用自定义 LUT；无配置/OFF 时原厂胶片模拟不变。
+> 下面的 Phase 1 设计记录保留作历史参考。
 
 > 状态（2026-12-29）：**已实现并在 FujiMod X-T4 2.12 application-start 模拟器中验证**了
 > “读卡 → 流式解析/重采样 → 发布 32 KiB 表 → 原厂 LUT 查询拿到我们的表”的完整代码路径。

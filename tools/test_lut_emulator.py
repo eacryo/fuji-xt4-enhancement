@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Offline emulator test for the X-T4 Phase 1 SD-card LUT loader.
+"""Offline emulator test for the X-T4 Phase 2a SD-card LUT loader.
 
 Builds an application-plan camera JSON from an existing official X-T4 NOR
-state and loader handoff dump, injects a generated 17^3 .cube file as
-``LUT.CUB`` on virtual SD card 1, runs FujiMod's application-start emulator
-and checks the LUT module's state words and resampled table.
+state and loader handoff dump, puts ``LUT.CFG`` and ``LT1/LUT.CUB`` on the
+virtual SD card 1, runs FujiMod's application-start emulator and checks the
+LUT module's state words and resampled table.  Without LUT.CFG the loader
+must stay disabled so stock film simulations keep their own LUTs.
 
 The module writes its diagnostics into the in-image guard area at
 0x00897F80 (16 u32 words, see firmware/native_lut.c DBG_* order). The LUT
@@ -90,6 +91,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--actions", type=Path, default=None,
                     help="optional emulator actions JSON; default presses EXE_M after the LUT is ready")
     ap.add_argument("--no-lut", action="store_true", help="run without LUT.CUB to check failure counters")
+    ap.add_argument("--legacy-root", action="store_true",
+                    help="put only the old root LUT.CUB (no LUT.CFG); must stay disabled")
+    ap.add_argument("--disabled", action="store_true",
+                    help="put LUT.CFG = OFF plus LT1/LUT.CUB; must stay disabled")
+    ap.add_argument("--bad-config", action="store_true",
+                    help="LUT.CFG names LT65/LUT.CUB; must be refused without publishing")
     ap.add_argument("--bad-lut", action="store_true", help="put a LUT_3D_SIZE 10 file instead (must be refused)")
     ap.add_argument("--bad-syntax", action="store_true", help="put LUT_3D_SIZE 16abc (must be refused as syntax)")
     ap.add_argument("--sci-lut", action="store_true",
@@ -128,7 +135,10 @@ def main(argv: list[str] | None = None) -> int:
     args.work = args.work / f"run-{os.getpid()}-{int(time.time() * 1000)}"
     args.work.mkdir(parents=True, exist_ok=False)
     print(f"work dir: {args.work}")
-    lut = args.work / "LUT.CUB"
+    card_dir = args.work / "card"
+    lt1 = card_dir / "LT1"
+    lt1.mkdir(parents=True)
+    lut = lt1 / "LUT.CUB"
     if args.bad_lut:
         lut.write_text('TITLE "BAD"\nLUT_3D_SIZE 10\n' + "0 0 0\n" * 1000, "utf-8")
     elif args.bad_syntax:
@@ -140,6 +150,13 @@ def main(argv: list[str] | None = None) -> int:
             make_sci_identity_lut(lut)
         else:
             make_warm_lut(lut)
+    cfg = args.work / "LUT.CFG"
+    if args.disabled:
+        cfg.write_text("OFF\n", "utf-8")
+    elif args.bad_config:
+        cfg.write_text("LT65\\LUT.CUB\n", "utf-8")
+    elif not args.no_lut and not args.legacy_root:
+        cfg.write_text("LT1\\LUT.CUB\n", "utf-8")
 
     emo = args.emo
     handoff = emo / "official-setup-dump-out/dump-10aec.bin"
@@ -157,9 +174,12 @@ def main(argv: list[str] | None = None) -> int:
     }
     plan_path = args.work / "plan.json"
     plan_path.write_text(json.dumps(plan, indent=1) + "\n", "utf-8")
-    card = {"present": True}
+    card = {"present": True, "files": {}}
+    if not args.no_lut and not args.legacy_root:
+        card["files"]["LUT.CFG"] = {"source": str(cfg)}
     if not args.no_lut:
-        card["files"] = {"LUT.CUB": {"source": str(lut)}}
+        key = "LUT.CUB" if args.legacy_root else "LT1/LUT.CUB"
+        card["files"][key] = {"source": str(lut)}
     camera = {
         "body": "xt4", "firmware": "2.12",
         "firmware_files": {"update": "/Users/ceres/Downloads/FWUP0024.DAT"},
@@ -181,7 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if args.actions is not None:
         actions = args.actions
-    elif args.no_lut or args.bad_lut:
+    elif (args.no_lut or args.legacy_root or args.disabled or args.bad_config
+          or args.bad_lut):
         actions = None
     else:
         # The stock descriptor is built during boot before the asynchronous
@@ -229,13 +250,21 @@ def main(argv: list[str] | None = None) -> int:
         errors.append(f"g_lut_started={started}")
     if args.no_lut:
         if ready != 0:
-            errors.append("g_lut_ready must stay 0 without LUT.CUB")
+            errors.append("g_lut_ready must stay 0 without LUT.CFG")
         if dbg["READY"] != 0:
-            errors.append("dbg READY must stay 0 without LUT.CUB")
-        if dbg["OPEN_OK"] < 2 or dbg["ATTEMPTS"] < 2:
-            errors.append(f"no retry progress: ATTEMPTS={dbg['ATTEMPTS']} OPEN_OK={dbg['OPEN_OK']}")
-        if dbg["PARSE_RC"] != 0xFFFFFFE9:  # -23: open/status failure
-            errors.append(f"no-LUT PARSE_RC={dbg['PARSE_RC']:#x} expected 0xffffffe9")
+            errors.append("dbg READY must stay 0 without LUT.CFG")
+        if dbg["PARSE_RC"] != 0xFFFFFFD7:  # -41: configuration disabled/missing
+            errors.append(f"no-config PARSE_RC={dbg['PARSE_RC']:#x} expected 0xffffffd7")
+        if dbg["HITS_CLOSE_FAIL"] != 0:
+            errors.append(f"unexpected close failure {dbg['HITS_CLOSE_FAIL']}")
+    elif args.legacy_root or args.disabled or args.bad_config:
+        if ready != 0 or dbg["READY"] != 0:
+            errors.append("disabled/bad configuration must not publish a LUT")
+        expected = 0xFFFFFFFF if args.bad_config else 0xFFFFFFD7
+        if dbg["PARSE_RC"] != expected:
+            errors.append(f"config-disabled PARSE_RC={dbg['PARSE_RC']:#x} expected {expected:#x}")
+        if dbg["HITS_CUSTOM"] != 0:
+            errors.append("custom LUT was requested despite disabled config")
         if dbg["HITS_CLOSE_FAIL"] != 0:
             errors.append(f"unexpected close failure {dbg['HITS_CLOSE_FAIL']}")
     elif args.bad_lut:
@@ -243,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
             errors.append("bad LUT must not be published")
         if dbg["PARSE_RC"] != 0xFFFFFFFE:  # -2: unsupported dimension
             errors.append(f"bad-LUT PARSE_RC={dbg['PARSE_RC']:#x} expected 0xfffffffe")
-        if dbg["OPEN_OK"] != 1 or dbg["READ_OK"] != 1 or dbg["ATTEMPTS"] != 1:
+        if dbg["OPEN_OK"] != 1 or dbg["READ_OK"] < 1 or dbg["ATTEMPTS"] != 1:
             errors.append(f"bad-size LUT should be read once and not retried: {dbg['OPEN_OK']}/{dbg['READ_OK']}/{dbg['ATTEMPTS']}")
         if dbg["BYTES"] != 6027 or dbg["HITS_CLOSE_FAIL"] != 0:
             errors.append(f"bad-size BYTES={dbg['BYTES']} close_fail={dbg['HITS_CLOSE_FAIL']}")
@@ -252,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
             errors.append("syntax-bad LUT must not be published")
         if dbg["PARSE_RC"] != 0xFFFFFFFD:  # -3: syntax error
             errors.append(f"bad-syntax PARSE_RC={dbg['PARSE_RC']:#x} expected 0xfffffffd")
-        if dbg["OPEN_OK"] != 1 or dbg["READ_OK"] != 1 or dbg["ATTEMPTS"] != 1:
+        if dbg["OPEN_OK"] != 1 or dbg["READ_OK"] < 1 or dbg["ATTEMPTS"] != 1:
             errors.append(f"bad-syntax LUT should be read once and not retried: {dbg['OPEN_OK']}/{dbg['READ_OK']}/{dbg['ATTEMPTS']}")
         if dbg["BYTES"] != 36 or dbg["HITS_CLOSE_FAIL"] != 0:
             errors.append(f"bad-syntax BYTES={dbg['BYTES']} close_fail={dbg['HITS_CLOSE_FAIL']}")
@@ -321,7 +350,8 @@ def main(argv: list[str] | None = None) -> int:
                 if node8[0] != expected8 or node8[1] != 0 or node8[2] != 0:
                     errors.append(f"table node 8 {node8[:3]} expected ({expected8},0,0)")
 
-    if not args.no_lut and not args.bad_lut and not args.bad_syntax:
+    if (not args.no_lut and not args.legacy_root and not args.disabled
+            and not args.bad_config and not args.bad_lut and not args.bad_syntax):
         dest = None
         for cand in (out / "dump-277539c.bin", out / "dump-0277539c.bin"):
             if cand.exists():

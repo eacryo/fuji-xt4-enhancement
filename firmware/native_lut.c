@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * X-T4 2.12 Phase 1: SD-card 3D LUT loader (fixed path A:\LUT.CUB).
+ * X-T4 2.12 Phase 2a: SD-card 3D LUT loader with explicit card configuration.
  *
  * Ported from kevin-hoomes/GFX100S-3000LUT payload/src/pro_card_load.c and the
  * streaming .cube parser in pro_hw_lut_rawconv.c (GPL-2.0-only).  The FAT/FS
@@ -11,28 +11,35 @@
  * flash.
  *
  * Modified for the X-T4 port by the fuji-xt4-face project, 2026-12-29:
- *   - X-T4 async FS / LUT routing addresses instead of GFX100S addresses;
+ *   - X-T4 synchronous FileX wrappers (open/read/close) and LUT routing
+ *     addresses instead of GFX100S addresses;
  *   - single-open sequential read, mounted/driver checks before every stage;
- *   - finite ThreadX sleep (0x0004DDEC) instead of the wait-for-wake helper,
- *     no waiting inside stock hooks, request-identity-free timeout handling
- *     that abandons the card on any unanswered request;
+ *   - finite ThreadX sleep (0x0004DDEC) for transient retries, no waiting
+ *     inside stock hooks, and card-lock poisoning when a close cannot be
+ *     confirmed;
  *   - per-task lookup route snapshot, stricter .cube syntax checks;
  *   - shared one-file gate with the SD logger (firmware/card_lock.h).
  *
- * Phase 1 scope:
- *   - one low-priority ThreadX task reads A:\LUT.CUB sequentially in 8 KiB
- *     pieces (one open, reads, one close);
+ * Phase 2a scope:
+ *   - no stock film simulation is changed unless A:\LUT.CFG enables a LUT;
+ *   - A:\LUT.CFG selects FOLDER=LT1..LT64 and FILE=name.CUB, matching the
+ *     GFX100S-3000LUT card layout (LTn folders, .CUB files).  The config is
+ *     a temporary headless selector until the X-T4 menu UI exists;
+ *   - one low-priority ThreadX task reads the selected file sequentially in
+ *     8 KiB pieces (one open, reads, one close);
  *   - a streaming integer .cube parser resamples into the 16x16x16 12-bit
  *     hardware table (4096 x 4 x u16 = 32 KiB);
  *   - the table is published atomically and exposed through the X-T4 3D LUT
- *     count/pointer hooks as one extra LUT id (stock_count);
+ *     count/pointer hooks as one extra LUT id (stock_count) only when the
+ *     configured file loaded successfully;
  *   - the LUT id / bypass / enable call sites inside the stock X-T4 LUT
  *     lookup and enable functions are redirected to our wrappers only while
  *     the table is ready; before that every wrapper calls the stock code.
  *
- * No menu parameter is modified: when the file is present the look applies to
- * the stock LUT pipeline (live view and stills) for the stock film
- * simulations.  The SDBoot base firmware is xt4-212-patcher based and remaps
+ * The look applies to the stock LUT pipeline (live view and stills) only in
+ * the explicit configured-custom mode.  Without LUT.CFG or with ENABLE=0 all
+ * hooks pass through and standard film simulations keep their stock LUTs.
+ * The SDBoot base firmware is xt4-212-patcher based and remaps
  * LUT ids 2/3 for its added NOSTALGIC Neg. / REALA ACE film modes; those two
  * keep their own tables.
  */
@@ -53,9 +60,11 @@
 #define XT4_SLEEP_MS        ((int (*)(uint32_t))0x0004DDECu)
 #define XT4_TICK            ((void (*)(uint32_t *, uint32_t))0x0127EC30u)
 #define XT4_FS_MOUNTED      ((uint32_t (*)(uint32_t))0x01279528u)
-#define XT4_FS_OPEN         ((uint32_t (*)(void (*)(int32_t, uint32_t), const char *, uint32_t))0x01279E40u)
-#define XT4_FS_READ         ((void (*)(void (*)(int32_t, uint32_t), uint32_t, uint32_t, void *))0x01279F1Cu)
-#define XT4_FS_CLOSE        ((void (*)(void (*)(int32_t, uint32_t), uint32_t, uint32_t, uint32_t))0x01279FC4u)
+#define XT4_SYNC_OPEN       ((uint32_t (*)(const char *, uint32_t))0x0127A55Cu)
+/* Found by disassembling the stock sync wrapper region: read(handle, len, buf)
+ * returns the byte count (0 at EOF, negative on error). */
+#define XT4_SYNC_READ       ((int (*)(uint32_t, uint32_t, void *))0x0127A6C4u)
+#define XT4_SYNC_CLOSE      ((int (*)(uint32_t, uint32_t, uint32_t))0x0127A658u)
 #define XT4_PARAM_GET       ((uint32_t (*)(uint32_t))0x01263954u)
 #define XT4_LUT_GET_COUNT   ((uint32_t (*)(void))0x0119E1ACu)
 #define XT4_LUT_GET_PTR     ((uint32_t (*)(void **, uint32_t))0x0119E168u)
@@ -74,8 +83,8 @@ enum {
     LUT_TASK_ID = 202u,
     LUT_TASK_PRIORITY = 13u,
     LUT_ATTEMPTS = 30u,
-    LUT_WAIT_TICKS = 400u,
-    CARD_LOCK_WAIT_ITERATIONS = 1000u
+    CARD_LOCK_WAIT_ITERATIONS = 1000u,
+    LUT_CONFIG_BYTES = 64u
 };
 
 enum {
@@ -97,7 +106,9 @@ enum {
     LUT_ERR_READ = -24,
     LUT_ERR_CARD_LOST = -25,
     LUT_ERR_DEAD = -26,
-    LUT_ERR_CLOSE = -27
+    LUT_ERR_CLOSE = -27,
+    LUT_CFG_MISSING = -40,
+    LUT_CFG_DISABLED = -41
 };
 
 enum {
@@ -625,37 +636,14 @@ static uint16_t g_lut_table[TABLE_WORDS] __attribute__((aligned(64)));
 static uint8_t g_lut_piece[PIECE] __attribute__((aligned(64)));
 static uint8_t g_lut_stack[8192] __attribute__((aligned(16)));
 static CubeStream g_lut_cube;
-static char g_lut_path[16];
-static volatile uint32_t g_fs_done, g_fs_status, g_fs_value;
+static char g_lut_path[64];
+static char g_lut_cfg_buf[LUT_CONFIG_BYTES] __attribute__((aligned(64)));
 static volatile uint32_t g_lut_fs_dead;
 /* 4-byte placeholder that makes the ELF declare the shared card-lock word in
  * the guard segment (the builder then checks zero base bytes and overlap).
  * The lock itself is accessed by absolute address in card_lock.h. */
 __attribute__((used, section(".bss.cardlock")))
 static volatile uint32_t g_lut_cardlock_word;
-
-static void lut_fs_cb(int32_t status, uint32_t value) {
-    g_fs_status = (uint32_t)status;
-    g_fs_value = value;
-    FENCE();
-    volatile uint32_t *done = &g_fs_done;
-    __atomic_store_n(done, 1u, __ATOMIC_RELEASE);
-}
-
-static uint32_t fs_wait(void) {
-    uint32_t start = tick_now();
-    while (!__atomic_load_n(&g_fs_done, __ATOMIC_ACQUIRE)) {
-        if ((uint32_t)(tick_now() - start) > LUT_WAIT_TICKS) {
-            /* Do not reuse the completion word: an answer may still arrive.
-             * Abandon all further card use for this boot. */
-            __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
-            return 0u;
-        }
-        (void)XT4_SLEEP_MS(1u);
-    }
-    FENCE();
-    return 1u;
-}
 
 static int drive_ready(char drive) {
     if (drive < 'A' || drive > 'B') return 0;
@@ -684,6 +672,120 @@ static int card_lock_acquire(void) {
     return 0;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Phase 2a headless selector: A:\LUT.CFG                                    */
+/* One line: LT1\NAME.CUB ... LT64\NAME.CUB, or OFF / empty for stock LUTs.  */
+/* ------------------------------------------------------------------------- */
+static int32_t lut_cfg_parse(void) {
+    char *p = g_lut_cfg_buf;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    uint32_t n = 0u;
+    while (p[n] != '\0' && p[n] != '\r' && p[n] != '\n') n++;
+    while (n > 0u && (p[n - 1u] == ' ' || p[n - 1u] == '\t')) n--;
+    if (n == 0u) return LUT_CFG_DISABLED;
+    if (n == 3u && (p[0] | 0x20) == 'o' &&
+        (p[1] | 0x20) == 'f' && (p[2] | 0x20) == 'f')
+        return LUT_CFG_DISABLED;
+    if (n < 8u || p[0] != 'L' || p[1] != 'T' || p[2] < '1' || p[2] > '9')
+        return -1;
+    uint32_t flen;
+    if (p[3] == '\\') {
+        flen = 3u;
+    } else if (p[3] >= '0' && p[3] <= '9' && p[4] == '\\') {
+        uint32_t num = (uint32_t)(p[2] - '0') * 10u + (uint32_t)(p[3] - '0');
+        if (num > 64u) return -1;
+        flen = 4u;
+    } else {
+        return -1;
+    }
+    uint32_t fname = flen + 1u;
+    uint32_t fnlen = n - fname;
+    if (fnlen < 5u || fnlen > 47u || p[fname] == '.' ||
+        p[n - 4u] != '.' ||
+        (p[n - 3u] | 0x20) != 'c' ||
+        (p[n - 2u] | 0x20) != 'u' ||
+        (p[n - 1u] | 0x20) != 'b')
+        return -1;
+    for (uint32_t i = 0u; i < n; ++i) {
+        unsigned char c = (unsigned char)p[i];
+        if (c < 0x21u || c > 0x7Eu) return -1;
+        if (c == '/' || c == ':' || c == '*' || c == '?' || c == '"' ||
+            c == '<' || c == '>' || c == '|') return -1;
+        if (c == '.' && i + 1u < n && p[i + 1u] == '.') return -1;
+    }
+    uint32_t k = 0u;
+    g_lut_path[k++] = 'A'; g_lut_path[k++] = ':'; g_lut_path[k++] = '\\';
+    for (uint32_t i = 0u; i < n; ++i) g_lut_path[k++] = p[i];
+    g_lut_path[k] = '\0';
+    return 0;
+}
+
+static int32_t lut_cfg_read(void) {
+    if (__atomic_load_n(&g_lut_fs_dead, __ATOMIC_ACQUIRE)) return LUT_ERR_DEAD;
+    if (!drive_ok('A')) return LUT_ERR_NO_DRIVE;
+    int lr = card_lock_acquire();
+    if (lr < 0) {
+        __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
+        return LUT_ERR_DEAD;
+    }
+    if (lr == 0) return LUT_ERR_LOCK;
+    uint32_t h = XT4_SYNC_OPEN("A:\\LUT.CFG", 0u);
+    if (h == 0u) {
+        gfx_card_lock_release();
+        return LUT_CFG_MISSING;
+    }
+    int n = -1;
+    if (drive_ok('A')) {
+        for (uint32_t i = 0u; i < LUT_CONFIG_BYTES; i++) g_lut_cfg_buf[i] = '\0';
+        dcache_clean_inv_range(g_lut_cfg_buf, LUT_CONFIG_BYTES);
+        n = XT4_SYNC_READ(h, LUT_CONFIG_BYTES - 1u, g_lut_cfg_buf);
+        if (n >= 0 && n < (int)(LUT_CONFIG_BYTES - 1u)) {
+            g_lut_cfg_buf[n] = '\0';
+            dcache_clean_inv_range(g_lut_cfg_buf, LUT_CONFIG_BYTES);
+        } else {
+            n = -1;
+        }
+    }
+    if (!drive_ok('A')) {
+        __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
+        gfx_card_lock_poison();
+        return LUT_ERR_CARD_LOST;
+    }
+    int closed = XT4_SYNC_CLOSE(h, 0u, 0u);
+    if (closed != 0) {
+        __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
+        gfx_card_lock_poison();
+        return LUT_ERR_CLOSE;
+    }
+    gfx_card_lock_release();
+    if (n < 0) return LUT_ERR_READ;
+    return n;
+}
+
+static int lut_cfg_boot(void) {
+    for (uint32_t attempt = 0u; attempt < LUT_ATTEMPTS; attempt++) {
+        int32_t n = lut_cfg_read();
+        if (n == LUT_ERR_NO_DRIVE || n == LUT_ERR_LOCK) {
+            sleep_ticks(100u);
+            continue;
+        }
+        if (n <= 0) {
+            __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)LUT_CFG_DISABLED,
+                             __ATOMIC_RELAXED);
+            return 0;
+        }
+        int32_t prc = lut_cfg_parse();
+        if (prc != 0) {
+            __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)prc, __ATOMIC_RELAXED);
+            return 0;
+        }
+        return 1;
+    }
+    __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)LUT_CFG_DISABLED,
+                     __ATOMIC_RELAXED);
+    return 0;
+}
+
 /* Reads A:\LUT.CUB with one open: open -> read (8 KiB pieces until EOF) ->
  * close.  Losing the drive/mount while a handle is open, any unanswered
  * request, or any failed close abandons the handle and poisons the shared lock
@@ -705,17 +807,9 @@ static int32_t lut_load_once(void) {
         if (!drive_ok(drive)) {
             rc = LUT_ERR_NO_DRIVE;
         } else {
-            g_fs_done = 0u; g_fs_status = 0u; g_fs_value = 0u; FENCE();
             __atomic_fetch_add(&g_lut_dbg[DBG_OPEN_OK], 1u, __ATOMIC_RELAXED);
-            h = XT4_FS_OPEN(lut_fs_cb, g_lut_path, 0u);
-            if (!fs_wait()) { rc = LUT_ERR_FS_TIMEOUT; h = 0u; }
-            else if (g_fs_status != 0u || g_fs_value == 0u) {
-                /* For a failed open stock takes the handle back itself; never
-                 * close or reuse the value the wrapper returned. */
-                rc = LUT_ERR_OPEN; h = 0u;
-            } else {
-                h = g_fs_value;
-            }
+            h = XT4_SYNC_OPEN(g_lut_path, 0u);
+            if (h == 0u) rc = LUT_ERR_OPEN;
         }
     }
     while (rc == CUBE_OK && h != 0u) {
@@ -727,14 +821,11 @@ static int32_t lut_load_once(void) {
             break;
         }
         dcache_clean_inv_range(g_lut_piece, PIECE);
-        g_fs_done = 0u; g_fs_status = 0u; g_fs_value = 0u; FENCE();
-        XT4_FS_READ(lut_fs_cb, h, PIECE, g_lut_piece);
-        if (!fs_wait()) { rc = LUT_ERR_FS_TIMEOUT; break; }
+        int nread = XT4_SYNC_READ(h, PIECE, g_lut_piece);
         __atomic_fetch_add(&g_lut_dbg[DBG_READ_OK], 1u, __ATOMIC_RELAXED);
-        if (g_fs_status == 8u) break; /* end of file */
-        if (g_fs_status != 0u) { rc = LUT_ERR_READ; break; }
-        uint32_t got = g_fs_value;
-        if (got == 0u) break;          /* no data: end of file */
+        if (nread < 0) { rc = LUT_ERR_READ; break; }
+        uint32_t got = (uint32_t)nread;
+        if (got == 0u) break;
         if (got > PIECE) { rc = LUT_ERR_READ; break; }
         if (total + got > MAX_CUBE_BYTES) { rc = CUBE_ERR_UNSUPPORTED_DIM; break; }
         dcache_clean_inv_range(g_lut_piece, PIECE);
@@ -745,7 +836,6 @@ static int32_t lut_load_once(void) {
             if (n > SLICE) n = SLICE;
             rc = cube_feed(&g_lut_cube, (const char *)g_lut_piece + at, n);
         }
-        /* A short read is not treated as EOF; the next read confirms it. */
     }
     if (h != 0u) {
         if (__atomic_load_n(&g_lut_fs_dead, __ATOMIC_ACQUIRE)) {
@@ -754,13 +844,8 @@ static int32_t lut_load_once(void) {
             __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
             if (rc == CUBE_OK) rc = LUT_ERR_CARD_LOST;
         } else {
-            g_fs_done = 0u; g_fs_status = 0u; g_fs_value = 0u; FENCE();
-            XT4_FS_CLOSE(lut_fs_cb, h, 0u, 0u);
-            if (!fs_wait()) {
-                __atomic_fetch_add(&g_lut_dbg[DBG_HITS_CLOSE_FAIL], 1u, __ATOMIC_RELAXED);
-                __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
-                if (rc == CUBE_OK) rc = LUT_ERR_FS_TIMEOUT;
-            } else if (g_fs_status != 0u) {
+            int closed = XT4_SYNC_CLOSE(h, 0u, 0u);
+            if (closed != 0) {
                 __atomic_fetch_add(&g_lut_dbg[DBG_HITS_CLOSE_FAIL], 1u, __ATOMIC_RELAXED);
                 __atomic_store_n(&g_lut_fs_dead, 1u, __ATOMIC_RELEASE);
                 if (rc == CUBE_OK) rc = LUT_ERR_CLOSE;
@@ -783,6 +868,7 @@ static int32_t lut_load_once(void) {
 
 static void lut_task(uint32_t unused) {
     (void)unused;
+    if (!lut_cfg_boot()) return;
     for (uint32_t attempt = 0u; attempt < LUT_ATTEMPTS; attempt++) {
         __atomic_store_n(&g_lut_dbg[DBG_ATTEMPTS], attempt + 1u, __ATOMIC_RELAXED);
         int32_t rc = lut_load_once();
@@ -811,11 +897,6 @@ static int lut_ensure_started(void) {
     for (volatile uint8_t *p = __lut_bss_start; p < __lut_bss_end; ++p) *p = 0u;
     uint32_t task[6];
     for (int i = 0; i < 6; i++) task[i] = 0u;
-    /* Fixed path: card slot 1 on this firmware family is A:. */
-    g_lut_path[0] = 'A'; g_lut_path[1] = ':'; g_lut_path[2] = '\\';
-    g_lut_path[3] = 'L'; g_lut_path[4] = 'U'; g_lut_path[5] = 'T';
-    g_lut_path[6] = '.'; g_lut_path[7] = 'C'; g_lut_path[8] = 'U'; g_lut_path[9] = 'B';
-    g_lut_path[10] = '\0';
     task[0] = 2u; task[1] = 0u; task[2] = (uint32_t)(uintptr_t)lut_task;
     task[3] = LUT_TASK_PRIORITY; task[4] = sizeof(g_lut_stack);
     task[5] = (uint32_t)(uintptr_t)g_lut_stack;

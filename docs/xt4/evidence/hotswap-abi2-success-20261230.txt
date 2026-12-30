@@ -62,6 +62,10 @@ Camera log AF000002-20261230-092521.LOG (534,016 bytes, 5,726 events):
 
 Notes
 -----
+- After the final SD_OTA write and Fn1 + rear dial cold boot, the operator
+  confirmed the camera film-simulation menu shows REALA ACE and NOSTALGIC
+  Neg. (the xt4-212-patcher base replaces the stock B&W / SEPIA slots with
+  these two simulations).
 - LUT.CUB was not present on the card during this run; LUT and LUT+hot-swap
   behavior remain separate hardware checks.
 - SD_OTA still writes the two files in place and has no atomic rename or

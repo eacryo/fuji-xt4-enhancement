@@ -70,6 +70,9 @@ Codex 的详细报告保存在本机
 
 1. 新的 `ffboot.bin` 约 70.5 MB，但按 4 KiB 页统计只有约 35.1 MB 非零页；
    暂存非零页 + 零页位图/区间即可构造完整镜像。
+   openfugaku 找出的 X-T4 原厂 `heap_malloc/heap_free`（`malloc=0x013D47B0`）
+   对应 2 MiB 的堆区间 `0x01C0EFA4..0x01E0EFA4`，远不足以暂存 35.1 MB，不能
+   直接把 `heap_malloc` 当成大缓冲分配器使用。
 2. 需要一个已验证独占的暂存 RAM 区（尚未证明）、四核停驻和 DMA/ISP/WLAN/SD
    停机机制。原厂有跨核缓存维护/SGI 基础设施（`0x01280A04`、`0x01280D90`、
    `0x0005B088` 等），但尚未验证可用于安全重载。

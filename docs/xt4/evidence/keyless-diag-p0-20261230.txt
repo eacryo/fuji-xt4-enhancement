@@ -1,0 +1,51 @@
+X-T4 v2.12 read-only keyless diagnostic P0 (2026-12-30)
+=====================================================
+
+Build: artifacts/xt4-2.12-hotswap-experimental/ (ffboot 210a3d7c..., ABI 2)
+Container: /tmp/xt4-keyless/HOTSWAP.KEYLESS.NET.BIN (generation 0x42500005)
+Payload: firmware/experiments/keyless_diag_net.c at Slot B 0x0452F000
+Probe: 0x0452FF00 trampoline -> payload; payload returns 0xB00700DD so the
+controller rejects the commit and keeps Slot A active.
+
+The diagnostic payload opened a second KASAGO TCP connection to the Mac
+server and sent the XT4D record directly; it did not touch SD, FileX, MMU
+state or any MMIO register.
+Server log:
+  [hotswap] 192.168.0.103:42825 active=0 old=0x00000000 -> serving 46302 bytes crc=0x08f245ff
+  [hotswap] diagnostic from 192.168.0.103: 0x00000002 0x00000001 ...
+File: artifacts/xt4-wifi-logs/DIAG-20261230-105406.txt
+  magic=0x44345458 version=1 count=20
+  0x00000002 0x00000001 0x00000001 0x37aa001e
+  0x00000001 0x00000001 0x00000001 0x00000001
+  0x01280d5c 0x012809c0 0x01280afc 0x012809d0
+  0xfff10000 0xfff17000 0x00000002 0x000c0004
+  0x0011c000 0x00000000 0x000a0c01 0x04516c06
+
+Decoded values:
+  boot reason runtime copy 0x00082C1C            = 0x00000002
+  power settings valid     0x00082C20            = 0x00000001
+  saved power fields       0x00082C24/28          = 0x00000001 / 0x37aa001e
+  four-core sync markers   0x019828C0..CC         = 1, 1, 1, 1
+  SGI 12 handler           0x017893B0             = 0x01280D5C
+  SGI 13 handler           0x017893C4             = 0x012809C0
+  SGI 14 handler           0x017893D8             = 0x01280AFC
+  SGI 15 handler           0x017893EC             = 0x012809D0
+  runtime SRAM pointers    0x02D1620C/10          = 0xFFF10000 / 0xFFF17000
+  MMU init sync variable   0x0005B088             = 0x00000002
+  observed word            0x01A230A4             = 0x000C0004
+  TTBR0                                           = 0x0011C000
+  TTBCR                                           = 0x00000000
+  L1[0xFFF] (SRAM/MMIO area)                      = 0x000A0C01
+  L1[0x45] (Slot B 1 MiB section)                 = 0x04516C06 (XN cleared)
+
+Interpretation:
+- The stock runtime has SRAM buffers at 0xFFF10000/0xFFF17000, confirming
+  that the fast ffinit SRAM image cannot be assumed intact at runtime.
+- Four-core cache-maintenance handlers are registered at the expected
+  addresses, and the MMU sync variable is already 2 in the running system.
+- TTBR0/TTBCR and both page-table entries match the Codex model.  This is a
+  diagnostic baseline only: it does not prove that all four cores can be
+  safely parked or that DMA/peripherals can be quiesced for a RAM reload.
+
+The server was restored to the official HOTSWAP.BIN and left DISARMED after
+this probe.  No internal NOR/flash was modified.

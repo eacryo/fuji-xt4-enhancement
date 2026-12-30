@@ -47,6 +47,7 @@ RESPONSE_MAGIC_V1 = 0x52345458  # 'XT4R'
 REQUEST_MAGIC_V2 = 0x56345458   # 'XT4V'
 RESPONSE_MAGIC_V2 = 0x53345458  # 'XT4S'
 LOG_MAGIC = 0x4C345458          # 'XT4L'
+DIAG_MAGIC = 0x44345458         # 'XT4D' (diagnostic probe result)
 
 CMD_NONE = 0
 CMD_HOTSWAP = 1
@@ -294,6 +295,27 @@ class HotswapServer:
             if raw is None:
                 return
             magic, active_slot, last_crc, abi = struct.unpack("<IIII", raw)
+            if magic == DIAG_MAGIC:
+                count = active_slot
+                if count > 64:
+                    return
+                body = recv_exact(conn, count * 4)
+                if body is None:
+                    return
+                values = struct.unpack(f"<{count}I", body)
+                self.log_dir.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                path = self.log_dir / f"DIAG-{stamp}.txt"
+                path.write_text(
+                    f"magic={magic:#010x} version={last_crc} count={count}\n"
+                    + " ".join(f"{v:#010x}" for v in values) + "\n")
+                print(
+                    f"[hotswap] diagnostic from {addr[0]}: "
+                    + " ".join(f"{v:#010x}" for v in values)
+                    + f" -> {path}",
+                    flush=True,
+                )
+                return
             if magic not in (REQUEST_MAGIC_V1, REQUEST_MAGIC_V2):
                 return
             self._note_camera(addr, active_slot, last_crc)

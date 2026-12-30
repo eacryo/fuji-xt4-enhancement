@@ -111,6 +111,38 @@ payload 只读取 `0x00082C1C`、`0x019828C0..CC`、`0x017893B0..EC`、
 的 Unicorn 执行回归（日志五参数、读取值、flush 和拒绝标记均通过）；**尚未在真机
 执行**。执行前要确保服务端日志读取可靠，避免再次把控制器任务卡在日志上。
 
+### 直接 TCP 诊断回传（已真机执行）
+
+为了避免 AF 日志上传卡住控制器任务，另加了
+`firmware/experiments/keyless_diag_net.c` / `tools/build_keyless_diag_net.sh`：
+payload 在 Slot B 中打开第二个 KASAGO TCP 连接，向服务器发送 `XT4D` 记录
+（magic、count、version、reserved + 20 个只读诊断字），服务端保存为
+`artifacts/xt4-wifi-logs/DIAG-*.txt`。它不碰 SD/FileX/MMU/MMIO，返回值仍为
+`0xB00700DD`，不提交 Slot B。
+
+```sh
+OUT=/tmp/xt4-keyless sh tools/build_keyless_diag_net.sh
+python3 tools/build_hotswap_probe_container.py \
+  --payload-bin /tmp/xt4-keyless/keyless_diag_net.bin \
+  --generation 0x42500005 \
+  --output /tmp/xt4-keyless/HOTSWAP.KEYLESS.NET.BIN
+```
+
+**2026-12-30 真机结果**（见 `evidence/keyless-diag-p0-20261230.txt`）：
+
+| 项目 | 实测值 |
+|---|---|
+| Boot Reason | `0x00000002` |
+| 四核同步标记 | `1, 1, 1, 1` |
+| SGI 12–15 回调 | `0x01280D5C`, `0x012809C0`, `0x01280AFC`, `0x012809D0` |
+| 运行期 SRAM 指针 | `0xFFF10000`, `0xFFF17000` |
+| MMU 同步变量 | `2` |
+| TTBR0 / TTBCR | `0x0011C000` / `0` |
+| L1[0xFFF] / L1[0x45] | `0x000A0C01` / `0x04516C06` |
+
+这确认了运行期 SRAM 确实被原厂使用，以及 SGI/MMU/页表基线与 Codex 模型一致；
+但不证明四核可以安全停驻或 DMA 可以安全停机，RAM 重载器仍未实现。
+
 ## 当前可用流程
 
 - 模块级在线热换：`touch /tmp/xt4-hotswap.arm`，约 45 KB ABI 2 XTH1 容器，

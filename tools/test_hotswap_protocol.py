@@ -27,6 +27,7 @@ RESPONSE_MAGIC = 0x53345458
 RESPONSE_MAGIC_V1 = 0x52345458
 LOG_MAGIC = 0x4C345458
 SDOTA_MAGIC = 0x46345458
+DIAG_MAGIC = 0x44345458
 CMD_NONE, CMD_HOTSWAP, CMD_SENDLOG, CMD_SDOTA = 0, 1, 2, 3
 
 
@@ -206,6 +207,17 @@ def run(args) -> None:
             saved = next(srv.log_dir.glob("AF000007-*.LOG")).read_bytes()
             assert saved == log_data
             print("PASS AF log upload and CRC-verified save")
+
+            # Direct diagnostic result channel (XT4D), independent of SD logs.
+            sock = cam.connect()
+            values = (0x11111111, 0x22222222, 0x33333333)
+            sock.sendall(struct.pack("<IIII", DIAG_MAGIC, len(values), 1, 0) +
+                          struct.pack(f"<{len(values)}I", *values))
+            sock.close()
+            wait_for(lambda: any(srv.log_dir.glob("DIAG-*.txt")), "DIAG result file")
+            diag_text = next(srv.log_dir.glob("DIAG-*.txt")).read_text()
+            assert all(f"{v:#010x}" in diag_text for v in values)
+            print("PASS direct diagnostic result channel")
 
             # SD_OTA: metadata, both files byte-for-byte, status 0.
             srv.arm_file(srv.sdota_trigger)

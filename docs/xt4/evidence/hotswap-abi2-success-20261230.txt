@@ -1,0 +1,73 @@
+X-T4 v2.12 ABI 2 hot-swap and SD_OTA hardware evidence (2026-12-30)
+====================================================================
+
+Build tested
+------------
+Package: artifacts/xt4-2.12-hotswap-experimental/
+Base: xt4-212-patcher / X-T4-SDboot ffboot + openfugaku fast ffinit
+Hot-swap ABI: 2 (trampoline table 0x0089B000, controller .text 0x0089C008)
+
+SHA-256:
+  ffboot.bin  210a3d7cc9b3293507b0340205f73de26adb11407c678a9c211c30917162162b
+  ffinit.bin  d34bf55bd845804e30444367e6b91a1e70733625c9cb6cf0af7ab546018845d0
+  HOTSWAP.BIN b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+
+The pair was written to the SD card from the Mac, then cold-booted with
+Fn1 + rear dial.  The camera connected to the Mac hot-swap server and its
+fresh boot log contained B0 with ABI=2:
+  AF000002-20261230-092448.LOG (276,992 bytes, 2,963 events)
+  B0: ip=0x6500a8c0 (192.168.0.101), port=0x494d (18765), active_slot=0, abi=2
+
+SD_OTA (wireless whole-base write)
+----------------------------------
+First attempt with the previous mode-2 overwrite writer:
+  AF000001-20261230-084847.LOG
+  B9: a=7 (file write failed), ffboot_len=0x433D000, ffinit_len=0xA868
+  The server got Broken pipe while still sending; the camera stayed alive
+  and later uploaded its log.  Reading the card from the Mac showed the
+  first 0xE00000 bytes (14 MiB) matched the new ffboot while reads beyond
+  that offset failed with EINVAL.  The card was restored from the Mac.
+
+Fix: prefer mode 1 (create/overwrite) when opening ffboot.bin / ffinit.bin
+by name; keep the old probe + mode-2 fallback.  Write failures now also
+record event 0xBA (a=0x100|mode, b=bytes written, c=XT4_SYNC_WRITE return,
+d=handle).
+
+Second attempt with the fixed build:
+  Server: [hotswap] SD_OTA finished: status=0 (OK)
+  Camera log: AF000001-20261230-091208.LOG (567,296 bytes, 6,140 events)
+  B9: a=0 (OK), ffboot_len=0x433D000 (70,504,448), ffinit_len=0xA868
+      (43,112), d=0
+  CRC of the uploaded log: 0xf3a66b75 (server log)
+  The camera then cold-booted again from the written card and connected as
+  ABI 2 with a fresh AF000002 logger session (see above).
+
+ABI 2 module hot-swap
+---------------------
+The server served HOTSWAP.BIN (45,698 bytes, header CRC 0x160c14d6) once:
+  [hotswap] 192.168.0.103:25371 active=0 old=0x00000000 -> serving 45698
+  bytes crc=0x160c14d6
+  [hotswap] camera 192.168.0.103 polling active=1 old=0x160c14d6
+
+Camera log AF000002-20261230-092521.LOG (534,016 bytes, 5,726 events):
+  B6: a=0x04516c16 (old L1 entry), b=0x04516c06 (XN cleared),
+      c=0x0011c000 (TTBR0 table), d=1 (cleared)
+  B7: a=0x0452ff00 (Slot B probe address)
+  B8: a=0x5A, b=0x5A, d=1 (probe returned the expected value)
+  B4: a=1 (target Slot B), b=0x82d9178f (generation),
+      c=0x160c14d6 (header CRC), d=0x1c (network attempts)
+  After B4 the log continued from event sequence 0x12bf through 0x165d
+  (926 subsequent events) with no hang; the server saw subsequent polls
+  report active=1.
+
+Notes
+-----
+- LUT.CUB was not present on the card during this run; LUT and LUT+hot-swap
+  behavior remain separate hardware checks.
+- SD_OTA still writes the two files in place and has no atomic rename or
+  full-file read-back verification.  Do not power off or remove the card
+  during the transfer; on failure keep the old RAM image running, retry
+  SD_OTA, or restore the two files from the Mac.
+- The new base took effect only after the Fn1 + rear dial cold boot; the
+  online A/B HOTSWAP path (cmd=1) still swaps only the injected AF/eye
+  modules and is not a whole-firmware hot replace.

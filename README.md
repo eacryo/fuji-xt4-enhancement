@@ -4,10 +4,10 @@
 
 > **当前状态（2026-12-29）**
 >
-> - **A/B RAM 热更新已实现并在 X-T4 2.12 真机验证通过**（官方 stock 2.12 fast base 构建）：固定跳转表 `0x0089B000..0x0089B7FF`、控制器 `.text` 从 `0x0089C008` 开始（代码槽上限 `0x3FF8`）；控制器元数据/guard 在 `0x0089B800..0x0089B82F`，日志器 guard 仍在 `0x0089C000..0x0089C007`；Slot A 为现有固定地址 AF/眼模块，Slot B 重定位到 `0x04510000`（128 KiB 槽）；`HOTSWAP.BIN`（XTH1）包含两个槽和 dispatch 表，当前 Slot B 有 3 个段（含 `0x0452FF00` 探针段）。真机日志确认 L1 页表清 XN（`B6`：`0x04516c16 → 0x04516c06`）、Slot B 探针返回 `0x5A`（`B7/B8`）、提交 Slot B（`B4`），提交后继续记录 14,267 条 AF 事件未再卡死，`HS000001.TXT` 显示 `slot=1`。关键修复：清 XN 后必须对修改的 L1 页表项做 D-Cache clean；只清 XN 而不做 D-Cache clean 的版本仍会在 B4 后立即卡死。**新布局（含探针段）已通过构建、离线校验和模拟器热更新回归，尚未真机验证。** 详见 [docs/xt4/HOTSWAP.md](docs/xt4/HOTSWAP.md) 与 [真机证据](docs/xt4/evidence/hotswap-success-20261229.txt)。
+> - **A/B RAM 热更新已实现并在 X-T4 2.12 真机验证通过**：固定跳转表 `0x0089B000..0x0089B7FF`、控制器 `.text` 从 `0x0089C008` 开始（代码槽上限 `0x3FF8`）；控制器元数据/guard 在 `0x0089B800..0x0089B82F`，日志器 guard 仍在 `0x0089C000..0x0089C007`；Slot A 为现有固定地址 AF/眼模块，Slot B 重定位到 `0x04510000`（128 KiB 槽）；`HOTSWAP.BIN`（XTH1）包含两个槽和 dispatch 表，当前 Slot B 有 3 个段（含 `0x0452FF00` 探针段）。真机日志确认 L1 页表清 XN（`B6`：`0x04516c16 → 0x04516c06`）、Slot B 探针返回 `0x5A`（`B7/B8`）、提交 Slot B（`B4`）；最早官方 stock 2.12 fast base 构建提交后记录 14,267 条 AF 事件，2026-12-30 的 xt4-212 / ABI 2 构建提交后继续记录 926 条 AF 事件，`HS000001.TXT` 显示 `slot=1`。关键修复：清 XN 后必须对修改的 L1 页表项做 D-Cache clean；只清 XN 而不做 D-Cache clean 的版本仍会在 B4 后立即卡死。**新布局（含探针段）及 ABI 2 容器已于 2026-12-30 真机验证通过。** 详见 [docs/xt4/HOTSWAP.md](docs/xt4/HOTSWAP.md)、[2026-12-29 真机证据](docs/xt4/evidence/hotswap-success-20261229.txt) 与 [2026-12-30 ABI 2 证据](docs/xt4/evidence/hotswap-abi2-success-20261230.txt)。
 > - **网络传输与无线日志拉取已真机验证**（官方 stock 2.12 fast base 构建）：相机仅在卡根目录存在 `A:\HS_NET.TXT` 时，通过原厂 Wi-Fi/KASAGO 每约 2 秒轮询电脑 TCP 服务（“无线TETHER拍摄固定”连接模式、2.4 GHz AP；不自行初始化射频）；无 `HS_NET.TXT` 时退回 `A:\HOTSWAP.BIN`。`tools/hotswap_server.py` 默认 **DISARMED**，`touch /tmp/xt4-hotswap.arm` 或回车下发一次容器，`touch /tmp/xt4-hotswap.log` 或输入 `log` 拉取一次当前 AF 日志。真机拉取样例保存于 `artifacts/xt4-wifi-logs/AF000001-20261229-222717.LOG`（162,304 字节，CRC-32 `0xbd4c78e7`）。
 > - **SD_OTA（无线写整包 base + 冷启动）已实现并在相机端真机验证写卡**：服务端 `touch /tmp/xt4-hotswap.sdota`（或交互输入 `sdota`/`ota`/`base`）触发一次 `cmd=3`；相机把 `ffboot.bin`/`ffinit.bin` 通过同步 FileX 原地写到卡根目录 `A:\ffboot.bin`、`A:\ffinit.bin`，按 4 KiB 分块接收并校验 CRC，写卡结果记事件 `0xB9`；服务端等待相机回传 4 字节状态并打印结果。**2026-12-30 真机成功：写入 70,504,448 字节 `ffboot.bin` + 43,112 字节 `ffinit.bin`，服务端收到 `status=0 (OK)`，日志记录 `0xB9 a=0`。** 写卡后相机仍运行旧 RAM 镜像，必须断电后重新 SD 冷启动（Fn1 + 后拨轮）才加载新 base。在线 A/B HOTSWAP 仍只替换注入的 AF/眼模块（约 45 KB XTH1）；胶片模拟/菜单等整包 base 变更要用 SD_OTA + 冷启动，不是在线整机热换。写入为原地覆盖、无原子重命名/回滚，传输约 70.5 MB + 43 KB，写卡期间必须保持稳定供电；失败时不要重启，重试 SD_OTA 或把卡插回 Mac 恢复。
-> - **最新构建已重定基到 xt4-212-patcher base**，包含该 base 提供的 REALA ACE / NOSTALGIC Neg. 等胶片模拟；新包已用新布局重新构建（含 SD_OTA），`verify_hotswap.py` 与 `test_hotswap_emulator.py` 热更新回归均通过（`active_slot=1`、`commits=1`、探针/XN 检查）。**该重定基镜像、新布局和 SD_OTA 的真机复测尚未进行**；现有热更新/无线拉日志真机证据来自官方 stock 2.12 fast base 构建。新包使用 fast `ffinit`（fast-read 程序），xt4-212 base + fast `ffinit` 的混合组合仍需真机验证。
+> - **最新构建已重定基到 xt4-212-patcher base**，包含该 base 提供的 REALA ACE / NOSTALGIC Neg. 等胶片模拟；新包已用新布局重新构建（含 SD_OTA），`verify_hotswap.py` 与 `test_hotswap_emulator.py` 热更新回归均通过（`active_slot=1`、`commits=1`、探针/XN 检查），并已真机冷启动运行（xt4-212 base + fast `ffinit` 混合），新布局 ABI 2 A/B 热换和 SD_OTA 写卡均通过真机验证。LUT 与热更新同时使用仍待真机验证。
 > - **安全 FULL AF/眼增强（P0）**：保留原厂眼结果调用与空候选补救，不编译主动第四窗和 5 个 GFX100S 高地址；AFC 平移时的画面缩放抽搐根因尚未证实，安全包不是抽搐修复版。
 > - **SD 卡 LUT（Phase 1 原型）**：独立 `lut.elf` 自动读取 `A:\LUT.CUB`，已在模拟器验证读卡/解析/原厂查询取表，**真机未验证**；A/C 分类表门槛调整与原厂菜单“开启增强对焦”开关尚未接入。
 
@@ -72,7 +72,7 @@ python3 tools/test_hotswap_protocol.py                                          
 
 ## 下一步
 
-1. 真机复测 xt4-212 重定基包（冷启动、新布局下的热更新、AF/眼稳定性、无线日志拉取），验证 SD_OTA 相机端写卡（成功、CRC 不符、断电/断网等失败路径、写入后冷启动加载新 base），并测量 fast `ffinit` 的实际启动耗时；单独验证热更新与 `LUT.CUB` 同时使用。SD_OTA 服务端协议已本地模拟通过，但相机侧尚未真机验证。
+1. 继续真机验证 xt4-212 重定基包的 AF/眼长时间稳定性与反复热更新；覆盖 SD_OTA 的失败路径（CRC 不符、断电/断网、失败后重试/Mac 恢复），并测量 fast `ffinit` 的实际启动耗时；单独验证热更新与 `LUT.CUB` 同时使用。成功写卡（status 0 / `B9 a=0`）、写入后冷启动加载新 base 和新布局 ABI 2 A/B 热换已在 2026-12-30 通过。
 2. 继续验证长时间/反复热更新、退出 TETHER 模式后拍摄、断线重连和坏容器拒绝，以及 SD_OTA 的写入耗时、失败后不重启可重试、从 Mac 恢复卡文件；保持明文网络仅用于可信局域网。
 3. 处理 AFC 平移时的画面缩放抽搐：先补切窗原因日志，做同场景 A/B，不要直接沿用未证实的场景重捕归因；同时处理已知的待修问题。
 4. 接入 A/C 分类表门槛调整；评估原厂菜单“开启增强对焦”运行时开关。

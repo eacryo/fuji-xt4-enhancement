@@ -2,7 +2,7 @@
 
 状态：**A/B 模块热更新和无线日志拉取已在真机验证通过（2026-12-29，官方 stock 2.12 fast base 构建、当时布局）。** 相机通过原厂“无线TETHER拍摄固定”连上服务端，下载 XTH1 容器并热切换到 Slot B；AF 日志记录 `B6`（L1 表项 `0x04516c16 → 0x04516c06`）、`B7/B8`（Slot B 探针返回 `0x5A`）和 `B4`（提交 Slot B），之后继续记录 14,267 条 AF 事件，相机稳定运行未再卡死。调试曾发现：不清 XN 时 Slot B 不可执行；只清 XN 而在修改页表项后未做 D-Cache clean 时真机仍卡死；加入页表项 D-Cache clean 后通过。LUT.CUB 在本次验证中未放入，LUT 路径仍需单独验证。
 
-当前 `artifacts/xt4-2.12-hotswap-experimental/` 包已重新基于 **xt4-212-patcher / X-T4-SDboot base** 构建（包含 REALA ACE、NOSTALGIC Neg. 等附加胶片模拟），并叠加同一套 AF/日志/LUT/热更新/局域网日志模块和 SD_OTA；配套 fast `ffinit`。新布局（跳转表 `0x0089B000`、控制器 `.text` `0x0089C008`、元数据/guard `0x0089B800..0x0089B82F`、Slot B 3 段含探针）和 SD_OTA 构建成功；新布局已真机冷启动运行，**相机侧 SD_OTA 写卡已真机验证通过（服务端收到 status=0，日志 `0xB9 a=0`，写入 70.5 MB `ffboot.bin` + 43 KB `ffinit.bin`）**；新布局下的 A/B 模块热换仍未在真机触发。上面的 A/B 热换真机证据来自官方 stock fast base 构建（ABI 1 布局）。
+当前 `artifacts/xt4-2.12-hotswap-experimental/` 包已重新基于 **xt4-212-patcher / X-T4-SDboot base** 构建（包含 REALA ACE、NOSTALGIC Neg. 等附加胶片模拟），并叠加同一套 AF/日志/LUT/热更新/局域网日志模块和 SD_OTA；配套 fast `ffinit`。新布局（跳转表 `0x0089B000`、控制器 `.text` `0x0089C008`、元数据/guard `0x0089B800..0x0089B82F`、Slot B 3 段含探针）已真机冷启动运行，**相机侧 SD_OTA 写卡已真机验证通过（服务端收到 status=0，日志 `0xB9 a=0`，写入 70.5 MB `ffboot.bin` + 43 KB `ffinit.bin`）**；**新布局 ABI 2 A/B 模块热换也已真机验证通过**（`B6/B7/B8/B4`，提交后继续 926 条 AF 事件）。上面的 2026-12-29 A/B 热换真机证据来自官方 stock fast base 构建（ABI 1 布局）。
 
 当前热更新 ABI 为 **2**（布局变更后从 1 提升）：跳转表/控制器地址与 ABI 1 不兼容，旧相机应拒绝 ABI 2 容器，避免误换到未初始化的跳转表。
 
@@ -170,7 +170,7 @@ u32 CRC-32
 > 网络协议目前是明文、无认证的（XTH1 只有 CRC32），SD_OTA 也复用这个通道，
 > 只适合你自己的可信局域网；不要在公共 Wi-Fi 上使用。真机已确认“无线TETHER拍摄固定”
 > 下可以连上服务端、下载容器并提交；Slot B 卡死问题见文末风险 #9（XN 页权限，已在
-> 控制器中修复）。新布局和 SD_OTA 尚未真机验证。
+> 控制器中修复）。新布局 ABI 2 热换、SD_OTA 写卡及写卡后重新冷启动均已于 2026-12-30 真机验证通过。
 
 ### 3.1.2 SD_OTA：无线写入整包 base（写卡成功后仍需冷启动）
 
@@ -380,8 +380,8 @@ python3 tools/build_xt4_image.py \
    `0x433D000..0x45E0000` 与 `0x89A000..0x8A0000` 空闲，但真机长时间/更多拍摄
    模式下这些区域是否始终安全、以及清除 XN 后高地址代码稳定性仍需验证。
    **当前新布局（跳转表/控制器地址、元数据/guard、Slot B 3 段含探针）、相机侧 SD_OTA
-   和 xt4-212 重定基镜像均尚未真机验证**；SD_OTA 目前只有服务端协议的本地 Python
-   客户端模拟结果。
+   和 xt4-212 重定基镜像均已真机验证**；写卡与 A/B 热换证据见
+   [evidence/hotswap-abi2-success-20261230.txt](evidence/hotswap-abi2-success-20261230.txt)。
 2. **共享 BSS ABI**：热换要求新代码与旧代码的 AF BSS 布局相容。构建器只校验同一
    次构建的 A/B ELF 的 `.bss` 范围相同；跨版本改变 BSS 布局时必须一并改
    `abi_version`，相机拒绝 ABI 不匹配的容器（或重新冷启）。

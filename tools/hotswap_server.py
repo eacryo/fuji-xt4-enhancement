@@ -373,7 +373,7 @@ class HotswapServer:
                     7: "file write failed",
                     8: "file close failed",
                     9: "CRC mismatch",
-                    10: "probe close failed",
+                    10: "fallback probe close failed",
                 }
                 print(
                     f"[hotswap] SD_OTA finished: status={status} "

@@ -40,6 +40,8 @@ STACK_TOP = STACK_BASE + STACK_SIZE - 0x100
 SENTINEL = STACK_BASE + STACK_SIZE - 0x40
 PATH_ADDR = STACK_BASE + 0x1000
 BIG_FILE = 10000  # > 2 * 4096, so chunk boundaries are exercised
+LOG_STUB_BASE = 0x00895000
+LOG_STUB_SIZE = 0x2000
 
 
 def page_down(value: int) -> int:
@@ -93,6 +95,11 @@ class Firmware:
             (STACK_BASE, STACK_SIZE),
         ):
             ensure(start, size)
+        ensure(LOG_STUB_BASE, LOG_STUB_SIZE)
+        # hs_log_event may call the fixed logger entry on a write-failure
+        # diagnostic.  Return immediately from anything in the logger range.
+        uc.mem_write(LOG_STUB_BASE,
+                     struct.pack("<I", 0xE12FFF1E) * (LOG_STUB_SIZE // 4))
         # Every intercepted callee returns with bx lr before the Python hook
         # supplies its result in r0.
         for addr in (self.recv_all, XT4_SYNC_OPEN, XT4_SYNC_CLOSE,
@@ -110,6 +117,8 @@ class Scenario:
         write_fail_handles: set[int] | None = None,
         create_fail: bool = False,
         open_existing_fail: bool = False,
+        mode1_existing_fail: bool = False,
+        probe_close_fail: bool = False,
         recv_fail_after: int | None = None,
         max_write: int | None = None,
     ) -> None:
@@ -119,10 +128,13 @@ class Scenario:
         self.write_fail_handles = write_fail_handles or set()
         self.create_fail = create_fail
         self.open_existing_fail = open_existing_fail
+        self.mode1_existing_fail = mode1_existing_fail
+        self.probe_close_fail = probe_close_fail
         self.recv_fail_after = recv_fail_after
         self.max_write = max_write
         self.next_handle = 0x200
         self.handles: dict[int, str] = {}
+        self.handle_modes: dict[int, int] = {}
         self.positions: dict[int, int] = {}
         self.open_calls: list[tuple[str, int]] = []
         self.close_calls: list[int] = []
@@ -165,16 +177,18 @@ class Scenario:
                         handle = self.next_handle
                         self.next_handle += 1
                         self.handles[handle] = path
+                        self.handle_modes[handle] = 0
                         uc.reg_write(UC_ARM_REG_R0, handle)
                     else:
                         uc.reg_write(UC_ARM_REG_R0, 0)
                 elif mode == 1:
-                    if self.create_fail:
+                    if self.create_fail or (path in self.files and self.mode1_existing_fail):
                         uc.reg_write(UC_ARM_REG_R0, 0)
                     else:
                         handle = self.next_handle
                         self.next_handle += 1
                         self.handles[handle] = path
+                        self.handle_modes[handle] = 1
                         self.positions[handle] = 0
                         self.files[path] = b""
                         uc.reg_write(UC_ARM_REG_R0, handle)
@@ -185,6 +199,7 @@ class Scenario:
                         handle = self.next_handle
                         self.next_handle += 1
                         self.handles[handle] = path
+                        self.handle_modes[handle] = 2
                         self.positions[handle] = len(self.files[path])
                         uc.reg_write(UC_ARM_REG_R0, handle)
                 else:
@@ -194,8 +209,9 @@ class Scenario:
             if address == XT4_SYNC_CLOSE:
                 handle = uc.reg_read(UC_ARM_REG_R0)
                 self.close_calls.append(handle)
-                uc.reg_write(UC_ARM_REG_R0,
-                             1 if handle in self.close_fail_handles else 0)
+                fail = (handle in self.close_fail_handles or
+                        (self.probe_close_fail and self.handle_modes.get(handle) == 0))
+                uc.reg_write(UC_ARM_REG_R0, 1 if fail else 0)
                 return
 
             if address == XT4_SYNC_SEEK:
@@ -302,21 +318,21 @@ def main() -> int:
     big_crc = zlib.crc32(big) & 0xFFFFFFFF
     path = "A:\\ffboot.bin"
 
-    # Creation path: probe fails, mode 1 creates, 4 KiB chunks are written and
-    # the received bytes close with a matching CRC.
+    # Creation path: mode 1 creates, seek 0 is issued, 4 KiB chunks are written
+    # and the received bytes close with a matching CRC.
     sc = Scenario()
     run_case(fw, name="create-and-write", data=small, expected_crc=small_crc,
              scenario=sc, expect_rc=0, expect_files={path: small},
-             expect_open_modes=[0, 1], expect_close_count=1, expect_seek_count=0)
+             expect_open_modes=[1], expect_close_count=1, expect_seek_count=1)
     if sc.received != len(small):
         raise AssertionError(f"create-and-write: received {sc.received}, expected {len(small)}")
 
-    # Existing file: mode 0 probe, close probe, mode 2 open, seek 0, write,
-    # close.  The file is replaced from offset 0.
+    # Existing file: mode 1 succeeds and is treated as create/overwrite, then
+    # seek 0, write and close.  The file is replaced from offset 0.
     sc = Scenario(existing={path: b"old-content"})
     run_case(fw, name="overwrite-existing", data=small, expected_crc=small_crc,
              scenario=sc, expect_rc=0, expect_files={path: small},
-             expect_open_modes=[0, 2], expect_close_count=2, expect_seek_count=1)
+             expect_open_modes=[1], expect_close_count=1, expect_seek_count=1)
 
     # Partial writes: FileX returns short counts; the loop must continue.
     sc = Scenario(max_write=777)
@@ -338,11 +354,12 @@ def main() -> int:
 
     # Open/seek/write/close failures map to their documented status codes.
     run_case(fw, name="open-existing-failure", data=small, expected_crc=small_crc,
-             scenario=Scenario(existing={path: b"x"}, open_existing_fail=True),
-             expect_rc=5, expect_open_modes=[0, 2], expect_close_count=1)
+             scenario=Scenario(existing={path: b"x"}, mode1_existing_fail=True,
+                               open_existing_fail=True),
+             expect_rc=5, expect_open_modes=[1, 0, 2], expect_close_count=1)
     run_case(fw, name="create-failure", data=small, expected_crc=small_crc,
              scenario=Scenario(create_fail=True), expect_rc=5,
-             expect_open_modes=[0, 1], expect_close_count=0)
+             expect_open_modes=[1, 0], expect_close_count=0)
 
     sc = Scenario(existing={path: b"x"})
     sc.seek_fail_handles = set()  # populate handles first, then fail by address below
@@ -363,7 +380,7 @@ def main() -> int:
 
     run_case(fw, name="seek-failure", data=small, expected_crc=small_crc,
              scenario=SeekFail(existing={path: b"x"}), expect_rc=6,
-             expect_close_count=2, expect_seek_count=1)
+             expect_close_count=1, expect_seek_count=1)
 
     class WriteFail(Scenario):
         def make_hook(self, fw, uc):
@@ -412,8 +429,9 @@ def main() -> int:
             return hook
 
     run_case(fw, name="probe-close-failure", data=small, expected_crc=small_crc,
-             scenario=ProbeCloseFail(existing={path: b"x"}), expect_rc=10,
-             expect_open_modes=[0], expect_close_count=1, expect_seek_count=0)
+             scenario=ProbeCloseFail(existing={path: b"x"}, mode1_existing_fail=True),
+             expect_rc=10, expect_open_modes=[1, 0],
+             expect_close_count=1, expect_seek_count=0)
 
     print("hotswap SD_OTA writer regression: PASS")
     return 0

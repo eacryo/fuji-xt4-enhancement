@@ -6,7 +6,7 @@
 >
 > - **A/B RAM 热更新已实现并在 X-T4 2.12 真机验证通过**（官方 stock 2.12 fast base 构建）：固定跳转表 `0x0089B000..0x0089B7FF`、控制器 `.text` 从 `0x0089C008` 开始（代码槽上限 `0x3FF8`）；控制器元数据/guard 在 `0x0089B800..0x0089B82F`，日志器 guard 仍在 `0x0089C000..0x0089C007`；Slot A 为现有固定地址 AF/眼模块，Slot B 重定位到 `0x04510000`（128 KiB 槽）；`HOTSWAP.BIN`（XTH1）包含两个槽和 dispatch 表，当前 Slot B 有 3 个段（含 `0x0452FF00` 探针段）。真机日志确认 L1 页表清 XN（`B6`：`0x04516c16 → 0x04516c06`）、Slot B 探针返回 `0x5A`（`B7/B8`）、提交 Slot B（`B4`），提交后继续记录 14,267 条 AF 事件未再卡死，`HS000001.TXT` 显示 `slot=1`。关键修复：清 XN 后必须对修改的 L1 页表项做 D-Cache clean；只清 XN 而不做 D-Cache clean 的版本仍会在 B4 后立即卡死。**新布局（含探针段）已通过构建、离线校验和模拟器热更新回归，尚未真机验证。** 详见 [docs/xt4/HOTSWAP.md](docs/xt4/HOTSWAP.md) 与 [真机证据](docs/xt4/evidence/hotswap-success-20261229.txt)。
 > - **网络传输与无线日志拉取已真机验证**（官方 stock 2.12 fast base 构建）：相机仅在卡根目录存在 `A:\HS_NET.TXT` 时，通过原厂 Wi-Fi/KASAGO 每约 2 秒轮询电脑 TCP 服务（“无线TETHER拍摄固定”连接模式、2.4 GHz AP；不自行初始化射频）；无 `HS_NET.TXT` 时退回 `A:\HOTSWAP.BIN`。`tools/hotswap_server.py` 默认 **DISARMED**，`touch /tmp/xt4-hotswap.arm` 或回车下发一次容器，`touch /tmp/xt4-hotswap.log` 或输入 `log` 拉取一次当前 AF 日志。真机拉取样例保存于 `artifacts/xt4-wifi-logs/AF000001-20261229-222717.LOG`（162,304 字节，CRC-32 `0xbd4c78e7`）。
-> - **SD_OTA（无线写整包 base + 冷启动）已实现**：服务端 `touch /tmp/xt4-hotswap.sdota`（或交互输入 `sdota`/`ota`/`base`）触发一次 `cmd=3`；相机把 `ffboot.bin`/`ffinit.bin` 通过同步 FileX 原地写到卡根目录 `A:\ffboot.bin`、`A:\ffinit.bin`，按 4 KiB 分块接收并校验 CRC，写卡结果记事件 `0xB9`；服务端等待相机回传 4 字节状态并打印结果。**写卡成功后相机仍运行旧 RAM 镜像，必须断电后重新 SD 冷启动（Fn1 + 后拨轮）才加载新 base。** 在线 A/B HOTSWAP 仍只替换注入的 AF/眼模块（约 45 KB XTH1）；胶片模拟/菜单等整包 base 变更要用 SD_OTA + 冷启动，不是在线整机热换。SD_OTA 服务端协议已用 Python 相机客户端本地模拟通过（收到 24 字节元数据、70.5 MB `ffboot.bin` 和 `ffinit.bin`，回传 status 0，服务端打印 OK）；**相机侧 SD_OTA 尚未真机验证**。写入为原地覆盖、无原子重命名/回滚，传输约 70.5 MB + 43 KB，写卡期间必须保持稳定供电；失败时不要重启，重试 SD_OTA 或把卡插回 Mac 恢复。
+> - **SD_OTA（无线写整包 base + 冷启动）已实现并在相机端真机验证写卡**：服务端 `touch /tmp/xt4-hotswap.sdota`（或交互输入 `sdota`/`ota`/`base`）触发一次 `cmd=3`；相机把 `ffboot.bin`/`ffinit.bin` 通过同步 FileX 原地写到卡根目录 `A:\ffboot.bin`、`A:\ffinit.bin`，按 4 KiB 分块接收并校验 CRC，写卡结果记事件 `0xB9`；服务端等待相机回传 4 字节状态并打印结果。**2026-12-30 真机成功：写入 70,504,448 字节 `ffboot.bin` + 43,112 字节 `ffinit.bin`，服务端收到 `status=0 (OK)`，日志记录 `0xB9 a=0`。** 写卡后相机仍运行旧 RAM 镜像，必须断电后重新 SD 冷启动（Fn1 + 后拨轮）才加载新 base。在线 A/B HOTSWAP 仍只替换注入的 AF/眼模块（约 45 KB XTH1）；胶片模拟/菜单等整包 base 变更要用 SD_OTA + 冷启动，不是在线整机热换。写入为原地覆盖、无原子重命名/回滚，传输约 70.5 MB + 43 KB，写卡期间必须保持稳定供电；失败时不要重启，重试 SD_OTA 或把卡插回 Mac 恢复。
 > - **最新构建已重定基到 xt4-212-patcher base**，包含该 base 提供的 REALA ACE / NOSTALGIC Neg. 等胶片模拟；新包已用新布局重新构建（含 SD_OTA），`verify_hotswap.py` 与 `test_hotswap_emulator.py` 热更新回归均通过（`active_slot=1`、`commits=1`、探针/XN 检查）。**该重定基镜像、新布局和 SD_OTA 的真机复测尚未进行**；现有热更新/无线拉日志真机证据来自官方 stock 2.12 fast base 构建。新包使用 fast `ffinit`（fast-read 程序），xt4-212 base + fast `ffinit` 的混合组合仍需真机验证。
 > - **安全 FULL AF/眼增强（P0）**：保留原厂眼结果调用与空候选补救，不编译主动第四窗和 5 个 GFX100S 高地址；AFC 平移时的画面缩放抽搐根因尚未证实，安全包不是抽搐修复版。
 > - **SD 卡 LUT（Phase 1 原型）**：独立 `lut.elf` 自动读取 `A:\LUT.CUB`，已在模拟器验证读卡/解析/原厂查询取表，**真机未验证**；A/C 分类表门槛调整与原厂菜单“开启增强对焦”开关尚未接入。
@@ -35,8 +35,8 @@
 本地构建产物（`artifacts/` 被 `.gitignore` 忽略，不随仓库提交）：
 
 - **当前推荐：`artifacts/xt4-2.12-hotswap-experimental/`**（xt4-212 base + fast `ffinit` + 安全 FULL AF/眼 + 日志 + LUT + 热更新/无线拉日志 + SD_OTA）：
-  - `ffboot.bin` SHA-256：`e3dfccd87f0d055585dec36f29c4800c96c6d3b51bb104e664d02b46018db156`
-  - `ffinit.bin` SHA-256：`44d848f9697aefbd4d5e4874b352fd5985e6c8253ca967fc8f91c982d612d357`
+  - `ffboot.bin` SHA-256：`210a3d7cc9b3293507b0340205f73de26adb11407c678a9c211c30917162162b`
+  - `ffinit.bin` SHA-256：`d34bf55bd845804e30444367e6b91a1e70733625c9cb6cf0af7ab546018845d0`
   - `HOTSWAP.BIN` SHA-256：`b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd`
   - 构建、`verify_hotswap.py`、`test_hotswap_emulator.py` 热更新回归（`active_slot=1`、`commits=1`、探针/XN 检查）通过；SD_OTA 服务端协议已本地模拟通过（Python 相机客户端收到元数据 + 70.5 MB `ffboot.bin` + `ffinit.bin`，回传 status 0，服务端打印 OK）。相机侧 SD_OTA、新布局和该重定基镜像的真机复测待做。
 - 旧的 P0 安全包 `artifacts/xt4-2.12-af-full-log-safe-p0-experimental/` 仍保留作纯安全 FULL 对照，不含热更新/LUT/无线拉日志。

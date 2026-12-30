@@ -2,7 +2,7 @@
 
 状态：**A/B 模块热更新和无线日志拉取已在真机验证通过（2026-12-29，官方 stock 2.12 fast base 构建、当时布局）。** 相机通过原厂“无线TETHER拍摄固定”连上服务端，下载 XTH1 容器并热切换到 Slot B；AF 日志记录 `B6`（L1 表项 `0x04516c16 → 0x04516c06`）、`B7/B8`（Slot B 探针返回 `0x5A`）和 `B4`（提交 Slot B），之后继续记录 14,267 条 AF 事件，相机稳定运行未再卡死。调试曾发现：不清 XN 时 Slot B 不可执行；只清 XN 而在修改页表项后未做 D-Cache clean 时真机仍卡死；加入页表项 D-Cache clean 后通过。LUT.CUB 在本次验证中未放入，LUT 路径仍需单独验证。
 
-当前 `artifacts/xt4-2.12-hotswap-experimental/` 包已重新基于 **xt4-212-patcher / X-T4-SDboot base** 构建（包含 REALA ACE、NOSTALGIC Neg. 等附加胶片模拟），并叠加同一套 AF/日志/LUT/热更新/局域网日志模块和 SD_OTA；配套 fast `ffinit`。新布局（跳转表 `0x0089B000`、控制器 `.text` `0x0089C008`、元数据/guard `0x0089B800..0x0089B82F`、Slot B 3 段含探针）和 SD_OTA 构建成功；新布局的 `verify_hotswap.py` 和 `test_hotswap_emulator.py`（`active_slot=1`、`commits=1`、probe/XN 检查）通过；SD_OTA 服务端协议已用 Python 相机客户端本地模拟通过（收到 24 字节元数据 + 70.5 MB `ffboot.bin` + `ffinit.bin`，回传 status 0，服务端打印 OK）。**新布局、相机侧 SD_OTA 与该 xt4-212 重定基镜像均尚未真机验证**；上面的真机证据来自官方 stock fast base 构建。
+当前 `artifacts/xt4-2.12-hotswap-experimental/` 包已重新基于 **xt4-212-patcher / X-T4-SDboot base** 构建（包含 REALA ACE、NOSTALGIC Neg. 等附加胶片模拟），并叠加同一套 AF/日志/LUT/热更新/局域网日志模块和 SD_OTA；配套 fast `ffinit`。新布局（跳转表 `0x0089B000`、控制器 `.text` `0x0089C008`、元数据/guard `0x0089B800..0x0089B82F`、Slot B 3 段含探针）和 SD_OTA 构建成功；新布局已真机冷启动运行，**相机侧 SD_OTA 写卡已真机验证通过（服务端收到 status=0，日志 `0xB9 a=0`，写入 70.5 MB `ffboot.bin` + 43 KB `ffinit.bin`）**；新布局下的 A/B 模块热换仍未在真机触发。上面的 A/B 热换真机证据来自官方 stock fast base 构建（ABI 1 布局）。
 
 当前热更新 ABI 为 **2**（布局变更后从 1 提升）：跳转表/控制器地址与 ABI 1 不兼容，旧相机应拒绝 ABI 2 容器，避免误换到未初始化的跳转表。
 
@@ -195,12 +195,13 @@ u32 CRC-32
   相机回传 4 字节状态，并打印发送大小与结果（同时提示需要断电冷启动）。
 - **相机端**：收到 `cmd=3` 后先获取 `card_lock`、确认 `A:` 盘已挂载，再读取并校验
   24 字节元数据（magic、长度范围、`flags=0`）；随后用原厂同步 FileX 包装函数写
-  `A:\ffboot.bin` 和 `A:\ffinit.bin`。目标文件存在时先用 mode 0 probe，close 该
-  probe（失败则 status 10），再以 mode 2 打开、seek 0 原地覆盖；不存在时以 mode 1
-  创建。按 4 KiB 分块接收，边收边写并计算 CRC32；close 后与元数据中的 CRC32 比对。
+  `A:\ffboot.bin` 和 `A:\ffinit.bin`。优先以 mode 1 创建/覆盖写入；若失败则回退到
+  mode 0 probe、close 该 probe（失败则 status 10）、再以 mode 2 打开并 seek 0；
+  随后按 4 KiB 分块接收，边收边写并计算 CRC32；close 后与元数据中的 CRC32 比对。
   **只校验收到的字节，没有整文件回读验证**；没有原子重命名或回滚，直接原地覆盖。
   写卡结果以日志事件 `0xB9` 记录（`a=status`，`b/c=ffboot/ffinit` 长度；元数据读取前
-  失败时 `b/c=0`），并向服务端回传 4 字节状态：
+  失败时 `b/c=0`）；写入失败时额外记录 `0xBA`（`a=0x100|mode`，`b=已写字节偏移`，
+  `c=XT4_SYNC_WRITE 返回值`，`d=句柄`），并向服务端回传 4 字节状态：
 
   | status | 含义 |
   |---:|---|
@@ -214,7 +215,7 @@ u32 CRC-32
   | 7 | 写入失败 |
   | 8 | close 失败 |
   | 9 | CRC32 不符 |
-  | 10 | probe close 失败 |
+  | 10 | 回退路径 probe close 失败 |
 
 - **生效条件**：写卡成功后相机**仍继续运行当前 RAM 中的旧镜像**；必须关机，再按
   **Fn1 + 后拨轮**重新做 SD 冷启动，才会加载新写入的 `ffboot.bin`/`ffinit.bin`。
@@ -331,8 +332,11 @@ python3 tools/build_xt4_image.py \
   `hs_sdota_write_file()` 已用 `python3 tools/test_hotswap_sdota.py --hotswap-elf
   /tmp/xt4-hs-build/hotswap.elf` 在 Unicorn 中验证：模拟 FileX 的创建、覆盖、部分写、
   seek/close 和分段接收，覆盖 CRC 不符及 open/seek/write/close 失败状态码。
-  **相机侧 SD_OTA（真实 FileX 写卡、`0xB9`、4 字节状态）仍未在真机验证**；
-  当前包的新布局已通过构建、`verify_hotswap.py` 和模拟器热更新回归。
+  **2026-12-30 真机写卡验证通过**：相机端用 mode 1 创建/覆盖写完成
+  `ffboot.bin` + `ffinit.bin`，服务端收到 `status=0 (OK)`，日志记录
+  `0xB9 a=0`。早期 mode 2 覆盖写曾在约 14 MiB 处返回 status=7（写失败），
+  改为优先 mode 1 后成功；写失败会额外记录 `0xBA` 细节。写卡成功后重新冷启动
+  加载新 base 的最终确认尚待完成；当前新布局镜像已真机冷启动运行过。
 - 相机端状态文件：每次成功提交在 `A:\` 新建 `HS000001.TXT`、`HS000002.TXT`…；
   每个文件三行字段合并为一行：`XTH1 OK slot=<0|1> segs=<hex> gen=<hex> crc=<hex>`；
   `segs` 是目标槽的段数（当前 Slot B 为 3，含探针段）。
@@ -353,6 +357,7 @@ python3 tools/build_xt4_image.py \
   | `0xB7` | 即将调用 Slot B 探针 | 探针地址 0x0452FF00 | 0 | 0 | 0 |
   | `0xB8` | Slot B 探针返回 | 实际返回值 | 期望值 0x5A | 0 | 1=返回值正确 |
   | `0xB9` | SD_OTA 写卡结束（成功或失败） | status（0–10，见 3.1.2） | ffboot 长度 | ffinit 长度 | 0 |
+  | `0xBA` | SD_OTA 写失败细节 | `0x100|mode` | 已写字节偏移 | `XT4_SYNC_WRITE` 返回值 | 句柄 |
 
   为避免频繁写卡，`0xB2/0xB3` 在状态不变时最多每 30 次网络尝试记一条；
   `0xB1/0xB5` 只在状态变化时记录。`HS*.TXT` 只在成功提交时写。
@@ -430,13 +435,12 @@ python3 tools/build_xt4_image.py \
 
 ## 6. 待验证与下一步
 
-1. 真机复测当前 xt4-212 重定基包（xt4-212 `ffboot` + fast `ffinit`）：冷启动、
-   新布局热更新、AF/眼稳定性和无线日志拉取；测量 fast `ffinit` 的实际启动耗时。
+1. 真机复测当前 xt4-212 重定基包（xt4-212 `ffboot` + fast `ffinit`）：新布局
+   下的 A/B 模块热换、AF/眼稳定性和更长时间运行；测量 fast `ffinit` 的实际启动耗时。
 2. 真机验证新布局：跳转表 `0x0089B000`、控制器 `.text` `0x0089C008`、元数据/guard
    `0x0089B800..0x0089B82F`、Slot B 3 段（含探针）下的 `B6/B7/B8/B4`、`HS*.TXT`
    和页表 XN 处理。
-3. 真机验证相机侧 SD_OTA：成功写卡（`0xB9` status 0、回传 4 字节 status 0、服务端
-   打印 OK）、失败码 1–10 路径、CRC 不符、断网/写卡中断、写入后断电冷启动加载新
-   base，以及失败后不重启可重试或从 Mac 恢复。当前只有服务端协议本地模拟通过。
+3. 真机确认 SD_OTA 写卡后重新冷启动可加载新 base；继续覆盖失败码 1–10 路径、
+   CRC 不符、断网/写卡中断，以及失败后不重启可重试或从 Mac 恢复。
 4. 继续验证长时间/反复热更新、退出 TETHER 后拍摄、断线重连和坏容器拒绝；验证
    热更新与 `LUT.CUB` 同时使用；保持明文网络仅用于可信局域网。

@@ -1124,19 +1124,23 @@ static void hs_net_upload_log(int fd) {
 static int hs_sdota_write_file(const char *path, uint32_t length,
                                uint32_t expected_crc, int fd) {
     if (length == 0u) return 4;
-    uint32_t probe = XT4_SYNC_OPEN(path, 0u);
-    uint32_t handle = 0u;
-    if (probe != 0u) {
+    uint32_t mode = 1u;
+    uint32_t handle = XT4_SYNC_OPEN(path, 1u);
+    if (handle == 0u) {
+        /* Some stock file systems refuse create mode for an existing file.
+         * Fall back to the old probe/open-existing path (used by the SD
+         * logger), but prefer create/overwrite first so a fresh file gets a
+         * clean allocation chain. */
+        uint32_t probe = XT4_SYNC_OPEN(path, 0u);
+        if (probe == 0u) return 5;
         if (XT4_SYNC_CLOSE(probe, 0u, 0u) != 0) return 10;
+        mode = 2u;
         handle = XT4_SYNC_OPEN(path, 2u);
         if (handle == 0u) return 5;
-        if (XT4_SYNC_SEEK(handle, 0ULL, 0u) != 0) {
-            (void)XT4_SYNC_CLOSE(handle, 0u, 0u);
-            return 6;
-        }
-    } else {
-        handle = XT4_SYNC_OPEN(path, 1u);
-        if (handle == 0u) return 5;
+    }
+    if (XT4_SYNC_SEEK(handle, 0ULL, 0u) != 0) {
+        (void)XT4_SYNC_CLOSE(handle, 0u, 0u);
+        return 6;
     }
     uint32_t crc = 0xFFFFFFFFu;
     uint32_t remaining = length;
@@ -1152,6 +1156,9 @@ static int hs_sdota_write_file(const char *path, uint32_t length,
         while (off < chunk) {
             int n = XT4_SYNC_WRITE(handle, chunk - off, g_hs_chunk + off);
             if (n <= 0) {
+                hs_log_event(0xBAu, 0x100u | mode,
+                             (length - remaining) + off,
+                             (uint32_t)n, handle);
                 rc = 7;
                 break;
             }

@@ -183,6 +183,12 @@ Codex 进一步定位到原厂拍摄资源管理器（`0x0219A798` 连续块搜�
 资源表中无该区间的活动项，但这还不等于证明内核/DMA 不会使用它；没有写该区、没有调用分配器、没有改 MMU。
 证据见 `evidence/keyless-resources-l1-20261230.txt`。
 
+离线分析工具：`python3 tools/analyze_keyless_staging.py` 会读取最新的
+`DIAG-*.txt`，重建 15 项活动资源区间，确认候选 36 MiB 区间
+`0x05000000..0x07400000` 位于资源表空洞内且无重叠，并列出 L1[0x50..0x74]
+的 section/L2 类型；若之后拿到 count=1280 的 L2 快照，还会检查五个 L2 表的
+页描述符类型和属性。当前 L2 快照仍缺失，工具会明确显示 `pending`。
+
 ## 待执行的 L2 子页表检查（2026-12-30）
 
 已准备 `firmware/experiments/keyless_diag_l2.c`：通过直接 TCP 回传五个 L2 表

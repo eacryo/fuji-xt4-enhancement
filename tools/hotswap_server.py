@@ -297,7 +297,7 @@ class HotswapServer:
             magic, active_slot, last_crc, abi = struct.unpack("<IIII", raw)
             if magic == DIAG_MAGIC:
                 count = active_slot
-                if count > 128:
+                if count > 4608:
                     return
                 body = recv_exact(conn, count * 4)
                 if body is None:
@@ -309,12 +309,19 @@ class HotswapServer:
                 path.write_text(
                     f"magic={magic:#010x} version={last_crc} count={count}\n"
                     + " ".join(f"{v:#010x}" for v in values) + "\n")
-                print(
-                    f"[hotswap] diagnostic from {addr[0]}: "
-                    + " ".join(f"{v:#010x}" for v in values)
-                    + f" -> {path}",
-                    flush=True,
-                )
+                if count <= 64:
+                    print(
+                        f"[hotswap] diagnostic from {addr[0]}: "
+                        + " ".join(f"{v:#010x}" for v in values)
+                        + f" -> {path}",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"[hotswap] diagnostic from {addr[0]}: "
+                        f"{count} words saved -> {path}",
+                        flush=True,
+                    )
                 return
             if magic not in (REQUEST_MAGIC_V1, REQUEST_MAGIC_V2):
                 return

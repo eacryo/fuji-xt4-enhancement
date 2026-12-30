@@ -1,0 +1,39 @@
+X-T4 v2.12 full active-resource table and L1 mapping (2026-12-30)
+================================================================
+
+Read-only Slot B payloads at 0x0452F000 (rejecting probe marker, no commit):
+  resources: generation 0x42500008, DIAG-20261230-111218.txt (4,608 words)
+  L1 indices 0x50..0x74: generation 0x42500009, DIAG-20261230-111319.txt
+
+Full active resource table at 0x037311D8 (512 entries x 0x24 bytes):
+  nonzero entries = 15
+  entries 0..2:  id/field0 0x0019FFFF, addr 0x3FDCE000/0x3FE2F000/0x3FE90000,
+                  size 0x61000 each (ends 0x3FEF1000)
+  entries 3..14: id/field0 0x001AFFFF, addr 0x09E54000 .. 0x0AED4000,
+                  size 0x180000 each, consecutive, ends 0x0B054000
+  all remaining entries are zero.
+
+Therefore the active resource table has no allocation in the address gap
+0x04530000..0x09E54000 (the low end is beyond ffboot/BSS/Slot B; the high
+end is the first active buffer).  A 36 MiB candidate for the ~35.1 MB
+nonzero-page staging is 0x05000000..0x07400000.
+
+L1 entries read for indices 0x50..0x74 (TTBR0 base 0x0011C000):
+  0x50 0x05016C12, 0x51 0x05116C12, 0x52 0x05216C12, 0x53 0x0009F401,
+  0x54..0x57 normal sections, 0x58 0x0009EC01, 0x59..0x5C normal sections,
+  0x5D 0x0009E001, 0x5E..0x66 normal sections, 0x67 0x0009E401,
+  0x68..0x6F normal sections, 0x70 0x0009E801,
+  0x71..0x74 normal sections (0x...16C16).
+Indices 0x50..0x70 are mapped; most are 1 MiB sections with low bits
+0x...16C12 (XN set, not executable), and indices 0x53/0x58/0x5D/0x67/0x70
+are L2 table descriptors (bases 0x0009F400/0x0009EC00/0x0009E000/
+0x0009E400/0x0009E800).  The L2 leaf entries have NOT been read yet.
+
+Conclusion: this is the best staging candidate found so far, but it is not
+yet proven safe.  The L2-mapped 1 MiB windows may have different memory
+attributes, and the resource table is not proof that kernel/DMA allocations
+never use this range.  No writes, allocator calls or MMU changes were made;
+the RAM reloader remains unimplemented.
+
+Server restored to official HOTSWAP.BIN, DISARMED.  No internal NOR/flash
+was modified.

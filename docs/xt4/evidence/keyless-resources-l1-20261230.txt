@@ -37,3 +37,13 @@ the RAM reloader remains unimplemented.
 
 Server restored to official HOTSWAP.BIN, DISARMED.  No internal NOR/flash
 was modified.
+
+
+L2 follow-up (same day): the first L2 diagnostic container made the camera stop
+polling after the container was served.  Offline disassembly found the cause:
+const uint32_t tables[5] was emitted in .rodata at 0x0453F198, outside the
+packed Slot B .text container, so the probe read an unmapped address.  This was
+a diagnostic payload packaging bug, not a flash/SD/firmware write failure.
+The fixed keyless_diag_l2.c uses explicit immediate table addresses and produces
+a .text-only payload.  The fixed container has not been executed yet; camera
+recovery and a fresh L2 hardware snapshot remain pending.

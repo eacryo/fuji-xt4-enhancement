@@ -205,3 +205,17 @@ Codex 进一步定位到原厂拍摄资源管理器（`0x0219A798` 连续块搜�
 中 256 项全部非零映射，属性分别为 0x431/0x5B3 等（0x9E800 另有 0x5B7/0x435）。
 这支持候选暂存区已映射，但仍需真机 L2 快照和内存所有权验证；详见
 `evidence/keyless-staging-emulator-20261230.txt`。硬件 L2 快照仍 pending。
+
+## L2 探针卡死根因与修复（2026-12-30）
+
+首次执行 `keyless_diag_l2.c` 时相机在收到容器后卡死。离线反汇编确认原因：
+`const uint32_t tables[5]` 被编译器放到了 `.rodata` 地址 `0x0453F198`，而容器只
+打包 `.text`（`0x0452F000` 起），Slot B 探针因此读取容器外的未映射地址，触发
+访存异常/任务挂起。这是诊断 payload 的打包错误，不是整包固件写入，也不是 SD/NOR
+损坏。
+
+已修复：`keyless_diag_l2.c` 改为对五个表地址发送 5 个显式立即地址调用，不再使用
+`.rodata` 常量数组；重新编译的 ELF 只有 `.text` 可执行内容（大小 0x1BC），新的
+`HOTSWAP.L2.FIXED.DIAG.BIN`（generation 0x4250000b，header CRC 0x7b523102，
+SHA-256 ce13d08d...0a7aac）尚未在相机上执行。相机需先按拔电池/无 SD 开机/Fn1+
+后拨轮流程恢复；之后 L2 真机快照仍待采集。

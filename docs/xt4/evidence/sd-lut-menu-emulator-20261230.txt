@@ -1,9 +1,9 @@
 X-T4 LUT on-camera menu prototype — emulator evidence (2026-12-30)
 =================================================================
 
-Image: /tmp/xt4-hs-image-menu/ffboot.bin
-  SHA-256 e14ae2a884c688b7503268b0b3eb321b1ff29c7e4442040e52c3faaaf58b9dff
-ffinit: 077717380b4b79e2ba35bc788963e629992628bcae0a44f4603bd6f1e8e1b827
+Image: /tmp/xt4-hs-image-menu-fix/ffboot.bin
+  SHA-256 73143783d9d035064fa29e291a6385ab6c02a0be1ca164c5f0dd2a7fc1081c4c
+ffinit: 84c012df9af7fea4ae6112db4dc3d551f996353aa33c3733d58f92a494d4b097
 
 Menu table: IMAGE QUALITY @ 0x01516FA0, extended from 23 to 26 rows.
 Rows added after FILM SIMULATION:

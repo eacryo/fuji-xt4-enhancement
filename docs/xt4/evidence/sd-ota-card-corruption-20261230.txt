@@ -1,0 +1,64 @@
+SD_OTA failure root cause and remediation (2026-12-30)
+======================================================
+
+Two SD_OTA attempts failed in the same stage:
+  - 12:31 (writing the Phase 2a pair)
+  - 14:15 (writing the menu-prototype pair)
+Server log in both cases:
+  SD_OTA ... sending ffboot 70504448 bytes + ffinit 43112 bytes; keep camera powered
+  [Errno 32] Broken pipe
+No final status word was received.  Both times the card had no ffboot.bin after
+recovery, while ffinit.bin still held the previous version.
+
+Controller code comparison:
+  The hotswap controller bytes at 0x0089C008 in the 09:12 successful build and
+  the 12:25 Phase 2a build are identical (0x2C88 bytes; SHA-256 of hotswap.elf
+  653236ba5aac...).  The source of native_hotswap.c did not change between the
+  successful 09:15 SD_OTA run and the failures.  Therefore the failure was not
+  caused by a controller source change in the Phase 2a/menu builds.
+
+Card filesystem check (after restoring the verified Phase 2a pair):
+  diskutil verifyVolume /Volumes/Untitled
+    Performing fsck_exfat -n -x /dev/rdisk6s1
+    ...
+    The bitmap needs to be repaired
+    The volume was found corrupt and needs to be repaired
+    File system check exit code is 203
+  diskutil repairVolume /Volumes/Untitled
+    Performing fsck_exfat -y -x /dev/rdisk6s1
+    The bitmap needs to be repaired
+    The volume was repaired successfully
+    File system check exit code is 0
+  diskutil verifyVolume /Volumes/Untitled
+    The volume appears to be OK
+    File system check exit code is 0
+
+The card's exFAT active bitmap corruption is the concrete cause identified for
+the failed large-file writes.  It is consistent with the observed deletion/
+truncation of ffboot.bin and the controller task not completing the write.
+After repair, the verified Phase 2a pair was restored and the final hardened
+menu-prototype image was copied with the card reader:
+  ffboot.bin 73143783d9d035064fa29e291a6385ab6c02a0be1ca164c5f0dd2a7fc1081c4c
+  ffinit.bin 84c012df9af7fea4ae6112db4dc3d551f996353aa33c3733d58f92a494d4b097
+  HOTSWAP.BIN b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+  LUT.CFG = OFF
+
+Hardening added to firmware/native_hotswap.c (not the cause of the incident,
+but a real gap in the SD_OTA path):
+  - D-Cache clean+invalidate of g_hs_chunk before and after every socket
+    receive in hs_sdota_write_file(), matching the proven hotswap-container
+    receive path.
+  - A finite ThreadX sleep every 256 4-KiB chunks while holding the card lock,
+    so other tasks can run during the multi-minute 70 MB write.
+Existing mode-1-first write with mode-2 fallback is retained; the missing
+atomic rename/backup property remains a future improvement.
+
+Offline regression after hardening:
+  tools/test_hotswap_sdota.py --hotswap-elf .../hotswap.elf
+    PASS (create/overwrite/partial-write/CRC/open/seek/write/close/probe-close)
+  tools/test_lut_menu_emulator.py --ffboot .../ffboot.bin --hotswap-elf ...
+    LUT menu emulator test OK (mode/folder/file)
+
+Not yet re-tested:
+  - remote SD_OTA on the repaired card with the hardened controller
+  - hardware cold boot of the menu prototype

@@ -1144,14 +1144,25 @@ static int hs_sdota_write_file(const char *path, uint32_t length,
     }
     uint32_t crc = 0xFFFFFFFFu;
     uint32_t remaining = length;
+    uint32_t chunks = 0u;
     int rc = 0;
     while (remaining > 0u) {
         uint32_t chunk = remaining > (uint32_t)sizeof(g_hs_chunk)
             ? (uint32_t)sizeof(g_hs_chunk) : remaining;
+        if (chunks != 0u && (chunks & 255u) == 0u) {
+            /* Give the other ThreadX tasks a chance to run during the
+             * multi-minute 70 MB write.  The card lock remains held. */
+            (void)XT4_SLEEP_MS(1u);
+        }
+        /* The KASAGO receive path and the stock FileX driver both touch this
+         * buffer through DMA-capable paths.  Keep it coherent just like the
+         * container-receive path above. */
+        hs_dcache_clean_inv(g_hs_chunk, sizeof(g_hs_chunk));
         if (!hs_sock_recv_all(fd, g_hs_chunk, chunk)) {
             rc = 3;
             break;
         }
+        hs_dcache_clean_inv(g_hs_chunk, sizeof(g_hs_chunk));
         uint32_t off = 0u;
         while (off < chunk) {
             int n = XT4_SYNC_WRITE(handle, chunk - off, g_hs_chunk + off);
@@ -1167,6 +1178,7 @@ static int hs_sdota_write_file(const char *path, uint32_t length,
         if (rc != 0) break;
         crc = hs_crc32_update(crc, g_hs_chunk, chunk);
         remaining -= chunk;
+        chunks++;
     }
     int closed = XT4_SYNC_CLOSE(handle, 0u, 0u);
     if (rc == 0 && closed != 0) rc = 8;

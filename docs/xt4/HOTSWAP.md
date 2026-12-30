@@ -344,6 +344,15 @@ python3 tools/build_xt4_image.py \
   `0xB9 a=0`。早期 mode 2 覆盖写曾在约 14 MiB 处返回 status=7（写失败），
   改为优先 mode 1 后成功；写失败会额外记录 `0xBA` 细节。写卡成功后重新冷启动
   加载新 base 的最终确认尚待完成；当前新布局镜像已真机冷启动运行过。
+  **2026-12-30 后续两次 SD_OTA 中断**：两次都在发送/写入 `ffboot.bin` 时
+  `Broken pipe`，卡上 `ffboot.bin` 丢失而旧 `FFINIT.BIN` 保留。对比确认控制器
+  代码与 09:15 成功构建逐字节相同；`diskutil verifyVolume` 报告 exFAT
+  active bitmap 损坏（退出码 203），`diskutil repairVolume` 修复后复查 OK。
+  这说明两次失败的直接原因是卡文件系统损坏，而不是 Phase 2a/菜单构建改了
+  SD_OTA 代码。已在 `native_hotswap.c` 增加 SD_OTA 接收缓冲的 D-Cache
+  clean/invalidate（与容器接收路径一致）以及每 256 个 4 KiB 分块一次的线程
+  让出；修复后的远程 SD_OTA 尚未再次真机验证。证据见
+  `evidence/sd-ota-card-corruption-20261230.txt`。
 - 相机端状态文件：每次成功提交在 `A:\` 新建 `HS000001.TXT`、`HS000002.TXT`…；
   每个文件三行字段合并为一行：`XTH1 OK slot=<0|1> segs=<hex> gen=<hex> crc=<hex>`；
   `segs` 是目标槽的段数（当前 Slot B 为 3，含探针段）。

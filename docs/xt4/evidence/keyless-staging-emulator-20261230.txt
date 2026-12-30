@@ -1,0 +1,33 @@
+X-T4 staging candidate L2 tables in the Fujimod application-start emulator
+=======================================================================
+
+Offline analysis (2026-12-30), no camera operation.
+
+The current package ffboot (210a3d7c...) was run through the Fujimod X-T4
+application-start emulator (Unicorn, 14 guest seconds, wall budget 420 s)
+with the stock NOR/handoff setup.  Dumps were taken at:
+  0x0009E000..0x0009F400 (tables 0x9E000, 0x9E400, 0x9E800, 0x9EC00)
+  0x0009F400..0x0009F800 (table 0x9F400)
+  0x0011C000..0x0011D000 (L1)
+Emulator output: /tmp/xt4-mmu-l2/ (run log /tmp/xt4-mmu-l2.log).
+
+L1 comparison:
+  The emulator's L1[0x50..0x74] values match the hardware XT4D snapshot
+  (DIAG-20261230-111319.txt) exactly for all 37 entries.
+
+L2 table contents (each table has 256 entries, 1024 bytes):
+  0x9F400 (virtual 0x05300000): 240 entries low-attr 0x431, 16 x 0x5B3
+  0x9EC00 (virtual 0x05800000): 240 x 0x431, 16 x 0x5B3
+  0x9E000 (virtual 0x05D00000): 240 x 0x431, 16 x 0x5B3
+  0x9E400 (virtual 0x06700000): 240 x 0x431, 16 x 0x5B3
+  0x9E800 (virtual 0x07000000): 144 x 0x431, 5 x 0x5B3, 11 x 0x5B7,
+                                    96 x 0x435
+  All 256 entries in every table are non-zero and have low two bits 1 or 3
+  (no obvious fault entries).  The mixed attributes need confirmation against
+  the actual ARM descriptor semantics and a real hardware L2 snapshot; the
+  emulator result is supporting evidence, not proof that the candidate range
+  is free of kernel/DMA use or safe to overwrite.
+
+The hardware L2 snapshot (keyless_diag_l2.c, count 1280) is still pending
+because the camera did not poll after the preceding server restart.  The
+staging candidate 0x05000000..0x07400000 remains unproven and was not written.

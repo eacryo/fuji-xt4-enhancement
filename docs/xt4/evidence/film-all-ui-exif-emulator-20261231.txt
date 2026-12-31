@@ -1,0 +1,290 @@
+X-T4 2.12 v23 胶片全入口 / 原厂资源 / MakerNote 验证证据
+日期：2026-12-31
+性质：FujiMod 模拟器 + Unicorn 指令级 / 静态镜像校验；未在真机验证。
+
+一、构建（v23）
+----------------
+默认 X-T4：
+  ffboot.bin  sha256=9176e832a25aca5c44f7b7e77d1d92eb068446a5b77e593322dcaa6f6e32a399
+  ffinit.bin  sha256=9a76df0abb70ca68c7f5ddc4ca2967407111ca42ac9870b4be32b8d26b91d247
+可选 X-M5 EXIF：
+  ffboot-xm5.bin sha256=712fb18400368d3bc2fc269980521a26c37bff99e6c386ce9c35f847832a45c6
+  ffinit-xm5.bin sha256=42d5dc538765b7963e982167a55503b3ee10c3ef7dbb65c629a191b624050f31
+  image[0xDA015C:0xDA0160] = b"X-M5"; default = b"X-T4"
+HOTSWAP.BIN sha256=b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+
+模块布局（llvm-readelf）：
+  .text.lutmenu       0xAB9  cap 0xB80
+  .text.lutmenu_task  0x748  cap 0xA60
+  .text.lutmenu_hooks 0x674  cap 0x7D0
+  .text               0x3F6B cap 0x3FF8（余 0x8D）
+  .bss                0x8188 cap 0x8200（余 0x78）
+
+build-report.json（默认与 X-M5 相同功能计数）：
+  film_resource_restore =
+    {"overlay_records_disabled":385,"gvff_pointers_restored":10,
+     "gvff_ranges_restored":10,"color_rule_bytes_restored":2}
+  entry_hooks=7（4 menu + film_virtual_branch + film_makernote_filmmode +
+              film_makernote_saturation）
+  symbol_patches=20（IQ 2 + 胶片表 18）
+  skipped_hooks=[]
+  applied hooks:
+    lut_menu_pred, lut_menu_get, lut_menu_gate, lut_menu_commit,
+    film_virtual_branch, film_makernote_filmmode, film_makernote_saturation
+
+二、静态校验
+------------
+verify_hotswap.py:
+  verify_hotswap: PASS
+verify_xt4_hooks.py:
+  verify_xt4_hooks [af3-log.elf]: 10 trampoline hooks, 16 direct BL hooks,
+    1 fixed patches, 27 optional hooks skipped
+  verify_xt4_hooks [af3-log.elf]: unicorn wrapper + relocated-tail test PASS (10)
+  verify_xt4_hooks [af3-log.elf]: PASS
+
+三、MakerNote 钩子指令级测试
+----------------------------
+工具：tools/test_film_metadata_hooks.py（Unicorn，执行已装入 ffboot 的钩子）
+输出：
+  FilmMode extension=1: r0=0x0000 OK
+  FilmMode extension=2: r0=0x0b00 OK
+  FilmMode extension=3: r0=0x0a00 OK
+  FilmMode extension=0 replay: r0=0x0000 OK
+  Saturation extension=1: r0=0x8000 OK
+  Saturation extension=2: r0=0x8000 OK
+  Saturation extension=3: r0=0x8000 OK
+  Saturation extension=0 replay: r0=0x0000 OK
+  MakerNote hook instruction tests OK
+说明：extension=0 行同时验证钩子重放原始编码函数（r0/LR/SP 与直接调用原函数一致）。
+未生成 RAF/JPEG 样本；未打开 Lightroom/Capture One；0x0000 为 CUSTOM 的彩色回退值。
+
+四、模拟器回归
+--------------
+同一时刻仅运行一个模拟器进程。测试脚本已扩展为检查：
+  - 18 个胶片表头 entries/props 指针（静态 IQ/My Menu、静态 Fn、视频 IQ/My Menu、
+    视频 Fn/视频优化控制、静态/视频 Q）在镜像中指向对应 BSS 副本；
+  - 五套 entries 的原厂顺序、Fn/视频各自的原厂子表指针、末尾 0x1E3/0x1E4/0x1E5
+    和 0x7FFFFFFE；
+  - 各套 props 的原厂前 N 行逐字节保留（still/movie 12 行、Fn 12 行、
+    movie Fn/optimized 12 行、Q still/movie 18 行）；
+  - 新增非 Q 行 w[0]=0、w[1]=w[2]=对应英文标签；Q 静态行 w[0]=0x833、
+    Q 视频行 w[0]=0xAE8、w[4]=0xFF00085E/85F/869 占位图标，
+    w[1]/w[2] 仍为标签，sentinel 全 0xFF。
+
+v22 完整五场景（先验证资源恢复与 MakerNote 代码，尚未加 Q 兼容属性）：
+  日志 /tmp/xt4-lut-menu-v22-all.log
+  证据目录 /tmp/xt4-lut-menu-v22-all/run-78007-1798675642658
+  结果：extra FILM SIMULATION slots emulator test OK
+        (CUSTOM LUT, REALA ACE, NOSTALGIC Neg., stock SEPIA)
+  五场景退出码 0：film_custom、film_ra、film_nn、stock_sepia、stock_mono。
+  其中 film_custom 的 18 个表头/五套数组/属性断言通过；所有场景 menu init
+  (dbg[0]=1, dbg[9]=9)，无 skipped hooks。
+
+v23 最终镜像（仅比 v22 增加 Q 行样式/图标字段）：
+  日志 /tmp/xt4-lut-menu-v23-all.log
+  证据目录 /tmp/xt4-lut-menu-v23-all/run-79109-1798676114230
+  结果：extra FILM SIMULATION slots emulator test OK
+        (CUSTOM LUT, REALA ACE, NOSTALGIC Neg., stock SEPIA)
+  五场景退出码 0：film_custom、film_ra、film_nn、stock_sepia、stock_mono。
+  film_custom 中新增的 18 个表头/五套 entries/props 断言通过（含 Q 行
+  w[0]/w[4] 占位图标和标签回退）；v23 五个场景均 menu init 完成且无失败。
+  X-M5 兼容镜像（仅改 EXIF 机型字符串及匹配的 ffinit CRC）：
+    film_custom 单独重跑退出码 0，LUT ready=1、views=[0,1]、
+    film_extension=1，目录 /tmp/xt4-lut-menu-v23-xm5/run-79421-1798676570192。
+    这证明该变体能启动并走相同扩展菜单，不证明商业 RAW 软件会识别。
+
+五、尚未由本次证据覆盖的事项
+----------------------------
+- 静态与视频共用同一个 g_film_extension：尚无两模式独立状态或请求级快照测试。
+- C1-C7 独立保存/调用、BKT、机内 RAW 转换未实现，未测试。
+- Q 菜单在模拟器中只能打开网格；后拨轮中心 CMD_PUSH 未被当前模拟器控制后端支持，
+  未完成 Q 列表逐项滚动/点击的 UI 级验证。Q 表头/数组/属性只做了运行时内存与
+  镜像字节验证；Q 新图标为占位、标签为英文硬编码。
+- Q 菜单控制探测记录：K_Q 可打开网格，RIGHT/DOWN 可移动；press
+  control=rear_command_dial 返回 "rear_command_dial has no declared GPIO contact,
+  ADC band, contact pattern or dial step"（CMD_PUSH 同样失败），8DIR_PUSH/EXE_M
+  不能打开并停留胶片列表。探测目录 /tmp/xt4-qmenu-film-probe-v23。
+- 未在真机或 Lightroom/Capture One/X RAW Studio 验证色彩、RAW 私有数据、视频、
+  35 种语言全量显示、长时间稳定性或 BSS 区域真机所有权。
+
+======================================================================
+六、v30 追加：独立静态/视频状态、BKT 六槽、RAW 选择与显影类别路由
+======================================================================
+构建（2026-12-31）：
+  ffboot.bin  sha256=ee843e20979250a859c3bac54dbce075a08160f4f14f7514f0054b627e871689
+  ffinit.bin  sha256=d7a04e0a0fdd561b10938a8c87d00edaee65771da62aba41c35d8bb6a20248ad
+  ffboot-xm5.bin sha256=5c4db5df4605e1549f1e4db3658a9e501f2b068156b6c9f59536cf557fbd150a
+  ffinit-xm5.bin sha256=41376e65e60a9565f10c5ce1ba056928e3c582fb2cab03e3baddd90ef1cf969a
+  HOTSWAP.BIN b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+  image[0xDA015C:0xDA0160] = b"X-T4"（X-M5 变体另构建）
+布局：
+  .text.lutmenu       0x0B7A / cap 0x0B80
+  .text.lutmenu_task  0x0A4C / cap 0x0A60
+  .text.lutmenu_hooks 0x07BC / cap 0x07D0（0x07D8 会与 logger guard 重叠）
+  .text               0x3FF3 / cap 0x3FF8
+  .bss                0x8A88 / cap 0x9000
+构建报告 applied：
+  entry_hooks=8（4 menu + virtual_branch + raw_commit + 2 MakerNote）
+  direct_bl_hooks=18（原 16 + raw_engine_first + raw_engine_second）
+  symbol_patches=28（原 20 + BKT 6 + RAW 2）
+  skipped_hooks=[]
+  film_resource_restore 仍为 385/10/10/2
+BSS 目标区间零值检查：
+  模拟器 8 秒启动 dump 0x044E8200:0x0E00（到 0x044E9000）全部 3584 字节为 0；
+  此前 0x044E7000..0x044E81FF 也已验证为 0。仍不是真机所有权证明。
+类别/元数据状态测试：
+  - 临时探针发现拍后静帧记录类型 ctx+0x48=0 会使旧的“字段为0即视频”
+    误判；最终使用记录类型字节 ctx+0x48 == 2 表示视频，拍后静帧 0 保持静态。
+  - MakerNote 钩子跟随 class producer 写入的 g_film_active_extension，不再直接
+    读帧上下文；test_film_metadata_hooks.py 对 still/movie/raw 三侧全部返回：
+    FilmMode CUSTOM=0000 RA=0B00 NN=0A00，Saturation=8000，STOCK 与原函数一致。
+  - test_film_bkt_hooks.py：
+      BKT1 RA commit -> state[0]=2，shared mode 保持 2；
+      BKT2 CUSTOM commit -> state[1]=1，shared mode 保持 2；
+      BKT1 stock SEPIA commit -> state[0]=0，其他槽/共享 mode 保持；
+      get BKT2 synthetic -> 1/out=0x1E3；pred 0x439 synthetic -> 1/out=0。
+  - test_film_raw_hooks.py：
+      0x020375D4 钩子对 0x1E3/1E4/1E5 分别写 raw extension 1/2/3，
+      通过原函数 item0 清 raw[0x20]/raw[0x09] 为合法彩色基础；
+      RAW stock MONO item13 清扩展并恢复 raw[0x20]=10 / raw[0x09]=0；
+      get group 0x677 返回对应 synthetic item；pred 接受 synthetic；
+      直接调用 class branch（depth=1）对 raw ext 1/2/3 写
+      (class,marker)=(5,0)/(10,2)/(10,1)，active extension 被记录，
+      shared mode 保持 2 不被 RAW 分支改写。
+  - 调试发现 `0x021A27C8` 也被视频录制路径复用：若仅凭 raw_engine_depth
+    就改写 class，会把视频 RA 的拍摄目标 view0 误当成 RAW/STOCK。最终只在
+    `raw_engine_depth != 0 && g_film_extension_raw != 0` 时走 RAW 扩展路由；
+    修复后 movie_ra 单独重跑通过（ext=0/2，两个 view 均匹配 donor RA 表）。
+  - verify_xt4_hooks.py 与 verify_hotswap.py PASS；raw_engine_first/second 作为
+    fixed direct BL 仅安装到固定控制器并用固定符号校验，不占 A/B dispatch。
+模拟器六场景：
+  日志 /tmp/xt4-lut-menu-v30-final.log
+  证据目录 /tmp/xt4-lut-menu-v30-final/run-87231-1798683040480
+  结果：extra FILM SIMULATION slots emulator test OK
+        (CUSTOM LUT, REALA ACE, NOSTALGIC Neg., stock SEPIA)
+  六场景退出码 0：film_custom、film_ra、film_nn、movie_ra、stock_sepia、
+  stock_mono。movie_ra 输出 film_extension=0 / film_extension_movie=2，两
+  view 均匹配 donor RA 表；其他场景相应状态分别为 1/0、2/0、3/0、0/0、0/0，
+  bkt/raw 状态均保持 0。静态自定义断言确认 Q/BKT/RAW 表头、条目和属性布局。
+  X-M5 最终变体（5c4db5df... / 41376e65...）film_custom 单独退出码 0，
+  LUT ready=1、views=[0,1]、film_extension=1；证据目录
+  /tmp/xt4-lut-menu-v30-xm5/run-87603-1798683568015。
+仍未完成：
+  - C1-C7 的扩展状态保存/调用（0x0111F394 源/目标 selector/bank 同步）尚未接入。
+  - BKT 仅完成六槽状态与菜单/get/pred/commit，尚未把三张包围帧的扩展身份接到
+    每帧显影请求；没有真机/混合 BKT 验证。
+  - RAW 已完成选择/get/commit/类别路由的指令级验证，但尚未在模拟器走完整 RAW
+    转换 UI/引擎并生成 RAF；RAW 扩展行属性仍用原厂名称/图标占位；
+    RAF 私有 C000+CC、DevelopPara 与第三方 RAW 输出识别尚未闭环。
+ - 全部代码段已接近物理上限（main 5 B、lutmenu 6 B、hooks 36 B、BSS 余约 0x578），
+    后续功能必须先重排/压缩代码段。
+
+======================================================================
+七、v31：独立 DISPLAY ONLY 监看模式与 IQ 三行联动
+======================================================================
+构建（2026-12-31）：
+  ffboot.bin sha256=ce031110f7a9c5f64d0805a3dc9ee31f996706704e20ef1888c438b55fb19169
+  ffinit.bin sha256=fb6e5b629dc491433a81adf6034c8708da1ea71263450aa8423c650eda44c68c
+  ffboot-xm5.bin sha256=4321d4af7f4c09c3d361ad30f6d3cc0d1b2259c903340a81417ac32164365a78
+  ffinit-xm5.bin sha256=c2661dcfca708b139cb72c56f2f39b59500610773ea786dcc105adb36ec1fbea
+布局：
+  .text.lutmenu       0x0A4E / 0x0B80
+  .text.lutmenu_task  0x0898 / 0x0A60
+  .text.lutmenu_hooks 0x0708 / 0x07D0
+  .text.film_extra    0x08BA / 0x0A00（固定空洞 0x894200..0x894C00）
+  .text               0x3FB8 / 0x3FF8
+  .bss                0x8F48 / 0x9000
+  entry_hooks=8, direct_bl_hooks=18, symbol_patches=30（新增电影 IQ entries/props 2 条），
+  skipped_hooks=[]
+实现：
+  - 静态 IQ、电影 IQ 各追加 CUSTOM 3D LUT(mode)/LUT FOLDER/LUT FILE 三行；
+    电影 IQ 表 0x14F3C70 重定向到 g_iq_movie_entries/props。
+  - mode 子表 group 0x7DC / tbl_id 0x4E3，选项 OFF / DISPLAY ONLY / STILLS+DISPLAY。
+  - FILM SIMULATION CUSTOM ⇄ IQ STILLS+DISPLAY 双向同步；IQ DISPLAY ONLY/OFF
+    清除当前静态/视频侧 CUSTOM 捕获身份；原厂胶片变更保留 DISPLAY ONLY。
+  - DISPLAY ONLY 不设置 g_film_extension，LUT 模块按既有路由只对 view1 /
+    is_liveview 启用；view0/F-Log 捕获路径与 MakerNote 身份不变。
+指令级测试：
+  test_film_display_only_hooks.py PASS：
+    IQ STILLS+DISPLAY -> still extension CUSTOM/mode2；
+    IQ DISPLAY ONLY -> extension STOCK/mode1；
+    stock SEPIA 后 display-only mode 保持1；
+    IQ OFF -> extension STOCK/mode0；
+    movie-side IQ STILLS+DISPLAY 独立设置 movie extension/mode，still 不变；
+    IQ mode get 返回当前 mode。
+  test_film_raw_hooks.py / test_film_bkt_hooks.py / test_film_metadata_hooks.py
+  / verify_xt4_hooks.py / verify_hotswap.py 全部 PASS。
+模拟器：
+  单独 display_only 与 movie_display_only 均已 PASS：
+    mode=1、ready=1、film_extension=0、film_extension_movie=0，
+    views matching custom table = [1]（只有监看 view1 使用自定义 LUT）。
+  mode_to_custom 单独 PASS：mode=2、film_extension=1、views=[0,1]。
+  最终完整九场景回归：
+    日志 /tmp/xt4-lut-menu-do-final.log
+    证据目录 /tmp/xt4-lut-menu-do-final/run-89804-1798686746416
+    结果：extra FILM SIMULATION slots emulator test OK
+          (CUSTOM LUT, REALA ACE, NOSTALGIC Neg., stock SEPIA)
+    九场景退出码 0：film_custom、film_ra、film_nn、movie_ra、display_only、
+    movie_display_only、mode_to_custom、stock_sepia、stock_mono。
+    display_only / movie_display_only 输出 mode=1、ready=1、ext=0/0、
+    views=[1]；mode_to_custom 输出 mode=2、ext=1/0、views=[0,1]。
+  X-M5 最终变体 display_only 单独 PASS：mode=1、ready=1、ext=0/0、views=[1]，
+  目录 /tmp/xt4-lut-menu-do-xm5/run-90506-1798687870790。
+边界：
+  - DISPLAY ONLY 的真实 F-Log/HLG 录制编码、HDMI clean output 与 F-Log 色彩空间
+    尚未真机验证；模拟器只验证了 still/movie IQ 菜单 mode1 和 view1-only 路由。
+  - C1-C7 保存/调用、BKT 逐帧显影、RAW 私有 C000/DevelopPara/完整 RAW 输出仍未完成。
+
+======================================================================
+八、v32：Codex 审查后的修复
+======================================================================
+构建（2026-12-31）：
+  ffboot.bin sha256=16908a3aff2d0a1b85fdddd9b511807525ed9e19cea1f0eb5b6670f0dabe8854
+  ffinit.bin sha256=8f01996194476d6502653181ee75176a343931fc03cf53ff81c10cc1b7b5d07e
+  ffboot-xm5.bin sha256=889aebac7a97eb1b0c2a95e9f218cc2d81a092885d0234e02932d72259ec379e
+  ffinit-xm5.bin sha256=3e4e65983a2a3ebca7ae162eb68962e01b187def9ee0821558944931a801738f
+布局：
+  .text.lutmenu 0x0A6E / 0x0B80
+  .text.lutmenu_task 0x0898 / 0x0A60
+  .text.lutmenu_hooks 0x07B0 / 0x07D0
+  .text.film_extra 0x0916 / 0x0A00
+  .text 0x3FBB / 0x3FF8
+  .bss 0x8F88 / 0x9000
+  entry_hooks=8, direct_bl_hooks=18, symbol_patches=30, skipped_hooks=[]
+已修复：
+  - P0 RAW 引擎包装器：改为 16 字节保存区（r4/r5/r6/lr）+24 字节六个栈参数区，
+    新增 Unicorn ABI 测试检查六个栈参数、r4-r6/r11、SP、返回值、depth 恢复。
+  - Hotswap：Slot A AF 上界收紧到 0x894200、eye flow 上界收紧到 0x8995A0；
+    AF linker/eye-model linker、Python 容器生成器、运行时 hs_range_ok 同步。
+  - 电影 IQ：真实行数改为 11（+sentinel）；电影三条新增行使用独立子表头，
+    parent 指向电影 IQ 0x14F3C70、root_tbl_id=0x5F。
+  - 静态/电影 mode 分为 0x7DC/0x7DD 两个子表 group + 独立 g_film_mode_still/movie；
+    原厂胶片提交从目标侧已保存 mode 继承 DISPLAY ONLY，不再从共享 ms->mode 串扰。
+  - DISPLAY ONLY/OFF 无条件清除当前侧任意 synthetic 捕获身份（CUSTOM/RA/NN），
+    避免 RA/NN donor marker 覆盖监看 LUT ID；RA/NN 选择则关闭 DISPLAY ONLY。
+  - class producer 栈帧从 8 改为 12 字节，使调用 gfx_film_sync_mode 时栈保持
+    8 字节对齐。
+  - LUT param/enable hook 改为即时读取共享 ms->mode（带 dcache clean/inv），
+    模式撤销不再等待后台 LUT 任务下一轮轮询。
+  - 测试补入静态/电影 IQ 副本顺序、mode_to_custom 不可达分支、RA/NN 清除和
+    RAW 包装器 ABI；固定 RAW BL 改为非 optional/fixed，在 standalone verifier
+    中明确跳过但 final builder 必须安装或报错。
+指令级测试：
+  test_film_display_only_hooks.py、test_film_raw_hooks.py、test_film_bkt_hooks.py、
+  test_film_metadata_hooks.py、verify_xt4_hooks.py、verify_hotswap.py 全部 PASS。
+模拟器：
+  日志 /tmp/xt4-lut-menu-do-fixed.log
+  证据目录 /tmp/xt4-lut-menu-do-fixed/run-97290-1798714326694
+  最终九场景退出码 0：film_custom、film_ra、film_nn、movie_ra、display_only、
+  movie_display_only、mode_to_custom、stock_sepia、stock_mono。
+  display_only / movie_display_only 输出 mode=1、ext=0/0、views=[1]；
+  mode_to_custom 输出 mode=2、ext=1/0、views=[0,1]；
+  新 IQ 副本顺序断言覆盖静态 23+3+sentinel 和电影 11+3+sentinel。
+  X-M5 修复后变体 display_only 独立回归 PASS：mode=1、ext=0/0、views=[1]，
+  证据目录 /tmp/xt4-lut-menu-do-xm5-fixed/run-98397-1798715101707。
+仍未闭环（Codex P1/P2 剩余项）：
+  - RAW engine depth/source 与电影复用无法完全区分，RAW STOCK 在普通拍摄有
+    RA/NN/CUSTOM 时仍可能回退到普通扩展；需请求来源绑定。
+  - MakerNote 两个编码函数仍读取最近全局 g_film_active_extension，缺少请求快照。
+  - F-Log/HLG 真实录制/HDMI 输出、文件级 RAF C000+CC、C1-C7、BKT 逐帧、
+    RAW 完整输出仍未完成。

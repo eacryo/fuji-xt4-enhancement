@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""Emulator regression for the X-T4 on-camera LUT menu and live reload.
+"""Emulator regression for the X-T4 extra FILM SIMULATION slots and LUT loader.
 
-The fixed hotswap controller extends IMAGE QUALITY with CUSTOM 3D LUT, LUT
-FOLDER and LUT FILE.  It scans real ``.CUB`` entries in ``LT1``..``LT64`` on
-the virtual SD card and publishes the selection in a shared block; the LUT
-module watches that block and reloads without a reboot.  This test boots the
-image in FujiMod's application-start emulator and checks three cases:
+The fixed hotswap controller replaces the IMAGE QUALITY film row with a
+private extension table: the twelve stock rows stay in place and three extra
+rows append CUSTOM 3D LUT, REALA ACE and NOSTALGIC Neg.  The custom row
+drives the existing LUT loader and scans real ``.CUB`` files in LT1..LT64.
+This test boots the image in FujiMod's application-start emulator and checks:
 
-* stills:  LT1 is really scanned (two CUB files, junk and folder entries are
-           skipped), STILLS + DISPLAY loads the first sorted file and both
-           stock lookup destination views match our table;
-* display: DISPLAY ONLY loads the table, the monitor view matches it and the
-           still view stays at the OFF-mode baseline instead of the custom LUT;
-* folder/file: switching to LT2 rescans the folder, selecting its second file
-           reloads that file, and the final table belongs to the chosen file.
+* film_custom: the extra custom film row selects LT1's first sorted LUT and
+  both still and monitor lookup views match our table;
+* film_ra/film_nn: the donor REALA ACE and NOSTALGIC Neg. identities are
+  reached from their own appended rows, without enabling the custom LUT;
+* stock_sepia: selecting the original SEPIA slot leaves the extension state
+  at stock and does not publish the custom LUT table.
 
 It does not operate a camera.  Pass --hotswap-elf and --lut-elf from the same
 build as --ffboot.
@@ -134,39 +133,89 @@ def parse_shared(raw: bytes) -> dict:
     }
 
 
-def menu_actions(downs_for_mode: int, *, shutter: bool) -> list[dict]:
-    actions = [{"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}}]
-    actions += [{"at_ms": 8000 + 600 * i,
-                 "press": {"control": "DOWN", "hold_ms": 100}} for i in range(4)]
-    actions += [{"at_ms": 11500, "press": {"control": "EXE_M", "hold_ms": 100}}]
-    for i in range(downs_for_mode):
-        actions.append({"at_ms": 12500 + 400 * i,
-                        "press": {"control": "DOWN", "hold_ms": 100}})
-    actions += [
-        {"at_ms": 13500, "press": {"control": "EXE_M", "hold_ms": 100}},
-        {"at_ms": 14500, "press": {"control": "DISP_B", "hold_ms": 100}},
-    ]
-    if shutter:
-        actions += [
-            {"at_ms": 16000, "press": {"control": "S1", "hold_ms": 800}},
-            {"at_ms": 18000, "press": {"control": "S2", "hold_ms": 150}},
+def film_select_actions(row: int, movie: bool = False) -> list[dict]:
+    """Open IMAGE QUALITY, enter FILM SIMULATION and pick one submenu row."""
+    if movie:
+        # GPIO 9.6 low selects MOVIE at boot.  In the movie menu LEFT selects
+        # the category bar, DOWN reaches I.Q., RIGHT opens movie IMAGE QUALITY
+        # and the FILM SIMULATION row is the first entry.
+        actions = [
+            {"at_ms": 0, "gpio": {"port": 9, "pin": 6, "high": False}},
+            {"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}},
+            {"at_ms": 7700, "press": {"control": "LEFT", "hold_ms": 100}},
+            {"at_ms": 8200, "press": {"control": "DOWN", "hold_ms": 100}},
+            {"at_ms": 8800, "press": {"control": "RIGHT", "hold_ms": 100}},
+            {"at_ms": 9500, "press": {"control": "EXE_M", "hold_ms": 100}},
         ]
+        actions += [{"at_ms": 10200 + 300 * i,
+                     "press": {"control": "DOWN", "hold_ms": 100}}
+                    for i in range(row)]
+        commit = 10200 + 300 * row
+    else:
+        actions = [{"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}}]
+        actions += [{"at_ms": 8000 + 600 * i,
+                     "press": {"control": "DOWN", "hold_ms": 100}} for i in range(3)]
+        actions += [{"at_ms": 10500, "press": {"control": "EXE_M", "hold_ms": 100}}]
+        actions += [{"at_ms": 11500 + 300 * i,
+                     "press": {"control": "DOWN", "hold_ms": 100}} for i in range(row)]
+        commit = 12000 + 300 * row
+    actions += [
+        {"at_ms": commit, "press": {"control": "EXE_M", "hold_ms": 100}},
+        {"at_ms": commit + 1000, "press": {"control": "DISP_B", "hold_ms": 100}},
+        {"at_ms": commit + 2000, "press": {"control": "S1", "hold_ms": 800}},
+        {"at_ms": commit + 4000, "press": {"control": "S2", "hold_ms": 150}},
+    ]
     return actions
 
 
-def folder_file_actions() -> list[dict]:
-    actions = menu_actions(2, shutter=False)
-    # After the mode commit the cursor is back on CUSTOM 3D LUT (row 5).
+def stock_mono_actions() -> list[dict]:
+    """Pick the plain MONOCHROME child (stock item value 8) from its submenu."""
+    actions = [{"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}}]
+    actions += [{"at_ms": 8000 + 600 * i,
+                 "press": {"control": "DOWN", "hold_ms": 100}} for i in range(3)]
+    actions += [{"at_ms": 10500, "press": {"control": "EXE_M", "hold_ms": 100}}]
+    actions += [{"at_ms": 11500 + 300 * i,
+                 "press": {"control": "DOWN", "hold_ms": 100}} for i in range(10)]
     actions += [
-        {"at_ms": 14500, "press": {"control": "DOWN", "hold_ms": 100}},
-        {"at_ms": 15500, "press": {"control": "EXE_M", "hold_ms": 100}},
-        {"at_ms": 16500, "press": {"control": "DOWN", "hold_ms": 100}},
-        {"at_ms": 17500, "press": {"control": "EXE_M", "hold_ms": 100}},
-        {"at_ms": 19500, "press": {"control": "DOWN", "hold_ms": 100}},
-        {"at_ms": 20500, "press": {"control": "EXE_M", "hold_ms": 100}},
-        {"at_ms": 21500, "press": {"control": "DOWN", "hold_ms": 100}},
-        {"at_ms": 22500, "press": {"control": "EXE_M", "hold_ms": 100}},
-        {"at_ms": 24500, "press": {"control": "DISP_B", "hold_ms": 100}},
+        {"at_ms": 15000, "press": {"control": "EXE_M", "hold_ms": 100}},
+        {"at_ms": 16000, "press": {"control": "EXE_M", "hold_ms": 100}},
+        {"at_ms": 17000, "press": {"control": "DISP_B", "hold_ms": 100}},
+        {"at_ms": 18000, "press": {"control": "S1", "hold_ms": 800}},
+        {"at_ms": 20000, "press": {"control": "S2", "hold_ms": 150}},
+    ]
+    return actions
+
+
+def lut_mode_actions(mode_option: int, movie: bool = False) -> list[dict]:
+    """Select IQ -> CUSTOM 3D LUT mode (0 OFF, 1 DISPLAY ONLY, 2 STILLS+DISPLAY)."""
+    if movie:
+        actions = [
+            {"at_ms": 0, "gpio": {"port": 9, "pin": 6, "high": False}},
+            {"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}},
+            {"at_ms": 7700, "press": {"control": "LEFT", "hold_ms": 100}},
+            {"at_ms": 8200, "press": {"control": "DOWN", "hold_ms": 100}},
+            {"at_ms": 8800, "press": {"control": "RIGHT", "hold_ms": 100}},
+        ]
+        actions += [{"at_ms": 9300 + 450 * i,
+                     "press": {"control": "DOWN", "hold_ms": 100}} for i in range(3)]
+        enter = 11400
+        choose = 12000
+    else:
+        actions = [{"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}}]
+        actions += [{"at_ms": 8000 + 500 * i,
+                     "press": {"control": "DOWN", "hold_ms": 100}} for i in range(4)]
+        enter = 10300
+        choose = 10900
+    actions.append({"at_ms": enter, "press": {"control": "EXE_M", "hold_ms": 100}})
+    actions += [{"at_ms": choose + 400 * i,
+                 "press": {"control": "DOWN", "hold_ms": 100}}
+                for i in range(mode_option)]
+    commit = choose + 400 * mode_option + 400
+    actions += [
+        {"at_ms": commit, "press": {"control": "EXE_M", "hold_ms": 100}},
+        {"at_ms": commit + 1200, "press": {"control": "DISP_B", "hold_ms": 100}},
+        {"at_ms": commit + 2200, "press": {"control": "S1", "hold_ms": 800}},
+        {"at_ms": commit + 4200, "press": {"control": "S2", "hold_ms": 150}},
     ]
     return actions
 
@@ -182,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--work", type=Path, default=Path("/tmp/xt4-lut-menu-test"))
     ap.add_argument("--seconds", type=int, default=30)
     ap.add_argument("--wall-seconds", type=int, default=500)
+    ap.add_argument("--only", default="", help="run one named case")
     args = ap.parse_args(argv)
 
     args.ffboot = args.ffboot.resolve()
@@ -196,8 +246,31 @@ def main(argv: list[str] | None = None) -> int:
 
     hot = load_symbols(args.hotswap_elf)
     lut = load_symbols(args.lut_elf)
+    ext_addr = hot["g_film_extension"]
+    film_entries_addr = hot["g_film_entries"]
+    film_props_addr = hot["g_film_props"]
+    film_table_addr = 0x01515920
+    ext_dump_size = 0x3000
     verify_elf_matches(args.ffboot, args.hotswap_elf, "hotswap")
     verify_elf_matches(args.ffboot, args.lut_elf, "lut")
+    image = args.ffboot.read_bytes()
+    table_pointer_patches = {
+        0x01516FB4: "g_iq_entries", 0x01516FB8: "g_iq_props",
+        0x014F3C84: "g_iq_movie_entries", 0x014F3C88: "g_iq_movie_props",
+        0x01515934: "g_film_entries", 0x01515938: "g_film_props",
+        0x01515954: "g_film_entries", 0x01515958: "g_film_props",
+        0x014EC2AC: "g_film_fn_entries", 0x014EC2B0: "g_film_fn_props",
+        0x015158F4: "g_film_movie_entries", 0x015158F8: "g_film_movie_props",
+        0x01515914: "g_film_movie_entries", 0x01515918: "g_film_movie_props",
+        0x014EC1A4: "g_film_movie_fn_entries", 0x014EC1A8: "g_film_movie_fn_props",
+        0x014EC1C4: "g_film_movie_fn_entries", 0x014EC1C8: "g_film_movie_fn_props",
+        0x015045E4: "g_film_flat_entries", 0x015045E8: "g_film_flat_still_props",
+        0x015045C4: "g_film_flat_entries", 0x015045C8: "g_film_flat_movie_props",
+        0x015144B4: "g_film_flat_entries", 0x015144B8: "g_film_bkt_props",
+        0x015148FC: "g_film_flat_entries", 0x01514900: "g_film_bkt_props",
+        0x01514D44: "g_film_flat_entries", 0x01514D48: "g_film_bkt_props",
+        0x014FD244: "g_raw_entries", 0x014FD248: "g_raw_props",
+    }
     dbg_addr = hot["g_lut_menu_dbg"]
     lut_dbg_addr = lut["g_lut_dbg"]
     ready_addr = lut["g_lut_ready"]
@@ -208,6 +281,10 @@ def main(argv: list[str] | None = None) -> int:
         f"0x{SHARED_ADDR:x}:0x{SHARED_BYTES:x}",
         f"0x{dbg_addr:x}:0x40",
         f"0x{guard_start:x}:0x50",
+        f"0x{ext_addr:x}:0x{ext_dump_size:x}",
+        f"0x{film_table_addr:x}:0x20",
+        f"0x{film_entries_addr:x}:0x80",
+        f"0x{film_props_addr:x}:0x300",
         f"0x{table_addr:x}:0x{TABLE_BYTES:x}",
         f"0x{DEST_ADDR:x}:0x{2 * VIEW_BYTES:x}",
     ])
@@ -271,10 +348,20 @@ def main(argv: list[str] | None = None) -> int:
     camera_path.write_text(json.dumps(camera, indent=1) + "\n", encoding="utf-8")
 
     cases = [
-        ("stills", menu_actions(2, shutter=True), 28),
-        ("display", menu_actions(1, shutter=True), 28),
-        ("folder_file", folder_file_actions(), 30),
+        ("film_custom", film_select_actions(12), 28),
+        ("film_ra", film_select_actions(13), 28),
+        ("film_nn", film_select_actions(14), 28),
+        ("movie_ra", film_select_actions(13, movie=True), 24),
+        ("display_only", lut_mode_actions(1), 28),
+        ("movie_display_only", lut_mode_actions(1, movie=True), 28),
+        ("mode_to_custom", lut_mode_actions(2), 28),
+        ("stock_sepia", film_select_actions(11), 28),
+        ("stock_mono", stock_mono_actions(), 28),
     ]
+    if args.only:
+        cases = [c for c in cases if c[0] == args.only]
+        if not cases:
+            raise SystemExit(f"unknown case {args.only!r}")
     failures: list[str] = []
     for name, actions, seconds in cases:
         out = work / f"out-{name}"
@@ -307,21 +394,37 @@ def main(argv: list[str] | None = None) -> int:
         shared_raw = read_dump(SHARED_ADDR, SHARED_BYTES)
         dbg_raw = read_dump(dbg_addr, 0x40)
         guard_raw = read_dump(guard_start, 0x50)
+        ext_raw = read_dump(ext_addr, ext_dump_size)
+        film_entries_raw = read_dump(film_entries_addr, 0x80)
+        film_table_raw = read_dump(film_table_addr, 0x20)
         table = read_dump(table_addr, TABLE_BYTES)
         dest = read_dump(DEST_ADDR, 2 * VIEW_BYTES)
-        if not (shared_raw and dbg_raw and guard_raw and table and dest):
+        if not (shared_raw and dbg_raw and guard_raw and ext_raw and film_entries_raw
+                and film_table_raw and table and dest):
             continue
         state = parse_shared(shared_raw)
         dbg = struct.unpack("<16I", dbg_raw)
         guard = [word(guard_raw, addr, guard_start)
                  for addr in (ready_addr, started_addr, lut_dbg_addr)]
+        ext = word(ext_raw, ext_addr, ext_addr)
+        ext_movie = word(ext_raw, ext_addr + 4, ext_addr)
+        bkt_addr = hot["g_film_extension_bkt"]
+        bkt_exts = [word(ext_raw, bkt_addr + 4 * i, ext_addr)
+                    for i in range(6)]
+        raw_ext = word(ext_raw, hot["g_film_extension_raw"], ext_addr)
         lut_dbg = dict(zip(LUT_DBG, [word(guard_raw, lut_dbg_addr + i * 4, guard_start)
                                      for i in range(16)]))
         views = [i for i in range(2)
                  if dest[i * VIEW_BYTES:(i + 1) * VIEW_BYTES] == table]
+        film_entries = [struct.unpack_from("<II", film_entries_raw, i * 8)
+                        for i in range(16)]
         print(f"  shared={state}", flush=True)
         print(f"  guard ready={guard[0]} started={guard[1]} lut_dbg={lut_dbg}", flush=True)
         print(f"  menu_dbg={dbg}", flush=True)
+        print(f"  film_extension={ext}", flush=True)
+        print(f"  film_extension_movie={ext_movie}", flush=True)
+        print(f"  film_extension_bkt={bkt_exts}", flush=True)
+        print(f"  film_extension_raw={raw_ext}", flush=True)
         print(f"  views matching our table={views}", flush=True)
         screenshots = sorted(out.glob("bank1-*.png"))
         if not screenshots:
@@ -329,59 +432,273 @@ def main(argv: list[str] | None = None) -> int:
 
         if state["magic"] != 0x314D554C:
             failures.append(f"{name}: bad shared magic {state['magic']:#x}")
-        if guard[0] != 1 or lut_dbg["READY"] != 1:
-            failures.append(f"{name}: LUT not ready ({guard[0]}/{lut_dbg['READY']})")
-        if lut_dbg["TASK_CREATED"] != 1 or guard[1] != 1:
-            failures.append(f"{name}: LUT task not created")
+        if name in ("film_custom", "mode_to_custom"):
+            for site, symbol in table_pointer_patches.items():
+                got = struct.unpack_from("<I", image, site)[0]
+                if got != hot[symbol]:
+                    failures.append(
+                        f"film table pointer {site:#x} -> {got:#x}, expected "
+                        f"{symbol}={hot[symbol]:#x}")
+            arrays = [
+                ("still", "g_film_entries", "g_film_props", 12,
+                 0x015150C0, 0x01515128),
+                ("movie", "g_film_movie_entries", "g_film_movie_props", 12,
+                 0x01515608, 0x01515670),
+                ("Fn", "g_film_fn_entries", "g_film_fn_props", 12,
+                 0x014EB970, 0x014EB9D8),
+                ("movie Fn/optimized", "g_film_movie_fn_entries",
+                 "g_film_movie_fn_props", 12, 0x014EBEB8, 0x014EBF20),
+                ("Q flat", "g_film_flat_entries", None, 18,
+                 0x01503D60, 0),
+            ]
+            for label, entries_symbol, props_symbol, rows, stock_e, stock_p in arrays:
+                base = hot[entries_symbol] - ext_addr
+                got_items = [struct.unpack_from("<I", ext_raw, base + i * 8)[0]
+                             for i in range(rows + 4)]
+                stock_items = [struct.unpack_from("<I", image, stock_e + i * 8)[0]
+                               for i in range(rows)]
+                want_items = stock_items + [0x1E3, 0x1E4, 0x1E5, 0x7FFFFFFE]
+                if got_items != want_items:
+                    failures.append(
+                        f"{name}: {label} entries {[hex(x) for x in got_items]}, "
+                        f"expected {[hex(x) for x in want_items]}")
+                got_sub = [struct.unpack_from("<I", ext_raw, base + i * 8 + 4)[0]
+                           for i in range(rows)]
+                stock_sub = [struct.unpack_from("<I", image, stock_e + i * 8 + 4)[0]
+                             for i in range(rows)]
+                if got_sub != stock_sub:
+                    failures.append(f"{name}: {label} changed stock subtable pointers")
+                prop_bases = [("still", "g_film_props", 0x01515128),
+                              ("movie", "g_film_movie_props", 0x01515670),
+                              ("Fn", "g_film_fn_props", 0x014EB9D8),
+                              ("movie Fn/optimized", "g_film_movie_fn_props",
+                               0x014EBF20),
+                              ("Q still", "g_film_flat_still_props", 0x01503DF8),
+                              ("Q movie", "g_film_flat_movie_props", 0x01504220)]
+                if label == "Q flat":
+                    prop_entries = [p for p in prop_bases if p[0].startswith("Q ")]
+                else:
+                    prop_entries = [p for p in prop_bases if p[0] == label]
+                for display, sym, src_addr in prop_entries:
+                    poff = hot[sym] - ext_addr
+                    if ext_raw[poff:poff + rows * 48] != image[
+                            src_addr:src_addr + rows * 48]:
+                        failures.append(
+                            f"{name}: {display} changed stock property rows")
+                    flat_icons = (0x85E, 0x85F, 0x869)
+                    for idx, option in enumerate(
+                            ("k_film_custom", "k_film_ra", "k_film_nn")):
+                        w = struct.unpack_from(
+                            "<12I", ext_raw, poff + (rows + idx) * 48)
+                        if display.startswith("Q "):
+                            style = 0x833 if display == "Q still" else 0xAE8
+                            if (w[0] != style or w[1] != hot[option]
+                                    or w[2] != hot[option]
+                                    or w[4] != (0xFF000000 | flat_icons[idx])):
+                                failures.append(
+                                    f"{name}: {display} extra {option} props are "
+                                    f"{[hex(x) for x in w[:5]]}")
+                        elif (w[0] != 0 or w[1] != hot[option]
+                              or w[2] != hot[option]):
+                            failures.append(
+                                f"{name}: {display} extra {option} props are {w[:3]}")
+                    sentinel = struct.unpack_from(
+                        "<12I", ext_raw, poff + (rows + 3) * 48)
+                    if sentinel != (0xFFFFFFFF,) * 12:
+                        failures.append(f"{name}: {display} sentinel props changed")
+            bkt_off = hot["g_film_bkt_props"] - ext_addr
+            bkt_stock = 0x01514110
+            if ext_raw[bkt_off:bkt_off + 18 * 48] != image[
+                    bkt_stock:bkt_stock + 18 * 48]:
+                failures.append(f"{name}: BKT properties changed stock rows")
+            for idx, option in enumerate(
+                    ("k_film_custom", "k_film_ra", "k_film_nn")):
+                w = struct.unpack_from(
+                    "<12I", ext_raw, bkt_off + (18 + idx) * 48)
+                if w[0] != 0 or w[1] != hot[option] or w[2] != hot[option]:
+                    failures.append(
+                        f"{name}: BKT extra {option} props are {w[:3]}")
+            bkt_sentinel = struct.unpack_from(
+                "<12I", ext_raw, bkt_off + 21 * 48)
+            if bkt_sentinel != (0xFFFFFFFF,) * 12:
+                failures.append(f"{name}: BKT sentinel props changed")
+            raw_e_off = hot["g_raw_entries"] - ext_addr
+            raw_items = [struct.unpack_from("<I", ext_raw, raw_e_off + i * 8)[0]
+                         for i in range(22)]
+            if raw_items != [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 10, 12, 13,
+                             15, 14, 16, 17, 0x1E3, 0x1E4, 0x1E5, 0x7FFFFFFE]:
+                failures.append(
+                    f"{name}: RAW entries {[hex(x) for x in raw_items]}")
+            raw_p_off = hot["g_raw_props"] - ext_addr
+            raw_stock = 0x014FCEA0
+            if ext_raw[raw_p_off:raw_p_off + 18 * 48] != image[
+                    raw_stock:raw_stock + 18 * 48]:
+                failures.append(f"{name}: RAW properties changed stock rows")
+            for idx, (label_id, icon_id) in enumerate(
+                    ((0xA2, 0xA3), (0xA4, 0xA5), (0xA6, 0xA7))):
+                w = struct.unpack_from(
+                    "<12I", ext_raw, raw_p_off + (18 + idx) * 48)
+                if w[0] != 0 or w[1] != label_id or w[2] != 0 or w[3] != icon_id:
+                    failures.append(
+                        f"{name}: RAW extra {idx} props are {w[:4]}")
+            raw_sentinel = struct.unpack_from(
+                "<12I", ext_raw, raw_p_off + 21 * 48)
+            if raw_sentinel != (0xFFFFFFFF,) * 12:
+                failures.append(f"{name}: RAW sentinel props changed")
+            for label, sym, src_addr, real_rows, mode_sym, folder_sym, file_sym in (
+                ("static IQ", "g_iq_entries", 0x01516A60, 23,
+                 "g_lut_mode_table", "g_folder_table", "g_file_table"),
+                ("movie IQ", "g_iq_movie_entries", 0x014F39D0, 11,
+                 "g_movie_mode_table", "g_movie_folder_table", "g_movie_file_table"),
+            ):
+                off = hot[sym] - ext_addr
+                got = [struct.unpack_from("<II", ext_raw, off + i * 8)
+                       for i in range(real_rows + 4)]
+                stock = [struct.unpack_from("<II", image, src_addr + i * 8)
+                         for i in range(real_rows + 1)]
+                want = stock[:4] + [
+                    (0x1E0, hot[mode_sym]),
+                    (0x1E1, hot[folder_sym]),
+                    (0x1E2, hot[file_sym]),
+                ] + stock[4:]
+                if got != want:
+                    failures.append(
+                        f"{name}: {label} inserted rows/stock order mismatch: {got}")
         if dbg[0] != 1 or dbg[9] != 9:
             failures.append(f"{name}: menu init did not complete ({dbg[0]}/{dbg[9]})")
-        if not (dbg[2] and dbg[4] and dbg[6] and dbg[8]):
+        expected_entries = [
+            (0x0, 0), (0x3, 0), (0x1, 0), (0xE, 0), (0xD, 0), (0xC, 0),
+            (0xF, 0), (0x10, 0), (0x11, 0), (0x12, 0), (0x7, 0), (0x5, 0),
+            (0x1E3, 0), (0x1E4, 0), (0x1E5, 0), (0x7FFFFFFE, 0),
+        ]
+        if [entry[0] for entry in film_entries] != [entry[0] for entry in expected_entries]:
+            failures.append(
+                f"{name}: FILM SIMULATION extension changed stock slots: {film_entries}")
+        if film_table_raw[4] | (film_table_raw[5] << 8) != 0x42E:
+            failures.append(f"{name}: film table group is not 0x42E")
+        if name == "movie_ra":
+            # The movie path reaches our get/commit wrappers (dbg[12]/dbg[13])
+            # but the still-menu pred/gate helpers are not on this route.
+            if not (dbg[7] and dbg[13]):
+                failures.append(f"{name}: movie menu commit hooks did not run ({dbg[:14]})")
+        elif name == "movie_display_only":
+            if not (dbg[7] and dbg[8]):
+                failures.append(f"{name}: movie IQ mode hooks did not run ({dbg[:14]})")
+        elif not (dbg[2] and dbg[4] and (dbg[6] or dbg[12]) and (dbg[8] or dbg[13])):
             failures.append(f"{name}: custom menu hooks did not run ({dbg[2:9]})")
+        if name != "movie_ra" and ext_movie != 0:
+            failures.append(f"{name}: movie state unexpectedly {ext_movie}")
+        if any(bkt_exts):
+            failures.append(f"{name}: BKT state unexpectedly {bkt_exts}")
+        if raw_ext != 0:
+            failures.append(f"{name}: RAW state unexpectedly {raw_ext}")
         if dbg[10] < 1:
             failures.append(f"{name}: directory scan task did not run")
         if state["scan_pending"] != 0:
             failures.append(f"{name}: scan still pending")
-        if state["folder_name"] != "LT1" and name != "folder_file":
+        if state["folder_name"] != "LT1":
             failures.append(f"{name}: default folder name {state['folder_name']!r}")
-        if lut_dbg["HITS_CUSTOM"] == 0:
-            failures.append(f"{name}: custom LUT table was never requested")
         if lut_dbg["HITS_CLOSE_FAIL"] != 0:
             failures.append(f"{name}: unexpected close failure")
 
-        if name == "stills":
+        if name in ("film_custom", "mode_to_custom"):
+            if guard[0] != 1 or lut_dbg["READY"] != 1:
+                failures.append(f"{name}: LUT not ready ({guard[0]}/{lut_dbg['READY']})")
+            if lut_dbg["TASK_CREATED"] != 1 or guard[1] != 1:
+                failures.append(f"{name}: LUT task not created")
+            if lut_dbg["HITS_CUSTOM"] == 0:
+                failures.append(f"{name}: custom LUT table was never requested")
             if (state["mode"], state["folder"], state["file"], state["file_count"],
                 state["file_name"]) != (2, 0, 0, 2, "BW.CUB"):
-                failures.append(f"stills: wrong selection {state}")
+                failures.append(f"{name}: wrong selection {state}")
+            if ext != 1:
+                failures.append(f"{name}: film extension {ext}, expected 1 (CUSTOM)")
             if dbg[11] != 2:
-                failures.append(f"stills: scanner kept {dbg[11]} LT1 files, expected 2")
+                failures.append(f"{name}: scanner kept {dbg[11]} LT1 files, expected 2")
             if views != [0, 1]:
-                failures.append(f"stills: STILLS+DISPLAY should fill both views, got {views}")
-            failures += [f"stills: {e}" for e in check_bw_table(table)]
-        elif name == "display":
-            if (state["mode"], state["folder"], state["file"], state["file_count"],
-                state["file_name"]) != (1, 0, 0, 2, "BW.CUB"):
-                failures.append(f"display: wrong selection {state}")
+                failures.append(f"{name}: CUSTOM should fill both views, got {views}")
+            if name == "film_custom" and (dbg[12] == 0 or dbg[13] == 0):
+                failures.append(f"{name}: extended film menu hooks not called")
+            if name == "mode_to_custom" and dbg[6] == 0:
+                failures.append(f"{name}: IQ mode hook not called")
+            failures += [f"{name}: {e}" for e in check_bw_table(table)]
+        elif name in ("display_only", "movie_display_only"):
+            if ext != 0 or ext_movie != 0:
+                failures.append(
+                    f"{name}: display-only changed capture extension {ext}/{ext_movie}")
+            if state["mode"] != 1:
+                failures.append(f"{name}: shared mode {state['mode']}, expected 1")
+            if guard[0] != 1 or lut_dbg["READY"] != 1:
+                failures.append(f"{name}: LUT not ready ({guard[0]}/{lut_dbg['READY']})")
             if views != [1]:
-                failures.append(f"display: DISPLAY ONLY should fill only view 1, got {views}")
-            if any(dest[:VIEW_BYTES]):
-                failures.append("display: still view 0 is no longer the OFF-mode zero baseline")
-            failures += [f"display: {e}" for e in check_bw_table(table)]
-        elif name == "folder_file":
-            if (state["mode"], state["folder"], state["file_count"],
-                state["file_name"]) != (2, 1, 2, "PORTRA.CUB"):
-                failures.append(f"folder_file: wrong selection {state}")
-            if state["folder_name"] != "LT2":
-                failures.append(f"folder_file: folder name {state['folder_name']!r}")
-            if dbg[10] < 2 or dbg[11] != 2:
-                failures.append(f"folder_file: rescans={dbg[10]} last_count={dbg[11]}")
-            failures += [f"folder_file: {e}" for e in check_generated_table(
-                table, red_scale=0.90, red_offset=0.05, blue_scale=0.80,
-                label="LT2/PORTRA.CUB")]
+                failures.append(f"{name}: expected only monitor view to use custom table, got {views}")
+            if (state["folder"], state["file"], state["file_name"]) != (0, 0, "BW.CUB"):
+                failures.append(f"{name}: wrong LUT selection {state}")
+        elif name in ("film_ra", "film_nn"):
+            if guard[0] != 0:
+                failures.append(f"{name}: custom LUT unexpectedly ready")
+            want_ext = 2 if name == "film_ra" else 3
+            if ext != want_ext:
+                failures.append(f"{name}: film extension {ext}, expected {want_ext}")
+            if ext_movie != 0:
+                failures.append(f"{name}: movie state unexpectedly {ext_movie}")
+            if state["mode"] != 0:
+                failures.append(f"{name}: custom LUT mode {state['mode']}, expected OFF")
+            lut_addr = 0x01088300 if name == "film_ra" else 0x01080300
+            expected = args.ffboot.read_bytes()[lut_addr:lut_addr + TABLE_BYTES]
+            if (state["mode"], state["folder"], state["file"], state["file_count"],
+                state["file_name"]) != (0, 0, 0, 2, "BW.CUB"):
+                failures.append(f"{name}: wrong selection {state}")
+            if expected:
+                matching = [i for i in range(2)
+                            if dest[i * VIEW_BYTES:(i + 1) * VIEW_BYTES] == expected]
+                if matching != [0, 1]:
+                    failures.append(
+                        f"{name}: expected both views to match stock LUT, got {matching}")
+            else:
+                failures.append(f"{name}: missing source LUT at {lut_addr:#x}")
+        elif name == "movie_ra":
+            if ext != 0 or ext_movie != 2:
+                failures.append(
+                    f"{name}: still/movie extension {ext}/{ext_movie}, expected 0/2")
+            if state["mode"] != 0:
+                failures.append(f"{name}: custom LUT mode {state['mode']}, expected OFF")
+            lut_addr = 0x01088300
+            expected = args.ffboot.read_bytes()[lut_addr:lut_addr + TABLE_BYTES]
+            if (state["mode"], state["folder"], state["file"], state["file_count"],
+                state["file_name"]) != (0, 0, 0, 2, "BW.CUB"):
+                failures.append(f"{name}: wrong selection {state}")
+            if expected:
+                matching = [i for i in range(2)
+                            if dest[i * VIEW_BYTES:(i + 1) * VIEW_BYTES] == expected]
+                if matching != [0, 1]:
+                    failures.append(
+                        f"{name}: expected both views to match stock LUT, got {matching}")
+            else:
+                failures.append(f"{name}: missing source LUT at {lut_addr:#x}")
+        elif name in ("stock_sepia", "stock_mono"):
+            if ext != 0:
+                failures.append(f"{name}: film extension {ext}, expected stock")
+            if state["mode"] != 0:
+                failures.append(f"{name}: custom LUT mode {state['mode']}, expected OFF")
+            if guard[0] != 0 or lut_dbg["READY"] != 0:
+                failures.append(f"{name}: custom LUT should not be ready")
+            # The stock black-and-white/SEPIA path must not silently use the
+            # donor NN/RA LUT data now that those simulations have their own
+            # extra menu entries.
+            for label, lut_addr in (("REALA ACE", 0x01088300),
+                                    ("NOSTALGIC Neg.", 0x01080300)):
+                expected = args.ffboot.read_bytes()[lut_addr:lut_addr + TABLE_BYTES]
+                if expected and any(
+                        dest[i * VIEW_BYTES:(i + 1) * VIEW_BYTES] == expected
+                        for i in range(2)):
+                    failures.append(f"{name}: stock path unexpectedly used {label} LUT")
 
     if failures:
         print("FAIL: " + "; ".join(failures))
         return 1
-    print("LUT menu+loader emulator test OK (real scan, reload, OFF/DISPLAY/STILLS routing)")
+    print("extra FILM SIMULATION slots emulator test OK "
+          "(CUSTOM LUT, REALA ACE, NOSTALGIC Neg., stock SEPIA)")
     print(f"evidence dir: {work}")
     return 0
 

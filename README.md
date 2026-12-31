@@ -2,7 +2,9 @@
 
 面向 **FUJIFILM X-T4 固件 2.12** 的人脸/人眼对焦增强与机内 LUT 实验固件。修改版从 SD 卡冷启动加载到 RAM，**不刷写机内闪存、不改 NOR**；关机、拔卡或普通开机都会回到原厂固件。
 
-当前已验证版本为 **v17**：用 **Fn1 + 后拨轮**冷启动，启动日志记录 `0xBD a=0x00111601`。v16→v17 的 4 KiB 页差分远程更新已真机通过（24,728 字节、6 页、`status=0`），更新后卡文件系统 `diskutil verifyVolume` 返回 OK。
+**v32 实验分支（仅模拟器/指令级验证，未真机）**：在 v31 Display Only/BKT/RAW 基础上修复 Codex 审查确认的问题（RAW 包装器 ABI、HOTSWAP 固定段保护、电影 IQ 行数/父表、模式分侧、RA/NN 捕获清理、栈对齐和测试盲点）。静态/电影 IQ 的三行 `CUSTOM 3D LUT`/`LUT FOLDER`/`LUT FILE` 保留了 OFF/DISPLAY ONLY/STILLS+DISPLAY 与 FILM SIMULATION 双向同步。**仍仅建议实验环境；F-Log/HLG 真实录制、HDMI clean output、C1–C7、BKT 逐帧、RAW 完整输出及请求级元数据绑定未完成。**
+
+当前真机已验证版本仍为 **v17**：用 **Fn1 + 后拨轮**冷启动，启动日志记录 `0xBD a=0x00111601`。v16→v17 的 4 KiB 页差分远程更新已真机通过（24,728 字节、6 页、`status=0`），更新后卡文件系统 `diskutil verifyVolume` 返回 OK。
 
 > **三条硬约束**
 >
@@ -42,6 +44,17 @@ artifacts/xt4-2.12-hotswap-experimental/
 | `HOTSWAP.BIN` | `b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd` |
 
 包内 `sdota-delta.bin` 是 **v16→v17** 差分包，只适用于 v16 基底；当前卡已经是 v17，不要直接拿它去更新。
+
+**v32 胶片全入口/DISPLAY ONLY/BKT/RAW/元数据实验包（仅模拟器/指令级验证，未真机）**：`artifacts/xt4-2.12-film-allslots-experimental/`，压缩包 `artifacts/xt4-2.12-film-allslots-experimental.zip`。包内含默认 X-T4 `ffboot.bin`/`ffinit.bin`、可选 X-M5 EXIF 成对 `ffboot-xm5.bin`/`ffinit-xm5.bin`、`HOTSWAP.BIN`、`LT1/BW.CUB`、`HS_NET.TXT.example`、`README.txt`、`SHA256SUMS`、默认/变体各自的 `build-report*.json` 和 `rollback*.json`。v32 修复了 Codex 审查发现的 RAW 包装器栈 ABI、HOTSWAP 固定段越界、电影 IQ 行数/父表、模式分侧、RA/NN DISPLAY ONLY 捕获清理、栈对齐和检查脚本问题：
+
+- 默认 `ffboot.bin` SHA-256：`16908a3aff2d0a1b85fdddd9b511807525ed9e19cea1f0eb5b6670f0dabe8854`
+- 默认 `ffinit.bin` SHA-256：`8f01996194476d6502653181ee75176a343931fc03cf53ff81c10cc1b7b5d07e`
+- X-M5 `ffboot-xm5.bin` SHA-256：`889aebac7a97eb1b0c2a95e9f218cc2d81a092885d0234e02932d72259ec379e`
+- X-M5 `ffinit-xm5.bin` SHA-256：`3e4e65983a2a3ebca7ae162eb68962e01b187def9ee0821558944931a801738f`
+- `HOTSWAP.BIN` SHA-256：`b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd`
+- 压缩包 SHA-256：`4d6b587e6b2e30bcee1c3480c00a353540b3ebde595fc94e205fa94fe3b8304d`
+
+默认与 X-M5 文件必须各自成对使用；拷到卡上时仍须命名为大写 `FFBOOT.BIN` / `FFINIT.BIN`。该包保留原厂 18 个可选模拟，恢复原厂 SEPIA/MONOCHROME 显示并扩展已列出的静态/视频/Fn/Q/BKT/RAW 菜单；新增静态/电影 IQ 的 CUSTOM 3D LUT 模式行，支持只作用于监看 view1 的 DISPLAY ONLY，并与 FILM SIMULATION 的 CUSTOM 项双向同步。**尚未完成 C1–C7 扩展保存/调用、BKT 逐帧显影、RAW 私有 C000/DevelopPara/完整 RAW 输出、真实 F-Log/HDMI 录制验证、新 RAW/Q 图标及商业 RAW 软件验证。** 旧 v18 包 `artifacts/xt4-2.12-film-slots-experimental/` 保留作历史对照。详见 [胶片模拟扩展槽位](docs/xt4/FILM-SIM-EXTRA-SLOTS.md)。
 
 如果你拿到的是源码而不是成品包，按本文第三节自行构建。
 

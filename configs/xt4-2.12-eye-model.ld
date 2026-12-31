@@ -9,6 +9,6 @@ SECTIONS {
  .logdeps 0x89A8B0 : { KEEP(*(.logdeps*)) } :meta
  .bss 0x0089B000 (NOLOAD) : { *(.bss*) *(COMMON) } :data
  /DISCARD/ : { *(.ARM.exidx*) *(.comment*) *(.note*) *(.ARM.attributes*) }
- ASSERT(SIZEOF(.text)<=0x1000,"eye flow model logging exceeds its 0x1000-byte code slot")
+ASSERT(SIZEOF(.text)<=0x5A0,"eye flow model logging exceeds its 0x5A0-byte code slot")
  ASSERT(SIZEOF(.eye_model)<=0x8A0,"eye flow model overlaps its ABI metadata at 0x89A8A0")
 }

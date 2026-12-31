@@ -560,9 +560,9 @@ static int hs_range_ok(uint32_t slot, uint32_t address, uint32_t length) {
     if (slot != GFX_HOTSWAP_SLOT_A) return 0;
     /* Slot A is the existing fixed-address AF/eye module layout. */
     static const uint32_t ranges[4][2] = {
-        { 0x00890000u, 0x00894C00u }, /* AF .text (hook stubs start at 0x894C00) */
+        { 0x00890000u, 0x00894200u }, /* AF .text; film_extra begins at 0x894200 */
         { 0x00898000u, 0x00898400u }, /* eye missing-retry helper */
-        { 0x00899000u, 0x0089A000u }, /* eye flow/model .text */
+        { 0x00899000u, 0x008995A0u }, /* eye flow/model .text; task begins at 0x8995a0 */
         { 0x0089A000u, 0x0089A8A0u }, /* 2200-byte eye ranker data */
     };
     uint32_t end = address + length;

@@ -6,6 +6,7 @@
 >
 > - 卡上 base 实际文件名必须是 **`FFBOOT.BIN` / `FFINIT.BIN` 大写**。`FFBOOT.BIN`/`FFINIT.BIN` 更新（包括页差分或旧整包 SD_OTA 写卡成功之后）必须关机后按住 **Fn1 + 后拨轮**冷启动才生效。
 > - 整包固件的免按键自动激活**未实现**：原厂 shutdown/wake 实测会回到原厂固件；RAM 重载器尚未实现和验证。
+> - **胶片模拟全入口/Display Only/BKT/RAW 与 MakerNote（实验 v32，仅模拟器/指令级验证，未真机）**：在 v31 基础上修复 Codex 审查确认的 RAW 包装器栈 ABI、HOTSWAP 固定段越界、电影 IQ 11 行/父表、静态/电影模式分侧、RA/NN 在 DISPLAY ONLY 下的捕获清理、栈对齐及验证盲点。静态 IQ 与电影 IQ 仍有 CUSTOM 3D LUT（OFF / DISPLAY ONLY / STILLS + DISPLAY）、LUT FOLDER、LUT FILE 三行。**未完成：C1–C7 扩展保存/调用、BKT 逐帧显影、RAW 私有 C000/DevelopPara/完整 RAW 输出、RAW 深度来源与 MakerNote 请求级绑定、真实 F-Log/HLG 录制与 HDMI 验证、新项本地化/Q/RAW 新图标。** 详见 [胶片模拟扩展槽位](docs/xt4/FILM-SIM-EXTRA-SLOTS.md)。
 > - **机内 LUT 菜单与实时装载（2026-12-30，模拟器验证；v17 已真机冷启动）**：IMAGE QUALITY 新增 `CUSTOM 3D LUT` / `LUT FOLDER` / `LUT FILE` 三行；`LUT FILE` 真实扫描 `A:\LTn\*.CUB`（按名字排序，最多 64 个），菜单状态经共享 RAM 驱动 LUT 装载器实时重载，无需重启。`OFF` 保持原厂、`DISPLAY ONLY` 只影响取景/显示、`STILLS + DISPLAY` 同时影响静帧；默认 OFF，不再读取 `LUT.CFG`。模拟器中已验证真实目录扫描、文件夹/文件切换重载和取景/静帧路由；当前 v17 已真机冷启动成功，菜单显示和实际出图仍建议手动确认。详见 [机内 LUT 菜单与实时装载](docs/xt4/SD-LUT-MENU-PROTOTYPE.md)。
 > - **SD_OTA 根因已定位；远程更新推荐 4 KiB 页差分（2026-12-30，真机验证）**：原厂 FileX 在可写关闭时重算 exFAT NameHash 没有把文件名转大写，小写磁盘目录项 `ffboot.bin` 会被写坏并遭 fsck 删除；`mode 3 ('s')` 则会截断文件。修复为卡上实际目录项使用大写 **`FFBOOT.BIN` / `FFINIT.BIN`**、固件路径大写、mode 2 逐页写并校验旧/新 CRC 和回读。**v16→v17 差分只有 24,728 字节（6 页），status=0，冷启动事件 `0xBD a=0x00111601`，卡 `verifyVolume` OK，大写目录项和 v17 哈希正确。** 旧整包 70.5 MB SD_OTA（cmd=3）不再推荐。详见 [SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md) 与 [真机证据](docs/xt4/evidence/sd-delta-v16-v17-20261230.txt)。
 > - 除已验证的 A/B 模块热换、无线日志拉取和常规 Fn1 + 后拨轮启动外，`firmware/experiments/`、`tools/hotswap_server.py --stage-blob`、XT4P/XT4R 暂存接收器、L2/MMIO 诊断探针及其余 `HOTSWAP.*DIAG*.BIN` 都是**仅离线验证或历史实验代码，禁止真机执行**；它们可能让热更任务或相机卡死。不要触发。
@@ -52,6 +53,8 @@ PYTHONUNBUFFERED=1 python3 tools/hotswap_server.py \
 
 - **验证状态**：v17 `sh build_arm.sh`、`verify_xt4_hooks.py`、`verify_hotswap.py`、`test_hotswap_sdota.py`（含页差分成功与 base 不匹配）、`test_hotswap_protocol.py`（含 cmd=4）均通过；真机 v16→v17 页差分 status=0，Fn1 + 后拨轮冷启动成功，启动标记 `0x00111601`，卡文件系统和大写文件哈希正确。A/B ABI 2 热换此前真机通过。证据见 [sd-delta-v16-v17-20261230.txt](docs/xt4/evidence/sd-delta-v16-v17-20261230.txt)；完整根因、协议和操作见 [SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md)。
 - **注意**：网络传输是明文 TCP + CRC32，XTH1/TCP、页差分和 SD_OTA 都无认证/加密，仅限可信局域网。页差分只改 SD 卡上的 `FFBOOT.BIN`/`FFINIT.BIN` 中变化的页，不写机内闪存；多页更新仍非原子事务、无自动回滚，写入中断可能留下混合页，需关机后用读卡器恢复完整 base。在线热换只存在 RAM，重启回到 SD 卡版本。
+
+**胶片全入口/DISPLAY ONLY/BKT/RAW/元数据实验包（v32，仅模拟器/指令级验证，未真机）**：`artifacts/xt4-2.12-film-allslots-experimental/`，包含默认 `ffboot.bin`/`ffinit.bin`、可选 X-M5 `ffboot-xm5.bin`/`ffinit-xm5.bin`、`HOTSWAP.BIN`、`LT1/BW.CUB`、README/SHA256SUMS、默认/变体 build-report 与 rollback。默认 `ffboot.bin` SHA-256 为 `16908a3aff2d0a1b85fdddd9b511807525ed9e19cea1f0eb5b6670f0dabe8854`，`ffinit.bin` 为 `8f01996194476d6502653181ee75176a343931fc03cf53ff81c10cc1b7b5d07e`；X-M5 成对文件为 `889aebac7a97eb1b0c2a95e9f218cc2d81a092885d0234e02932d72259ec379e` / `3e4e65983a2a3ebca7ae162eb68962e01b187def9ee0821558944931a801738f`。模拟器九场景与指令级验证边界、未完成项见 [FILM-SIM-EXTRA-SLOTS.md](docs/xt4/FILM-SIM-EXTRA-SLOTS.md)。旧 v18 包 `artifacts/xt4-2.12-film-slots-experimental/` 保留作历史对照。
 
 旧的 P0 安全包 `artifacts/xt4-2.12-af-full-log-safe-p0-experimental/`（及同名 `.zip`）仍保留作纯安全 FULL 对照，不含热更新/LUT/无线日志拉取：
 

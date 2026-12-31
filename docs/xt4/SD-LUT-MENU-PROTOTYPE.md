@@ -1,5 +1,15 @@
 # X-T4 机内 LUT 菜单与实时装载
 
+> **更新（2026-12-31，实验 v30）**：后续胶片模拟扩展版本已把 CUSTOM 3D LUT
+> 移入 `FILM SIMULATION` 末尾（与额外 REALA ACE / NOSTALGIC Neg. 并列），并移除
+> 本文第 1 节的独立 `CUSTOM 3D LUT` 模式行和 `DISPLAY ONLY` 入口，保留
+> `LUT FOLDER` / `LUT FILE`。v30 进一步把同一列表扩展到静态/视频 IQ、My Menu、
+> Fn/Q/BKT/机内 RAW 入口，拆分静态/视频状态，恢复原厂 SEPIA/MONOCHROME 显示资源并接入
+> MakerNote 元数据钩子和 RAW 类别路由钩子。
+> 本文以下内容仍准确记录 v17 的三行布局与历史验证。新布局、恢复资源、元数据与
+> 未完成边界见
+> [FILM-SIM-EXTRA-SLOTS.md](FILM-SIM-EXTRA-SLOTS.md)。
+
 > 状态（2026-12-30）：**已从占位菜单原型推进到可用联动版，并在 FujiMod X-T4
 > 2.12 application-start 模拟器中验证**：
 > `LUT FILE` 真实枚举卡上 `A:\LTn\*.CUB`；菜单状态通过共享 RAM 驱动

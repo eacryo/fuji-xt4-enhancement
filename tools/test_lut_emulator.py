@@ -3,7 +3,7 @@
 
 Builds an application-plan camera JSON from an existing official X-T4 NOR
 state and loader handoff dump, puts ``LT1/LUT.CUB`` on the virtual SD card 1,
-drives the IMAGE QUALITY menu to CUSTOM 3D LUT = STILLS + DISPLAY, runs
+drives IMAGE QUALITY -> FILM SIMULATION -> CUSTOM 3D LUT, runs
 FujiMod's application-start emulator and checks the LUT module's state words
 and resampled table.  The controller scans LT1 and publishes the leaf name in
 the shared menu block; the loader no longer reads LUT.CFG.  Deterministic
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--legacy-root", action="store_true",
                     help="put only the old root LUT.CUB; LT1 is empty and must stay disabled")
     ap.add_argument("--disabled", action="store_true",
-                    help="leave CUSTOM 3D LUT at OFF with LT1/LUT.CUB present")
+                    help="leave the custom film extension at STOCK with LT1/LUT.CUB present")
     ap.add_argument("--bad-lut", action="store_true", help="put a LUT_3D_SIZE 10 file instead (must be refused)")
     ap.add_argument("--bad-syntax", action="store_true", help="put LUT_3D_SIZE 16abc (must be refused as syntax)")
     ap.add_argument("--sci-lut", action="store_true",
@@ -195,21 +195,22 @@ def main(argv: list[str] | None = None) -> int:
     elif args.disabled:
         actions = None
     else:
-        # Open IMAGE QUALITY -> CUSTOM 3D LUT -> STILLS + DISPLAY, then leave
+        # Open IMAGE QUALITY -> FILM SIMULATION -> CUSTOM 3D LUT, then leave
         # the menu so stock rebuilds its shooting descriptor.  The scan task
-        # has already enumerated LT1 by the time the mode row is opened.
+        # has already enumerated LT1 by the time the film row is opened.
         actions = args.work / "actions.json"
         down = [{"at_ms": 8000 + 600 * i,
-                 "press": {"control": "DOWN", "hold_ms": 100}} for i in range(4)]
+                 "press": {"control": "DOWN", "hold_ms": 100}} for i in range(3)]
+        film_down = [{"at_ms": 11500 + 300 * i,
+                      "press": {"control": "DOWN", "hold_ms": 100}} for i in range(12)]
         actions.write_text(json.dumps(
             [{"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}}]
             + down
             + [
-                {"at_ms": 11200, "press": {"control": "EXE_M", "hold_ms": 100}},
-                {"at_ms": 12200, "press": {"control": "DOWN", "hold_ms": 100}},
-                {"at_ms": 12600, "press": {"control": "DOWN", "hold_ms": 100}},
-                {"at_ms": 13400, "press": {"control": "EXE_M", "hold_ms": 100}},
-                {"at_ms": 14600, "press": {"control": "DISP_B", "hold_ms": 100}},
+                {"at_ms": 10500, "press": {"control": "EXE_M", "hold_ms": 100}},
+            ] + film_down + [
+                {"at_ms": 15600, "press": {"control": "EXE_M", "hold_ms": 100}},
+                {"at_ms": 16600, "press": {"control": "DISP_B", "hold_ms": 100}},
             ], indent=1) + "\n", "utf-8")
     if actions is not None:
         cmd += ["--actions", str(actions)]

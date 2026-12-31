@@ -102,9 +102,89 @@ REQUIRED_FIXED_PATCHES = {"eye_window_count"}
 REQUIRED_ENTRY_HOOKS = set()
 REQUIRED_SYMBOL_PATCHES = set()
 
+FILM_OVERLAY_BASE = 0x00808000
+FILM_OVERLAY_LANGUAGE_STRIDE = 0xC0
+FILM_OVERLAY_LANGUAGES = 35
+FILM_OVERLAY_DISABLE = (0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11)
+FILM_GVFF_POINTERS = (
+    (0x001EBABC, 0x002EDF8C),
+    (0x001EBAEC, 0x002F3530),
+    (0x001EE204, 0x00355CBC),
+    (0x001EE240, 0x00359AAC),
+    (0x001EECB4, 0x002F2DC0),
+    (0x001EF3C8, 0x00566634),
+    (0x001EF3F8, 0x0056821C),
+    (0x001EFC98, 0x006A7904),
+    (0x001EFCA4, 0x002EDA04),
+    (0x001F025C, 0x006AA958),
+)
+FILM_GVFF_RANGES = (
+    (0x002EDA04, 0x002EDF8C),
+    (0x002EDF8C, 0x002EE500),
+    (0x002F2DC0, 0x002F3530),
+    (0x002F3530, 0x002F3C90),
+    (0x00355CBC, 0x0035629C),
+    (0x00359AAC, 0x0035A21C),
+    (0x00566634, 0x00566B94),
+    (0x0056821C, 0x00568814),
+    (0x006A7904, 0x006A7EE4),
+    (0x006AA958, 0x006AB0C8),
+)
+FILM_COLOR_RULE_PATCHES = (0x0140736D, 0x0140739D)
+
 
 class BuildError(RuntimeError):
     pass
+
+
+def restore_stock_film_resources(image: bytearray, stock: bytes) -> dict:
+    """Restore stock Sepia/Monochrome UI resources while keeping donor extras.
+
+    The xt4-212 base replaces the stock B&W/SEPIA resources with donor NN/RA
+    text and icons.  Disable the eleven legacy text-overlay records per
+    language (keeping the aspect-ratio and donor text records), restore the
+    ten swapped GVFF icon directories and bodies, and put the two stock COLOR
+    rule bytes back.  The caller still owns any optional X-M5 model-string
+    variant.
+    """
+    if len(stock) != len(image):
+        raise BuildError("stock ffboot size differs from base ffboot")
+    for pointer_site, original_value in FILM_GVFF_POINTERS:
+        actual = struct.unpack_from("<I", stock, pointer_site)[0]
+        if actual != original_value:
+            raise BuildError(
+                f"stock ffboot does not look like official 2.12 at "
+                f"{pointer_site:#x}: {actual:#x} != {original_value:#x}"
+            )
+    overlay_changed = 0
+    for lang in range(FILM_OVERLAY_LANGUAGES):
+        base = FILM_OVERLAY_BASE + lang * FILM_OVERLAY_LANGUAGE_STRIDE
+        for index in FILM_OVERLAY_DISABLE:
+            rec = base + index * 12
+            start = struct.unpack_from("<I", image, rec)[0]
+            end = struct.unpack_from("<I", image, rec + 4)[0]
+            if end != start:
+                struct.pack_into("<I", image, rec + 4, start)
+                overlay_changed += 1
+    pointer_changed = 0
+    for pointer_site, _original in FILM_GVFF_POINTERS:
+        new_word = stock[pointer_site:pointer_site + 4]
+        if image[pointer_site:pointer_site + 4] != new_word:
+            image[pointer_site:pointer_site + 4] = new_word
+            pointer_changed += 1
+    for start, end in FILM_GVFF_RANGES:
+        image[start:end] = stock[start:end]
+    color_changed = 0
+    for site in FILM_COLOR_RULE_PATCHES:
+        if image[site] != 0:
+            image[site] = 0
+            color_changed += 1
+    return {
+        "overlay_records_disabled": overlay_changed,
+        "gvff_pointers_restored": pointer_changed,
+        "gvff_ranges_restored": len(FILM_GVFF_RANGES),
+        "color_rule_bytes_restored": color_changed,
+    }
 
 
 def as_int(value, field: str) -> int:
@@ -673,7 +753,7 @@ def validate_symbol_targets(modules: list[dict], manifest: dict) -> None:
     for hook in manifest["direct_bl_hooks"]:
         owner = _owner(modules, hook["target"])
         if owner is None:
-            if hook.get("optional"):
+            if hook.get("optional") or hook.get("fixed"):
                 continue
             raise BuildError(
                 f"{hook['name']}: target symbol {hook['target']} is not in the ELF"
@@ -1003,6 +1083,12 @@ def install_hooks(image: bytearray, symbols: dict[str, int], manifest: dict,
             )
         target = symbols.get(target_name)
         if target is None:
+            if hook.get("fixed") and redirect is None:
+                report["skipped_hooks"].append({
+                    "name": name,
+                    "reason": "fixed controller symbol not loaded by standalone verifier",
+                })
+                continue
             if hook.get("optional"):
                 report["skipped_hooks"].append({
                     "name": name,
@@ -1130,7 +1216,8 @@ def load_hotswap_config(path: Path, manifest: dict) -> dict:
             f"hot-swap config dispatch_symbols must contain {hf.DISPATCH_USED} unique names")
     hook_targets = {hook["target"] for hook in manifest["trampoline_hooks"]}
     hook_targets |= {hook["target"] for hook in manifest["direct_bl_hooks"]
-                     if not hook["name"].startswith("lut_")}
+                     if not hook.get("fixed")
+                     and not hook["name"].startswith(("lut_", "raw_"))}
     if hook_targets != set(symbols):
         raise BuildError(
             "hot-swap config dispatch_symbols must equal the non-LUT hook targets: "
@@ -1302,6 +1389,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffboot", type=Path, required=True, help="base ffboot.bin")
     parser.add_argument("--ffinit", type=Path, required=True, help="base ffinit.bin")
+    parser.add_argument("--stock-ffboot", type=Path, default=None,
+                        help="official X-T4 2.12 ffboot used to restore the original "
+                             "SEPIA/MONOCHROME UI resources while keeping donor extras")
+    parser.add_argument("--xm5-exif", action="store_true",
+                        help="write X-M5 as the EXIF model (optional compatibility "
+                             "mode for RAW tools that know X-M5 RealA/Nostalgic profiles)")
     parser.add_argument("--elf", type=Path, default=root / "build" / "af3.elf")
     parser.add_argument("--eye-flow-elf", type=Path, default=root / "build" / "eye_flow.elf")
     parser.add_argument("--eye-window36-elf", type=Path,
@@ -1327,6 +1420,8 @@ def main(argv: list[str] | None = None) -> int:
 
     input_paths = [args.ffboot, args.ffinit, args.elf, args.eye_flow_elf,
                    args.eye_window36_elf, args.lut_elf, args.hooks]
+    if args.stock_ffboot is not None:
+        input_paths.append(args.stock_ffboot)
     if args.logger_elf is not None:
         input_paths.append(args.logger_elf)
     if args.hotswap_elf is not None:
@@ -1436,9 +1531,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise BuildError(
                     f"trampoline hook {hook['name']} target {hook['target']} is not dispatched")
         for hook in manifest["direct_bl_hooks"]:
-            if hook["name"].startswith("lut_"):
+            if hook.get("fixed") or hook["name"].startswith(("lut_", "raw_")):
                 if hook["target"] in redirect:
-                    raise BuildError(f"LUT hook {hook['name']} must stay a fixed-address call")
+                    raise BuildError(
+                        f"fixed-address hook {hook['name']} must stay a direct call, "
+                        "not a dispatched target")
             elif hook["target"] not in redirect:
                 raise BuildError(
                     f"direct BL hook {hook['name']} target {hook['target']} is not dispatched")
@@ -1493,6 +1590,14 @@ def main(argv: list[str] | None = None) -> int:
                 )
 
     image = bytearray(base_boot)
+    film_resource_report = None
+    if args.stock_ffboot is not None:
+        film_resource_report = restore_stock_film_resources(
+            image, args.stock_ffboot.read_bytes())
+    if args.xm5_exif:
+        if bytes(image[0xDA015C:0xDA0160]) != b"X-T4":
+            raise BuildError("base EXIF model at 0xDA015C is not 'X-T4'")
+        image[0xDA015E:0xDA0160] = b"M5"
     inside_segments = [
         segment for segment in segments
         if segment["address"] + segment["memsz"] <= len(image)
@@ -1598,6 +1703,8 @@ def main(argv: list[str] | None = None) -> int:
         },
         "logging_dependencies": logdeps,
         "af_features": af_features,
+        "film_resource_restore": film_resource_report,
+        "exif_model": "X-M5" if args.xm5_exif else "X-T4",
         "applied": hook_report,
         "bss_warnings": [],
         "bss_notes": bss_notes,

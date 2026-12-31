@@ -971,7 +971,10 @@ LX uint32_t gfx_lut_param_impl(uint32_t param, const void *ctx, uint32_t view) {
     uint32_t stock = XT4_PARAM_GET(param);
     if (param == XT4_LUT_PARAM_ID && ctx && lut_ensure_started()) {
         __atomic_fetch_add(&g_lut_dbg[DBG_HITS_PARAM], 1u, __ATOMIC_RELAXED);
-        uint32_t mode = __atomic_load_n(&g_lut_active_mode, __ATOMIC_ACQUIRE);
+        volatile LutMenuShared *ms =
+            (volatile LutMenuShared *)(uintptr_t)XT4_LUT_MENU_SHARED_ADDR;
+        dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+        uint32_t mode = ms->mode;
         if (__atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE) &&
             XT4_LUT_HELPER(ctx) == 0 &&
             (mode == XT4_LUT_MODE_STILLS_DISPLAY ||
@@ -986,7 +989,10 @@ LX uint32_t gfx_lut_enabled(const void *ctx, uint32_t is_liveview) {
     if (lut_ensure_started()) {
         __atomic_fetch_add(&g_lut_dbg[DBG_HITS_ENABLE], 1u, __ATOMIC_RELAXED);
         if (stock) return stock;  /* never turn a stock "enabled" result into 0 */
-        uint32_t mode = __atomic_load_n(&g_lut_active_mode, __ATOMIC_ACQUIRE);
+        volatile LutMenuShared *ms =
+            (volatile LutMenuShared *)(uintptr_t)XT4_LUT_MENU_SHARED_ADDR;
+        dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+        uint32_t mode = ms->mode;
         if (ctx && __atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE) &&
             ((const uint8_t *)ctx)[0x148] != 7u && XT4_LUT_HELPER(ctx) == 0 &&
             (mode == XT4_LUT_MODE_STILLS_DISPLAY ||

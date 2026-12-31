@@ -9,6 +9,8 @@ SECTIONS {
  .logdeps 0x89A8B0 : { KEEP(*(.logdeps*)) } :meta
  .bss 0x0089B000 (NOLOAD) : { *(.bss*) *(COMMON) } :data
  /DISCARD/ : { *(.ARM.exidx*) *(.comment*) *(.note*) *(.ARM.attributes*) }
- ASSERT(SIZEOF(.text)<=0x1000,"eye flow module exceeds its 0x1000-byte slot")
+/* The legacy non-logging eye_flow.elf is larger than the v31 film-controller
+ * safe window; the runtime Slot A validator now rejects such a container. */
+ASSERT(SIZEOF(.text)<=0x1000,"eye flow module exceeds its 0x1000-byte slot")
  ASSERT(SIZEOF(.bss)<=0x5000,"eye flow module exceeds its 0x5000-byte BSS capacity")
 }

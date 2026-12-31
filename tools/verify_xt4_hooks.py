@@ -195,7 +195,9 @@ def main(argv: list[str] | None = None) -> int:
     if len(report["trampoline_hooks"]) != len(tramps):
         fail("not every trampoline hook was installed")
     expected_direct = sum(
-        1 for h in directs if not h.get("optional") or h["target"] in symbols
+        1 for h in directs
+        if not (h.get("fixed") and h["target"] not in symbols)
+        and (not h.get("optional") or h["target"] in symbols)
     )
     if len(report["direct_bl_hooks"]) != expected_direct:
         fail("unexpected number of direct BL hooks")

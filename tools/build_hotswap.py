@@ -101,7 +101,7 @@ def build(args: argparse.Namespace) -> dict:
     for hook in manifest["trampoline_hooks"]:
         hook_targets.add(hook["target"])
     for hook in manifest["direct_bl_hooks"]:
-        if not hook["name"].startswith("lut_"):
+        if not hook.get("fixed") and not hook["name"].startswith(("lut_", "raw_")):
             hook_targets.add(hook["target"])
     if hook_targets != set(dispatch_symbols):
         missing = sorted(hook_targets - set(dispatch_symbols))

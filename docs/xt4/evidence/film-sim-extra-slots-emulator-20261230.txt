@@ -1,0 +1,78 @@
+X-T4 film-simulation extra slots - emulator evidence (2026-12-30)
+================================================================
+
+Status: simulator (FujiMod application-start, Unicorn) only.  Not tested on
+camera hardware.  Build marker: 0x00111602 (HS_BUILD_MARKER).
+
+Final image
+-----------
+ffboot.bin  SHA-256 82e201bf1697c4b3abc2e28a0d7d27035645de43ea1de3db9422a99dffb75ef2
+ffinit.bin  SHA-256 75305eae09b1e59d257eef4db94b4e491490654c0a50d78c5afd6ddcca10cdc9
+HOTSWAP.BIN SHA-256 b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+ffboot base: xt4-212 / X-T4-SDboot 2.12 (SHA-256 9d1ef1e8...03163) plus
+openfugaku fast ffinit retargeted for the xt4-212 ffboot.
+
+Build/layout checks
+-------------------
+- build_xt4_image.py: 10 trampoline hooks, 16 direct BL hooks, 1 fixed patch,
+  5 entry hooks (menu pred/get/gate/commit + film_virtual_branch).
+- verify_hotswap.py: PASS.
+- verify_xt4_hooks.py (af3-log.elf): PASS, 10 trampoline wrappers exercised.
+- hotswap.elf text/lutmenu 0xAE2, text/lutmenu_task 0x748,
+  text/lutmenu_hooks 0x690, main .text 0x3DAB, .bss 0x6F48 (< 0x7000).
+- Runtime film entries dumped from g_film_entries:
+  0,3,1,E,D,C,F,10,11,12,7,5,0x1E3(CUSTOM),0x1E4(REALA),0x1E5(NOSTALGIC),
+  0x7FFFFFFE.  Original 12 item values and order preserved.
+- Private film table runtime disp_grp = 0x7DC, entries pointer = g_film_entries.
+
+Menu/rendering regression (tools/test_lut_menu_emulator.py, one process at a time)
+---------------------------------------------------------------------------------
+Command:
+  /tmp/xt4-venv/bin/python tools/test_lut_menu_emulator.py \
+    --ffboot /tmp/xt4-hs-image-menu-v19c/ffboot.bin \
+    --hotswap-elf /tmp/xt4-hs-build-menu-v19c/hotswap.elf \
+    --lut-elf /tmp/xt4-hs-build-menu-v19c/lut.elf \
+    --work /tmp/xt4-lut-menu-v19c-all --wall-seconds 500
+
+Result: "extra FILM SIMULATION slots emulator test OK (CUSTOM LUT, REALA ACE,
+NOSTALGIC Neg., stock SEPIA)" (exit 0).  Cases, in order:
+
+1. film_custom
+   g_film_extension=1, shared mode=2, LT1 scan count=2, file=BW.CUB,
+   PARSE_RC=0, READY=1, OPEN_OK=1, READ_OK=120, BYTES=970388,
+   HITS_CUSTOM=13.  Destination views matching the custom table: [0, 1].
+2. film_ra
+   g_film_extension=2, shared mode=0, CUSTOM LUT READY=0,
+   destination views matching donor LUT[3] (0x01088300 32 KiB): [0, 1].
+3. film_nn
+   g_film_extension=3, shared mode=0, CUSTOM LUT READY=0,
+   destination views matching donor LUT[2] (0x01080300 32 KiB): [0, 1].
+4. stock_sepia
+   g_film_extension=0, shared mode=0, OPEN_OK=0, custom READY=0; destination
+   views do not match either donor NN/RA LUT.
+5. stock_mono (plain MONOCHROME child via the stock filter submenu)
+   g_film_extension=0, shared mode=0, OPEN_OK=0, custom READY=0; destination
+   views do not match either donor NN/RA LUT.
+
+Note: when the cursor passes the CUSTOM row while navigating to REALA/NOSTALGIC,
+the menu preview can cause one background LUT file read before the final
+selection clears mode to OFF (OPEN_OK=1/READ_OK=120 observed); final READY is 0.
+
+LUT parser/loader regression
+----------------------------
+tools/test_lut_emulator.py on the same image:
+- default LT1 warm 17^3 LUT: "LUT emulator test OK" (READY=1, view 1 matches
+  custom table; 132735 bytes, READ_OK=18, PARSE_RC=0).
+- --no-lut (empty LT1): "LUT emulator test OK" (READY=0, PARSE_RC=-42,
+  ATTEMPTS=0, OPEN_OK=0).
+Both run through IMAGE QUALITY -> FILM SIMULATION -> CUSTOM 3D LUT.
+
+Boundaries not covered here
+---------------------------
+- Real ISP colour, JPEG/HEIF, RAF/RAW metadata and embedded previews.
+- Video, Q menu/shortcut, C1-C7, bracketing and in-camera RAW conversion
+  (these still use stock film lists and do not expose the extra entries).
+- Hardware cache/DMA, file handles, rapid-switch request/context race, long
+  run stability, and other camera modes.
+- The donor COLOR-menu rule bytes and original localized label/icon resources
+  are not fully restored outside the private IMAGE QUALITY film table.

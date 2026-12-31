@@ -15,7 +15,7 @@ SECTIONS {
    __af3_bss_end = .;
  } :data
  /DISCARD/ : { *(.ARM.exidx*) *(.comment*) *(.note*) *(.ARM.attributes*) }
- ASSERT(SIZEOF(.text)<=0x4c00,"AF3 full module exceeds its code slot")
+ASSERT(SIZEOF(.text)<=0x4200,"AF3 full module exceeds its code slot")
  ASSERT(SIZEOF(.eye4)<=0xe00,"fourth-window code exceeds its page")
  ASSERT(SIZEOF(.bss)<=2097152,"AF3 module exceeds the declared BSS capacity")
 }

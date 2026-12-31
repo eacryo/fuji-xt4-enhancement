@@ -27,9 +27,9 @@ MAX_FILE_BYTES = 0x00100000
 SLOT_B_BASE = 0x04510000
 SLOT_B_CAP = 0x00020000
 SLOT_A_RANGES = (
-    (0x00890000, 0x00894C00),   # AF .text (stubs begin at 0x894C00)
+    (0x00890000, 0x00894200),   # AF .text; film_extra begins at 0x894200
     (0x00898000, 0x00898400),   # eye missing-retry helper
-    (0x00899000, 0x0089A000),   # eye flow/model .text
+    (0x00899000, 0x008995A0),   # eye flow/model .text; task begins at 0x8995a0
     (0x0089A000, 0x0089A8A0),   # 2200-byte eye ranker data
 )
 

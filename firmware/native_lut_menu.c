@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  * X-T4 2.12 experimental on-camera LUT menu.
  *
- * Extends the stock IMAGE QUALITY MenuTable with CUSTOM 3D LUT, LUT FOLDER
- * and LUT FILE (+ scan task).  The menu hooks run in the fixed hotswap
- * controller; their code is placed in the free 0x00898200 gap so the
- * controller's existing code slot is not exhausted.  The selected state is
- * published in a shared block at the start of the LUT module's fixed BSS
- * arena (XT4_LUT_MENU_SHARED_ADDR), which the LUT loader watches for reloads.
+ * Extends the stock IMAGE QUALITY MenuTable with LUT FOLDER and LUT FILE
+ * (+ scan task), and replaces its FILM SIMULATION row with a private table
+ * that appends CUSTOM 3D LUT, REALA ACE and NOSTALGIC Neg. as extra slots.
+ * The menu hooks run in the fixed hotswap controller.  The selected CUSTOM
+ * file state is published in a shared block at the start of the LUT module's
+ * fixed BSS arena (XT4_LUT_MENU_SHARED_ADDR), which the LUT loader watches.
  */
 #include <stdint.h>
 #include <stddef.h>
@@ -16,18 +16,66 @@
 #define LM __attribute__((section(".text.lutmenu")))
 #define LM_TASK __attribute__((section(".text.lutmenu_task")))
 #define LM_HOOK __attribute__((section(".text.lutmenu_hooks")))
+#define LE __attribute__((section(".text.film_extra")))
+#define LE_RODATA __attribute__((section(".rodata.film_extra")))
 
 #define XT4_IQ_TABLE          0x01516FA0u
 #define XT4_IQ_ENTRIES        0x01516A60u
 #define XT4_IQ_PROPS          0x01516B20u
 #define XT4_IQ_REAL_ROWS      23u
+#define XT4_IQ_MOVIE_TABLE    0x014F3C70u
+#define XT4_IQ_MOVIE_ENTRIES  0x014F39D0u
+#define XT4_IQ_MOVIE_PROPS    0x014F3A30u
+#define XT4_IQ_MOVIE_REAL_ROWS 11u
 #define XT4_IQ_GROUP          9u
 #define XT4_IQ_HEADER_MSG     0x356u
+#define XT4_IQ_INSERT_ROWS    3u
 
 #define XT4_LUT_ROW_BASE      0x1E0u
-#define XT4_MODE_GRP          0x7D9u
+#define XT4_LUT_ROW_MODE      XT4_LUT_ROW_BASE
+#define XT4_LUT_ROW_FOLDER    (XT4_LUT_ROW_BASE + 1u)
+#define XT4_LUT_ROW_FILE      (XT4_LUT_ROW_BASE + 2u)
 #define XT4_FOLDER_GRP        0x7DAu
 #define XT4_FILE_GRP          0x7DBu
+#define XT4_LUT_MODE_GRP      0x7DCu
+#define XT4_LUT_MODE_TID      0x4E3u
+#define XT4_LUT_MODE_MOVIE_GRP 0x7DDu
+#define XT4_LUT_MODE_MOVIE_TID 0x4E4u
+#define XT4_FILM_STILL_GRP    0x42Eu
+#define XT4_FILM_STILL_SUB_A  0x42Fu
+#define XT4_FILM_STILL_SUB_B  0x430u
+#define XT4_FILM_MOVIE_GRP    0x431u
+#define XT4_FILM_MOVIE_SUB_A  0x432u
+#define XT4_FILM_MOVIE_SUB_B  0x433u
+#define XT4_FILM_BKT_FIRST    0x436u
+#define XT4_FILM_BKT_LAST     0x43Bu
+#define XT4_FILM_BKT_SLOTS    6u
+#define XT4_RAW_GROUP         0x677u
+#define XT4_FILM_STILL_ENTRIES 0x015150C0u
+#define XT4_FILM_STILL_PROPS   0x01515128u
+#define XT4_FILM_MOVIE_ENTRIES 0x01515608u
+#define XT4_FILM_MOVIE_PROPS   0x01515670u
+#define XT4_FILM_FN_ENTRIES    0x014EB970u
+#define XT4_FILM_FN_PROPS      0x014EB9D8u
+#define XT4_FILM_MOVIE_FN_ENTRIES 0x014EBEB8u
+#define XT4_FILM_MOVIE_FN_PROPS   0x014EBF20u
+#define XT4_FILM_FLAT_ENTRIES  0x01503D60u
+#define XT4_FILM_FLAT_STILL_PROPS 0x01503DF8u
+#define XT4_FILM_FLAT_MOVIE_PROPS 0x01504220u
+#define XT4_FILM_BKT_PROPS     0x01514110u
+#define XT4_RAW_ENTRIES        0x014FCE08u
+#define XT4_RAW_PROPS          0x014FCEA0u
+#define XT4_FILM_REAL_ROWS    12u
+#define XT4_FILM_FLAT_ROWS    18u
+#define XT4_FILM_EXTRA_ROWS   3u
+#define XT4_FILM_CUSTOM_ITEM  0x1E3u
+#define XT4_FILM_RA_ITEM      0x1E4u
+#define XT4_FILM_NN_ITEM      0x1E5u
+
+#define XT4_FILM_EXT_STOCK    0u
+#define XT4_FILM_EXT_CUSTOM   1u
+#define XT4_FILM_EXT_RA       2u
+#define XT4_FILM_EXT_NN       3u
 
 #define XT4_SLEEP_MS          ((int (*)(uint32_t))0x0004DDECu)
 #define XT4_FS_MOUNTED        ((uint32_t (*)(uint32_t))0x01279528u)
@@ -44,29 +92,58 @@ _Static_assert(sizeof(MenuEntry) == 8u, "MenuEntry ABI");
 _Static_assert(sizeof(MenuProps) == 48u, "MenuProps ABI");
 _Static_assert(sizeof(MenuTable) == 32u, "MenuTable ABI");
 
-MenuEntry g_iq_entries[XT4_IQ_REAL_ROWS + 3u + 1u];
-MenuProps g_iq_props[XT4_IQ_REAL_ROWS + 3u + 1u];
-static MenuTable g_mode_table, g_folder_table, g_file_table;
-static MenuEntry g_mode_entries[4];
-static MenuProps g_mode_props[4];
+MenuEntry g_iq_entries[XT4_IQ_REAL_ROWS + XT4_IQ_INSERT_ROWS + 1u];
+MenuProps g_iq_props[XT4_IQ_REAL_ROWS + XT4_IQ_INSERT_ROWS + 1u];
+MenuEntry g_iq_movie_entries[XT4_IQ_MOVIE_REAL_ROWS + XT4_IQ_INSERT_ROWS + 1u];
+MenuProps g_iq_movie_props[XT4_IQ_MOVIE_REAL_ROWS + XT4_IQ_INSERT_ROWS + 1u];
+MenuEntry g_film_entries[XT4_FILM_REAL_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuProps g_film_props[XT4_FILM_REAL_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuEntry g_film_movie_entries[XT4_FILM_REAL_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuProps g_film_movie_props[XT4_FILM_REAL_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuEntry g_film_fn_entries[XT4_FILM_REAL_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuProps g_film_fn_props[XT4_FILM_REAL_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuEntry g_film_movie_fn_entries[XT4_FILM_REAL_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuProps g_film_movie_fn_props[XT4_FILM_REAL_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuEntry g_film_flat_entries[XT4_FILM_FLAT_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuProps g_film_flat_still_props[XT4_FILM_FLAT_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuProps g_film_flat_movie_props[XT4_FILM_FLAT_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuProps g_film_bkt_props[XT4_FILM_FLAT_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuEntry g_raw_entries[XT4_FILM_FLAT_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+MenuProps g_raw_props[XT4_FILM_FLAT_ROWS + XT4_FILM_EXTRA_ROWS + 1u];
+static MenuTable g_folder_table, g_file_table;
+static MenuTable g_lut_mode_table;
+static MenuTable g_movie_folder_table, g_movie_file_table, g_movie_mode_table;
 static MenuEntry g_folder_entries[65];
 static MenuProps g_folder_props[65];
 static MenuEntry g_file_entries[65];
 static MenuProps g_file_props[65];
-static char g_folder_labels[XT4_LUT_MAX_FOLDERS][8];
+static MenuEntry g_lut_mode_entries[4];
+static MenuProps g_lut_mode_props[4];
+static char g_folder_labels[XT4_LUT_MAX_FOLDERS][6];
 static char g_file_labels[XT4_LUT_MAX_FILES][XT4_LUT_NAME_BYTES];
 static uint8_t g_find_entry[192] __attribute__((aligned(64)));
 static volatile uint32_t g_find_done, g_find_status;
 volatile uint32_t g_lut_menu_dbg[16];
+volatile uint32_t g_film_extension;
+volatile uint32_t g_film_extension_movie;
+static volatile uint32_t g_film_mode_still;
+static volatile uint32_t g_film_mode_movie;
+volatile uint32_t g_film_active_movie;
+volatile uint32_t g_film_extension_bkt[XT4_FILM_BKT_SLOTS];
+volatile uint32_t g_film_extension_raw;
+volatile uint32_t g_raw_engine_depth;
+volatile uint32_t g_film_active_extension;
 
-static const char __attribute__((section(".rodata.lutmenu"))) k_row_custom[] = "CUSTOM 3D LUT";
 static const char __attribute__((section(".rodata.lutmenu"))) k_row_folder[] = "LUT FOLDER";
 static const char __attribute__((section(".rodata.lutmenu"))) k_row_file[] = "LUT FILE";
-static const char __attribute__((section(".rodata.lutmenu"))) k_opt_off[] = "OFF";
-static const char __attribute__((section(".rodata.lutmenu"))) k_opt_display[] = "DISPLAY ONLY";
-static const char __attribute__((section(".rodata.lutmenu"))) k_opt_both[] = "STILLS + DISPLAY";
-static const char __attribute__((section(".rodata.lutmenu"))) k_no_file[] = "NO FILE";
+static const char k_no_file[] = "NO FILE";
 static const char __attribute__((section(".rodata.lutmenu"))) k_scan_pattern[] = "*.CUB";
+static const char k_film_custom[] = "CUSTOM 3D LUT";
+static const char k_film_ra[] = "REALA ACE";
+static const char k_film_nn[] = "NOSTALGIC Neg.";
+static const char LE_RODATA k_mode_off[] = "OFF";
+static const char LE_RODATA k_mode_display[] = "DISPLAY ONLY";
+static const char LE_RODATA k_mode_stills[] = "STILLS + DISPLAY";
 
 static LM volatile LutMenuShared *menu_state(void) {
     return (volatile LutMenuShared *)(uintptr_t)XT4_LUT_MENU_SHARED_ADDR;
@@ -88,6 +165,20 @@ static LM void dcache_clean_inv_range(void *addr, uint32_t len) {
     for (; line <= last; line += 64u)
         __asm__ volatile("mcr p15, 0, %0, c7, c14, 1" :: "r"((uint32_t)line) : "memory");
     __asm__ volatile("dsb sy" ::: "memory");
+}
+
+/* Keep the single LUT-loader mode field in sync with the shooting mode that
+ * the film producer is currently preparing.  Called from the naked class
+ * wrapper only when the active still/movie side changes. */
+LE void gfx_film_sync_mode(uint32_t is_movie) {
+    volatile LutMenuShared *ms = menu_state();
+    uint32_t movie = is_movie ? 1u : 0u;
+    g_film_active_movie = movie;
+    uint32_t mode = movie ? g_film_mode_movie : g_film_mode_still;
+    if (ms->mode != mode) {
+        ms->mode = mode;
+        dcache_clean_inv_range((void *)ms, sizeof(*ms));
+    }
 }
 
 static LM void zero_bytes(void *dst, uint32_t len) {
@@ -123,20 +214,140 @@ static LM void set_option_props(MenuProps *p, const char *label) {
     p->w[2] = (uint32_t)(uintptr_t)label;
 }
 
+/* Q/shortcut rows use a different 48-byte property layout: w[0] is the row
+ * style and w[4] is the icon resource (0xFF000000 | resource id).  Keep the
+ * text pointer fields populated as a fallback for shared label renderers. */
+static LM void set_flat_option_props(MenuProps *p, uint32_t style,
+                                     uint32_t icon, const char *label) {
+    zero_bytes(p, sizeof(*p));
+    p->w[0] = style;
+    p->w[1] = (uint32_t)(uintptr_t)label;
+    p->w[2] = (uint32_t)(uintptr_t)label;
+    p->w[4] = 0xFF000000u | icon;
+}
+
+/* RAW conversion uses a name-id/icon-id property layout, not direct string
+ * pointers.  Use valid stock RAW resource ids as safe placeholders until the
+ * RAW name table has dedicated extension entries. */
+static LM_HOOK __attribute__((noinline)) void set_raw_option_props(
+    MenuProps *p, uint32_t label_id, uint32_t icon_id) {
+    /* The generic extension row already has w[0]=0 and all other words
+     * zeroed; only replace the label pointer pair with RAW resource ids. */
+    p->w[1] = label_id;
+    p->w[2] = 0u;
+    p->w[3] = icon_id;
+}
+
 static LM void set_sentinel_props(MenuProps *p) {
     for (uint32_t i = 0u; i < 12u; ++i) p->w[i] = 0xFFFFFFFFu;
 }
 
-static LM void build_child_table(MenuTable *t, uint16_t group, uint32_t tid,
-                                 MenuEntry *entries, MenuProps *props,
-                                 uint32_t options) {
-    t->root_tbl_id = 0x58u;
+static LM_TASK void init_film_rows(MenuEntry *dst_e, MenuProps *dst_p,
+                                   const volatile MenuEntry *src_e,
+                                   const volatile MenuProps *src_p,
+                                   uint32_t rows) {
+    for (uint32_t i = 0u; i < rows; ++i) {
+        uint32_t item = src_e[i].item_val;
+        dst_e[i].item_val = item;
+        dst_e[i].sub_tbl = src_e[i].sub_tbl;
+        for (uint32_t w = 0u; w < 12u; ++w) dst_p[i].w[w] = src_p[i].w[w];
+    }
+    uint32_t n = rows;
+    dst_e[n].item_val = XT4_FILM_CUSTOM_ITEM;
+    dst_e[n].sub_tbl = 0u;
+    set_option_props(&dst_p[n], k_film_custom);
+    n++;
+    dst_e[n].item_val = XT4_FILM_RA_ITEM;
+    dst_e[n].sub_tbl = 0u;
+    set_option_props(&dst_p[n], k_film_ra);
+    n++;
+    dst_e[n].item_val = XT4_FILM_NN_ITEM;
+    dst_e[n].sub_tbl = 0u;
+    set_option_props(&dst_p[n], k_film_nn);
+    n++;
+    dst_e[n].item_val = 0x7FFFFFFEu;
+    dst_e[n].sub_tbl = 0u;
+    set_sentinel_props(&dst_p[n]);
+}
+
+static LM __attribute__((noinline)) void init_raw_table(void) {
+    const volatile MenuEntry *raw_e =
+        (const volatile MenuEntry *)(uintptr_t)XT4_RAW_ENTRIES;
+    const volatile MenuProps *raw_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_RAW_PROPS;
+    init_film_rows(g_raw_entries, g_raw_props, raw_e, raw_p,
+                   XT4_FILM_FLAT_ROWS);
+    for (uint32_t i = 0u; i < 3u; ++i)
+        set_raw_option_props(&g_raw_props[18u + i],
+                             0xA2u + 2u * i, 0xA3u + 2u * i);
+}
+
+static void init_film_tables(void) {
+    const volatile MenuEntry *still_e =
+        (const volatile MenuEntry *)(uintptr_t)XT4_FILM_STILL_ENTRIES;
+    const volatile MenuProps *still_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_FILM_STILL_PROPS;
+    const volatile MenuEntry *movie_e =
+        (const volatile MenuEntry *)(uintptr_t)XT4_FILM_MOVIE_ENTRIES;
+    const volatile MenuProps *movie_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_FILM_MOVIE_PROPS;
+    const volatile MenuEntry *fn_e =
+        (const volatile MenuEntry *)(uintptr_t)XT4_FILM_FN_ENTRIES;
+    const volatile MenuProps *fn_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_FILM_FN_PROPS;
+    const volatile MenuEntry *movie_fn_e =
+        (const volatile MenuEntry *)(uintptr_t)XT4_FILM_MOVIE_FN_ENTRIES;
+    const volatile MenuProps *movie_fn_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_FILM_MOVIE_FN_PROPS;
+    const volatile MenuEntry *flat_e =
+        (const volatile MenuEntry *)(uintptr_t)XT4_FILM_FLAT_ENTRIES;
+    const volatile MenuProps *flat_still_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_FILM_FLAT_STILL_PROPS;
+    const volatile MenuProps *flat_movie_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_FILM_FLAT_MOVIE_PROPS;
+    const volatile MenuProps *bkt_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_FILM_BKT_PROPS;
+    init_film_rows(g_film_entries, g_film_props, still_e, still_p,
+                   XT4_FILM_REAL_ROWS);
+    init_film_rows(g_film_movie_entries, g_film_movie_props, movie_e, movie_p,
+                   XT4_FILM_REAL_ROWS);
+    init_film_rows(g_film_fn_entries, g_film_fn_props, fn_e, fn_p,
+                   XT4_FILM_REAL_ROWS);
+    init_film_rows(g_film_movie_fn_entries, g_film_movie_fn_props,
+                   movie_fn_e, movie_fn_p, XT4_FILM_REAL_ROWS);
+    init_film_rows(g_film_flat_entries, g_film_flat_still_props, flat_e,
+                   flat_still_p, XT4_FILM_FLAT_ROWS);
+    init_film_rows(g_film_flat_entries, g_film_flat_movie_props, flat_e,
+                   flat_movie_p, XT4_FILM_FLAT_ROWS);
+    init_film_rows(g_film_flat_entries, g_film_bkt_props, flat_e, bkt_p,
+                   XT4_FILM_FLAT_ROWS);
+    init_raw_table();
+    /* The flat table has no per-item text/icon indirection of its own.  Use
+     * valid stock Q icon resources (PROVIA, Velvia and Classic Chrome) so the
+     * three rows render as selectable Q tiles; the full names remain in
+     * w[1]/w[2] and in the ordinary/Fn menus. */
+    const uint32_t flat_icons[3] = { 0x85Eu, 0x85Fu, 0x869u };
+    const char *flat_labels[3] = { k_film_custom, k_film_ra, k_film_nn };
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        set_flat_option_props(&g_film_flat_still_props[XT4_FILM_FLAT_ROWS + i],
+                              0x833u, flat_icons[i], flat_labels[i]);
+        set_flat_option_props(&g_film_flat_movie_props[XT4_FILM_FLAT_ROWS + i],
+                              0xAE8u, flat_icons[i], flat_labels[i]);
+    }
+}
+
+static __attribute__((noinline)) void build_child_table(
+                              MenuTable *t, uint16_t root, uint32_t parent,
+                              uint16_t group, uint32_t tid,
+                              MenuEntry *entries, MenuProps *props,
+                              uint32_t options) {
+    t->root_tbl_id = root;
     t->menu_type = 0u;
     t->disp_grp = group;
     t->pad06 = 0u;
     t->items_per_page = 8u;
     t->flags = 0u;
-    t->parent = XT4_IQ_TABLE;
+    t->parent = parent;
     t->entries = (uint32_t)(uintptr_t)entries;
     t->props48 = (uint32_t)(uintptr_t)props;
     t->tbl_id = tid;
@@ -151,7 +362,7 @@ static LM void build_child_table(MenuTable *t, uint16_t group, uint32_t tid,
 
 static LM void set_folder_name(volatile LutMenuShared *ms, uint32_t folder) {
     const char *s = g_folder_labels[folder < XT4_LUT_MAX_FOLDERS ? folder : 0u];
-    for (uint32_t i = 0u; i < 8u; ++i) {
+    for (uint32_t i = 0u; i < 6u; ++i) {
         char c = s[i];
         ms->folder_name[i] = c;
         if (c == '\0') break;
@@ -197,38 +408,35 @@ static LM void init_folder_labels(void) {
     }
 }
 
-LM void gfx_lut_menu_init(void) {
-    if (__atomic_exchange_n(&g_lut_menu_dbg[15], 1u, __ATOMIC_ACQ_REL) != 0u) return;
-    init_folder_labels();
-    const char *mode_labels[3] = { k_opt_off, k_opt_display, k_opt_both };
-    for (uint32_t i = 0u; i < 3u; ++i) set_option_props(&g_mode_props[i], mode_labels[i]);
-    build_child_table(&g_mode_table, XT4_MODE_GRP, 0x4E0u, g_mode_entries, g_mode_props, 3u);
-    for (uint32_t i = 0u; i < XT4_LUT_MAX_FOLDERS; ++i)
-        set_option_props(&g_folder_props[i], g_folder_labels[i]);
-    build_child_table(&g_folder_table, XT4_FOLDER_GRP, 0x4E1u,
-                      g_folder_entries, g_folder_props, XT4_LUT_MAX_FOLDERS);
-    for (uint32_t i = 0u; i < XT4_LUT_MAX_FILES; ++i) g_file_labels[i][0] = '\0';
-    for (uint32_t i = 0u; i < 65u; ++i) { g_file_entries[i].item_val = 0; g_file_entries[i].sub_tbl = 0; }
-    set_file_table(0u);
-    build_child_table(&g_file_table, XT4_FILE_GRP, 0x4E2u, g_file_entries, g_file_props, 1u);
+/* Kept in the free gap between AF text and the AF hook stubs.  It builds both
+ * the IQ mode-row subtable and the three inserted IQ rows. */
+static LE __attribute__((noinline)) void init_iq_and_mode_rows(void) {
+    build_child_table(&g_lut_mode_table, 0x58u, XT4_IQ_TABLE,
+                      XT4_LUT_MODE_GRP, XT4_LUT_MODE_TID,
+                      g_lut_mode_entries, g_lut_mode_props, 3u);
+    set_option_props(&g_lut_mode_props[0], k_mode_off);
+    set_option_props(&g_lut_mode_props[1], k_mode_display);
+    set_option_props(&g_lut_mode_props[2], k_mode_stills);
 
-    const volatile MenuEntry *src_e = (const volatile MenuEntry *)(uintptr_t)XT4_IQ_ENTRIES;
-    const volatile MenuProps *src_p = (const volatile MenuProps *)(uintptr_t)XT4_IQ_PROPS;
+    const volatile MenuEntry *src_e =
+        (const volatile MenuEntry *)(uintptr_t)XT4_IQ_ENTRIES;
+    const volatile MenuProps *src_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_IQ_PROPS;
     uint32_t d = 0u;
     for (uint32_t i = 0u; i < 4u; ++i, ++d) {
         g_iq_entries[d].item_val = src_e[i].item_val;
         g_iq_entries[d].sub_tbl = src_e[i].sub_tbl;
         for (uint32_t w = 0u; w < 12u; ++w) g_iq_props[d].w[w] = src_p[i].w[w];
     }
-    g_iq_entries[d].item_val = XT4_LUT_ROW_BASE;
-    g_iq_entries[d].sub_tbl = (uint32_t)(uintptr_t)&g_mode_table;
-    set_parent_props(&g_iq_props[d], k_row_custom);
+    g_iq_entries[d].item_val = XT4_LUT_ROW_MODE;
+    g_iq_entries[d].sub_tbl = (uint32_t)(uintptr_t)&g_lut_mode_table;
+    set_parent_props(&g_iq_props[d], k_film_custom);
     d++;
-    g_iq_entries[d].item_val = XT4_LUT_ROW_BASE + 1u;
+    g_iq_entries[d].item_val = XT4_LUT_ROW_FOLDER;
     g_iq_entries[d].sub_tbl = (uint32_t)(uintptr_t)&g_folder_table;
     set_parent_props(&g_iq_props[d], k_row_folder);
     d++;
-    g_iq_entries[d].item_val = XT4_LUT_ROW_BASE + 2u;
+    g_iq_entries[d].item_val = XT4_LUT_ROW_FILE;
     g_iq_entries[d].sub_tbl = (uint32_t)(uintptr_t)&g_file_table;
     set_parent_props(&g_iq_props[d], k_row_file);
     d++;
@@ -237,8 +445,80 @@ LM void gfx_lut_menu_init(void) {
         g_iq_entries[d].sub_tbl = src_e[i].sub_tbl;
         for (uint32_t w = 0u; w < 12u; ++w) g_iq_props[d].w[w] = src_p[i].w[w];
     }
+    dcache_clean_range(&g_lut_mode_table, sizeof(g_lut_mode_table));
+    dcache_clean_range(g_lut_mode_entries, sizeof(g_lut_mode_entries));
+    dcache_clean_range(g_lut_mode_props, sizeof(g_lut_mode_props));
+}
+
+static LM_HOOK __attribute__((noinline)) void init_movie_iq_rows(void) {
+    build_child_table(&g_movie_mode_table, 0x5Fu, XT4_IQ_MOVIE_TABLE,
+                      XT4_LUT_MODE_MOVIE_GRP, XT4_LUT_MODE_MOVIE_TID,
+                      g_lut_mode_entries, g_lut_mode_props, 3u);
+    build_child_table(&g_movie_folder_table, 0x5Fu, XT4_IQ_MOVIE_TABLE,
+                      XT4_FOLDER_GRP, 0x4E1u,
+                      g_folder_entries, g_folder_props, XT4_LUT_MAX_FOLDERS);
+    build_child_table(&g_movie_file_table, 0x5Fu, XT4_IQ_MOVIE_TABLE,
+                      XT4_FILE_GRP, 0x4E2u, g_file_entries, g_file_props, 1u);
+    const volatile MenuEntry *mv_e =
+        (const volatile MenuEntry *)(uintptr_t)XT4_IQ_MOVIE_ENTRIES;
+    const volatile MenuProps *mv_p =
+        (const volatile MenuProps *)(uintptr_t)XT4_IQ_MOVIE_PROPS;
+    uint32_t d = 0u;
+    for (uint32_t i = 0u; i < 4u; ++i, ++d) {
+        g_iq_movie_entries[d].item_val = mv_e[i].item_val;
+        g_iq_movie_entries[d].sub_tbl = mv_e[i].sub_tbl;
+        for (uint32_t w = 0u; w < 12u; ++w) g_iq_movie_props[d].w[w] = mv_p[i].w[w];
+    }
+    g_iq_movie_entries[d].item_val = XT4_LUT_ROW_MODE;
+    g_iq_movie_entries[d].sub_tbl = (uint32_t)(uintptr_t)&g_movie_mode_table;
+    set_parent_props(&g_iq_movie_props[d], k_film_custom);
+    d++;
+    g_iq_movie_entries[d].item_val = XT4_LUT_ROW_FOLDER;
+    g_iq_movie_entries[d].sub_tbl = (uint32_t)(uintptr_t)&g_movie_folder_table;
+    set_parent_props(&g_iq_movie_props[d], k_row_folder);
+    d++;
+    g_iq_movie_entries[d].item_val = XT4_LUT_ROW_FILE;
+    g_iq_movie_entries[d].sub_tbl = (uint32_t)(uintptr_t)&g_movie_file_table;
+    set_parent_props(&g_iq_movie_props[d], k_row_file);
+    d++;
+    for (uint32_t i = 4u; i < XT4_IQ_MOVIE_REAL_ROWS + 1u; ++i, ++d) {
+        g_iq_movie_entries[d].item_val = mv_e[i].item_val;
+        g_iq_movie_entries[d].sub_tbl = mv_e[i].sub_tbl;
+        for (uint32_t w = 0u; w < 12u; ++w) g_iq_movie_props[d].w[w] = mv_p[i].w[w];
+    }
+    dcache_clean_range(g_iq_movie_entries, sizeof(g_iq_movie_entries));
+    dcache_clean_range(g_iq_movie_props, sizeof(g_iq_movie_props));
+    dcache_clean_range(&g_movie_mode_table, sizeof(g_movie_mode_table));
+    dcache_clean_range(&g_movie_folder_table, sizeof(g_movie_folder_table));
+    dcache_clean_range(&g_movie_file_table, sizeof(g_movie_file_table));
+}
+
+LM void gfx_lut_menu_init(void) {
+    if (__atomic_exchange_n(&g_lut_menu_dbg[15], 1u, __ATOMIC_ACQ_REL) != 0u) return;
+    init_folder_labels();
+    for (uint32_t i = 0u; i < XT4_LUT_MAX_FOLDERS; ++i)
+        set_option_props(&g_folder_props[i], g_folder_labels[i]);
+    build_child_table(&g_folder_table, 0x58u, XT4_IQ_TABLE,
+                      XT4_FOLDER_GRP, 0x4E1u,
+                      g_folder_entries, g_folder_props, XT4_LUT_MAX_FOLDERS);
+    for (uint32_t i = 0u; i < XT4_LUT_MAX_FILES; ++i) g_file_labels[i][0] = '\0';
+    for (uint32_t i = 0u; i < 65u; ++i) { g_file_entries[i].item_val = 0; g_file_entries[i].sub_tbl = 0; }
+    set_file_table(0u);
+    build_child_table(&g_file_table, 0x58u, XT4_IQ_TABLE,
+                      XT4_FILE_GRP, 0x4E2u, g_file_entries, g_file_props, 1u);
+    init_film_tables();
+    init_iq_and_mode_rows();
+    init_movie_iq_rows();
 
     volatile LutMenuShared *ms = menu_state();
+    g_film_extension = XT4_FILM_EXT_STOCK;
+    g_film_extension_movie = XT4_FILM_EXT_STOCK;
+    g_film_mode_still = XT4_LUT_MODE_OFF;
+    g_film_mode_movie = XT4_LUT_MODE_OFF;
+    g_film_active_movie = 0u;
+    for (uint32_t i = 0u; i < XT4_FILM_BKT_SLOTS; ++i)
+        g_film_extension_bkt[i] = XT4_FILM_EXT_STOCK;
+    g_film_extension_raw = XT4_FILM_EXT_STOCK;
     zero_bytes((void *)ms, sizeof(*ms));
     ms->mode = XT4_LUT_MODE_OFF;
     ms->folder = 0u;
@@ -255,11 +535,22 @@ LM void gfx_lut_menu_init(void) {
 
     dcache_clean_range(g_iq_entries, sizeof(g_iq_entries));
     dcache_clean_range(g_iq_props, sizeof(g_iq_props));
-    dcache_clean_range(&g_mode_table, sizeof(g_mode_table));
     dcache_clean_range(&g_folder_table, sizeof(g_folder_table));
     dcache_clean_range(&g_file_table, sizeof(g_file_table));
-    dcache_clean_range(g_mode_entries, sizeof(g_mode_entries));
-    dcache_clean_range(g_mode_props, sizeof(g_mode_props));
+    dcache_clean_range(g_film_entries, sizeof(g_film_entries));
+    dcache_clean_range(g_film_props, sizeof(g_film_props));
+    dcache_clean_range(g_film_movie_entries, sizeof(g_film_movie_entries));
+    dcache_clean_range(g_film_movie_props, sizeof(g_film_movie_props));
+    dcache_clean_range(g_film_fn_entries, sizeof(g_film_fn_entries));
+    dcache_clean_range(g_film_fn_props, sizeof(g_film_fn_props));
+    dcache_clean_range(g_film_movie_fn_entries, sizeof(g_film_movie_fn_entries));
+    dcache_clean_range(g_film_movie_fn_props, sizeof(g_film_movie_fn_props));
+    dcache_clean_range(g_film_flat_entries, sizeof(g_film_flat_entries));
+    dcache_clean_range(g_film_flat_still_props, sizeof(g_film_flat_still_props));
+    dcache_clean_range(g_film_flat_movie_props, sizeof(g_film_flat_movie_props));
+    dcache_clean_range(g_film_bkt_props, sizeof(g_film_bkt_props));
+    dcache_clean_range(g_raw_entries, sizeof(g_raw_entries));
+    dcache_clean_range(g_raw_props, sizeof(g_raw_props));
     dcache_clean_range(g_folder_entries, sizeof(g_folder_entries));
     dcache_clean_range(g_folder_props, sizeof(g_folder_props));
     dcache_clean_range(g_folder_labels, sizeof(g_folder_labels));
@@ -271,11 +562,33 @@ static LM uint32_t is_custom_row(uint32_t item) {
     return item >= XT4_LUT_ROW_BASE && item <= XT4_LUT_ROW_BASE + 2u;
 }
 
+static LM uint32_t is_film_extra(uint32_t item) {
+    return item == XT4_FILM_CUSTOM_ITEM || item == XT4_FILM_RA_ITEM ||
+           item == XT4_FILM_NN_ITEM;
+}
+
+static LM uint32_t is_film_group(uint32_t group) {
+    return group == XT4_FILM_STILL_GRP || group == XT4_FILM_MOVIE_GRP ||
+           group == XT4_RAW_GROUP ||
+           (group >= XT4_FILM_BKT_FIRST && group <= XT4_FILM_BKT_LAST);
+}
+
+static LM volatile uint32_t *film_extension_ptr(uint32_t group) {
+    if (group == XT4_FILM_MOVIE_GRP) return &g_film_extension_movie;
+    if (group == XT4_RAW_GROUP) return &g_film_extension_raw;
+    if (group >= XT4_FILM_BKT_FIRST && group <= XT4_FILM_BKT_LAST)
+        return &g_film_extension_bkt[group - XT4_FILM_BKT_FIRST];
+    return &g_film_extension;
+}
+
 static LM uint32_t is_custom_group(uint32_t group, uint32_t *count) {
     volatile LutMenuShared *ms = menu_state();
-    if (group == XT4_MODE_GRP) { *count = 3u; return 1u; }
     if (group == XT4_FOLDER_GRP) { *count = XT4_LUT_MAX_FOLDERS; return 1u; }
     if (group == XT4_FILE_GRP) { *count = ms->file_count; return 1u; }
+    if (group == XT4_LUT_MODE_GRP || group == XT4_LUT_MODE_MOVIE_GRP) {
+        *count = 3u;
+        return 1u;
+    }
     return 0u;
 }
 
@@ -283,15 +596,23 @@ static LM void sync_shared(void) {
     dcache_clean_inv_range((void *)menu_state(), sizeof(LutMenuShared));
 }
 
-LM_HOOK uint32_t gfx_lut_menu_pred_hook(uint32_t group, uint32_t item, uint32_t *out) {
+uint32_t gfx_lut_menu_pred_hook(uint32_t group, uint32_t item, uint32_t *out) {
     g_lut_menu_dbg[1]++;
+    if (is_film_group(group)) {
+        g_lut_menu_dbg[12]++;
+        if (is_film_extra(item)) {
+            if (out) *out = 0u;
+            return 1u;
+        }
+        return 0u;
+    }
     if (group == XT4_IQ_GROUP && is_custom_row(item)) {
         g_lut_menu_dbg[2]++;
         if (out) *out = 0u;
         return 1u;
     }
     uint32_t count = 0u;
-    if (group == XT4_MODE_GRP || group == XT4_FOLDER_GRP || group == XT4_FILE_GRP)
+    if (group == XT4_FOLDER_GRP || group == XT4_FILE_GRP)
         sync_shared();
     if (is_custom_group(group, &count)) {
         g_lut_menu_dbg[2]++;
@@ -302,12 +623,21 @@ LM_HOOK uint32_t gfx_lut_menu_pred_hook(uint32_t group, uint32_t item, uint32_t 
 }
 
 LM_HOOK uint32_t gfx_lut_menu_get_hook(uint32_t group, uint32_t *out) {
-    g_lut_menu_dbg[3]++;
     volatile LutMenuShared *ms = menu_state();
-    if (group == XT4_MODE_GRP) {
-        g_lut_menu_dbg[4]++;
+    if (is_film_group(group)) {
+        g_lut_menu_dbg[12]++;
         sync_shared();
-        if (out) *out = ms->mode;
+        uint32_t ext = *film_extension_ptr(group);
+        if (ext >= XT4_FILM_EXT_CUSTOM && ext <= XT4_FILM_EXT_NN) {
+            if (out) *out = 0x1E2u + ext;
+            return 1u;
+        }
+        return 0u;
+    }
+    if (group == XT4_LUT_MODE_GRP || group == XT4_LUT_MODE_MOVIE_GRP) {
+        sync_shared();
+        if (out) *out = group == XT4_LUT_MODE_MOVIE_GRP ?
+            g_film_mode_movie : g_film_mode_still;
         return 1u;
     }
     if (group == XT4_FOLDER_GRP) {
@@ -327,13 +657,21 @@ LM_HOOK uint32_t gfx_lut_menu_get_hook(uint32_t group, uint32_t *out) {
 
 LM_HOOK uint32_t gfx_lut_menu_gate_hook(uint32_t mode, uint32_t group, uint32_t item, uint32_t *out) {
     g_lut_menu_dbg[5]++;
+    if (is_film_group(group)) {
+        g_lut_menu_dbg[12]++;
+        if (is_film_extra(item)) {
+            if (out) *out = (mode == 1u) ? 1u : 0u;
+            return 1u;
+        }
+        return 0u;
+    }
     if (group == XT4_IQ_GROUP && is_custom_row(item)) {
         g_lut_menu_dbg[6]++;
         if (out) *out = 0u;
         return 1u;
     }
     uint32_t count = 0u;
-    if (group == XT4_MODE_GRP || group == XT4_FOLDER_GRP || group == XT4_FILE_GRP)
+    if (group == XT4_FOLDER_GRP || group == XT4_FILE_GRP)
         sync_shared();
     if (is_custom_group(group, &count)) {
         g_lut_menu_dbg[6]++;
@@ -344,16 +682,103 @@ LM_HOOK uint32_t gfx_lut_menu_gate_hook(uint32_t mode, uint32_t group, uint32_t 
     return 0u;
 }
 
-LM_HOOK uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
+LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
     g_lut_menu_dbg[7]++;
     sync_shared();
     volatile LutMenuShared *ms = menu_state();
-    if (group == XT4_MODE_GRP && item < 3u) {
-        if (ms->mode != item) {
-            /* Mode is polled by the LUT task independently; do not bump the
-             * file generation here, so scrolling OFF -> DISPLAY ONLY ->
-             * STILLS + DISPLAY does not reload the same table twice. */
-            ms->mode = item;
+    if (is_film_group(group)) {
+        g_lut_menu_dbg[13]++;
+        g_lut_menu_dbg[14] = item;
+        uint32_t movie = group == XT4_FILM_MOVIE_GRP ? 1u : 0u;
+        uint32_t bkt = group >= XT4_FILM_BKT_FIRST &&
+                       group <= XT4_FILM_BKT_LAST;
+        uint32_t passive = bkt || group == XT4_RAW_GROUP;
+        volatile uint32_t *extp = film_extension_ptr(group);
+        if (is_film_extra(item)) {
+            uint32_t ext = XT4_FILM_EXT_STOCK;
+            if (item == XT4_FILM_CUSTOM_ITEM) ext = XT4_FILM_EXT_CUSTOM;
+            else if (item == XT4_FILM_RA_ITEM) ext = XT4_FILM_EXT_RA;
+            else if (item == XT4_FILM_NN_ITEM) ext = XT4_FILM_EXT_NN;
+            uint32_t mode = ext == XT4_FILM_EXT_CUSTOM ?
+                XT4_LUT_MODE_STILLS_DISPLAY : XT4_LUT_MODE_OFF;
+            *extp = ext;
+            if (passive) {
+                /* BKT slots are applied per exposure; the active shooting
+                 * state and shared LUT mode are not changed by this menu. */
+            } else if (movie) {
+                g_film_mode_movie = mode;
+                g_film_active_movie = 1u;
+            } else {
+                g_film_mode_still = mode;
+                g_film_active_movie = 0u;
+            }
+            if (!passive && ms->mode != mode) {
+                ms->mode = mode;
+                dcache_clean_inv_range((void *)ms, sizeof(*ms));
+            }
+            return 1u;
+        }
+        *extp = XT4_FILM_EXT_STOCK;
+        uint32_t target_mode = movie ? g_film_mode_movie : g_film_mode_still;
+        uint32_t idle_mode = target_mode == XT4_LUT_MODE_DISPLAY_ONLY ?
+            XT4_LUT_MODE_DISPLAY_ONLY : XT4_LUT_MODE_OFF;
+        if (passive) {
+            /* No active-mode transition for a bracket slot. */
+        } else if (movie) {
+            g_film_mode_movie = idle_mode;
+            g_film_active_movie = 1u;
+        } else {
+            g_film_mode_still = idle_mode;
+            g_film_active_movie = 0u;
+        }
+        if (!passive && ms->mode != idle_mode) {
+            ms->mode = idle_mode;
+            dcache_clean_inv_range((void *)ms, sizeof(*ms));
+        }
+        return 0u;
+    }
+    if (group == XT4_FILM_STILL_SUB_A || group == XT4_FILM_STILL_SUB_B) {
+        uint32_t idle_mode = g_film_mode_still == XT4_LUT_MODE_DISPLAY_ONLY ?
+            XT4_LUT_MODE_DISPLAY_ONLY : XT4_LUT_MODE_OFF;
+        g_film_extension = XT4_FILM_EXT_STOCK;
+        g_film_mode_still = idle_mode;
+        g_film_active_movie = 0u;
+        if (ms->mode != idle_mode) {
+            ms->mode = idle_mode;
+            dcache_clean_inv_range((void *)ms, sizeof(*ms));
+        }
+    }
+    if (group == XT4_FILM_MOVIE_SUB_A || group == XT4_FILM_MOVIE_SUB_B) {
+        uint32_t idle_mode = g_film_mode_movie == XT4_LUT_MODE_DISPLAY_ONLY ?
+            XT4_LUT_MODE_DISPLAY_ONLY : XT4_LUT_MODE_OFF;
+        g_film_extension_movie = XT4_FILM_EXT_STOCK;
+        g_film_mode_movie = idle_mode;
+        g_film_active_movie = 1u;
+        if (ms->mode != idle_mode) {
+            ms->mode = idle_mode;
+            dcache_clean_inv_range((void *)ms, sizeof(*ms));
+        }
+    }
+    if ((group == XT4_LUT_MODE_GRP || group == XT4_LUT_MODE_MOVIE_GRP) &&
+        item < 3u) {
+        uint32_t movie = group == XT4_LUT_MODE_MOVIE_GRP ? 1u : 0u;
+        volatile uint32_t *extp = movie ? &g_film_extension_movie :
+                                          &g_film_extension;
+        uint32_t mode = item;
+        if (item == 2u) {
+            *extp = XT4_FILM_EXT_CUSTOM;
+        } else {
+            *extp = XT4_FILM_EXT_STOCK;
+        }
+        if (movie) {
+            g_film_mode_movie = mode;
+            g_film_active_movie = 1u;
+        } else {
+            g_film_mode_still = mode;
+            g_film_active_movie = 0u;
+        }
+        if (ms->mode != mode) {
+            ms->mode = mode;
             dcache_clean_inv_range((void *)ms, sizeof(*ms));
         }
         g_lut_menu_dbg[8]++;
@@ -596,5 +1021,203 @@ __attribute__((naked, used, noinline, section(".text.lutmenu_hooks"))) void gfx_
         ".word 0x02051804\n"
         "1:\n"
         "pop {r0-r3, r12, pc}\n"
+    );
+}
+
+/* xt4-212 diverting the stock class producer to 0x01E0F040: keep the
+ * original producer class for stock simulations (this restores the stock
+ * B&W/SEPIA classes the donor had hijacked), and select the donor's NN/RA
+ * identity only for our extra menu entries.  CUSTOM uses the PROVIA class
+ * (5) so it keeps a normal colour/direct-LUT path independent of the
+ * previously selected film simulation. */
+__attribute__((naked, used, noinline))
+void gfx_film_virtual_branch_entry(void) {
+    __asm__ volatile(
+        "str r2, [sp, #-12]!\n"
+        "str lr, [sp, #8]\n"
+        "ldr r2, =g_raw_engine_depth\n"
+        "ldr r2, [r2]\n"
+        "cmp r2, #0\n"
+        "beq 15f\n"
+        "ldr r2, =g_film_extension_raw\n"
+        "ldr r2, [r2]\n"
+        "cmp r2, #0\n"
+        "bne 14f\n"
+        "15:\n"
+        "sub r12, r0, #0x5a\n"
+        "ldrb r12, [r12, #0x48]\n"
+        "cmp r12, #2\n"
+        "bne 10f\n"
+        "ldr r2, =g_film_extension_movie\n"
+        "b 11f\n"
+        "10:\n"
+        "ldr r2, =g_film_extension\n"
+        "b 11f\n"
+        "14:\n"
+        "ldr r2, =g_film_extension_raw\n"
+        "11:\n"
+        "ldr r2, [r2]\n"
+        "ldr r12, =g_film_active_extension\n"
+        "str r2, [r12]\n"
+        "cmp r2, #0\n"
+        "beq 5f\n"
+        "cmp r2, #1\n"
+        "beq 1f\n"
+        "cmp r2, #3\n"
+        "bhi 5f\n"
+        "mov r3, #10\n"
+        "rsb r2, r2, #4\n"
+        "strb r2, [r0, #0x1b]\n"
+        "strb r3, [r0]\n"
+        "b 4f\n"
+        "1:\n"
+        "mov r3, #5\n"
+        "mov r2, #0\n"
+        "strb r2, [r0, #0x1b]\n"
+        "strb r3, [r0]\n"
+        "b 4f\n"
+        "5:\n"
+        "mov r2, #0\n"
+        "strb r2, [r0, #0x1b]\n"
+        "strb r3, [r0]\n"
+        "4:\n"
+        "ldr r2, =g_raw_engine_depth\n"
+        "ldr r2, [r2]\n"
+        "cmp r2, #0\n"
+        "beq 16f\n"
+        "ldr r2, =g_film_extension_raw\n"
+        "ldr r2, [r2]\n"
+        "cmp r2, #0\n"
+        "bne 12f\n"
+        "16:\n"
+        "sub r12, r0, #0x5a\n"
+        "ldrb r12, [r12, #0x48]\n"
+        "cmp r12, #2\n"
+        "moveq r12, #1\n"
+        "movne r12, #0\n"
+        "ldr r2, =g_film_active_movie\n"
+        "ldr r2, [r2]\n"
+        "cmp r2, r12\n"
+        "beq 12f\n"
+        "mov r0, r12\n"
+        "bl gfx_film_sync_mode\n"
+        "12:\n"
+        "ldr lr, [sp, #8]\n"
+        "ldr r2, [sp], #12\n"
+        "ldr pc, =0x02098bb0\n"
+        ".ltorg\n"
+    );
+}
+
+/* In-camera RAW conversion has its own film selector (group 0x677) and
+ * independent commit function at 0x020375D4.  For the three synthetic items,
+ * store the requested extension and commit legal PROVIA base parameters
+ * (item 0) through the original function.  Original items replay unchanged. */
+LE __attribute__((naked, used, noinline))
+void gfx_film_raw_commit_entry(void) {
+    __asm__ volatile(
+        "movw r12, #0x677\n"
+        "cmp r0, r12\n"
+        "bne 1f\n"
+        "movw r12, #0x1e3\n"
+        "sub r12, r1, r12\n"
+        "cmp r12, #2\n"
+        "bhi 6f\n"
+        "add r2, r12, #1\n"
+        "mov r1, #0\n"
+        "b 7f\n"
+        "6:\n"
+        "mov r2, #0\n"
+        "7:\n"
+        "ldr r3, =g_film_extension_raw\n"
+        "str r2, [r3]\n"
+        "1:\n"
+        ".word 0xE92D4BF0\n"
+        ".word 0xE28DB01C\n"
+        "ldr pc, =0x020375DC\n"
+        ".ltorg\n"
+    );
+}
+
+/* Both RAW-conversion engine call sites carry ten arguments (r0-r3 plus six
+ * words on the stack).  Copy those stack arguments to our own aligned frame
+ * and keep the saved registers above the call frame so the original engine
+ * observes the exact incoming ABI. */
+__attribute__((naked, used, noinline))
+uint32_t gfx_film_raw_engine_wrap(void) {
+    __asm__ volatile(
+        "push {r4,r5,r6,lr}\n"
+        "sub sp, sp, #24\n"
+        "ldr r4, =g_raw_engine_depth\n"
+        "ldr r5, [r4]\n"
+        "add r5, r5, #1\n"
+        "str r5, [r4]\n"
+        "add r4, sp, #40\n"
+        "ldmia r4!, {r5,r12,lr}\n"
+        "stmia sp, {r5,r12,lr}\n"
+        "ldmia r4!, {r5,r12,lr}\n"
+        "str r5, [sp, #12]\n"
+        "str r12, [sp, #16]\n"
+        "str lr, [sp, #20]\n"
+        "ldr r12, =0x021A27C8\n"
+        "blx r12\n"
+        "ldr r4, =g_raw_engine_depth\n"
+        "ldr r5, [r4]\n"
+        "sub r5, r5, #1\n"
+        "str r5, [r4]\n"
+        "add sp, sp, #24\n"
+        "pop {r4,r5,r6,pc}\n"
+        ".ltorg\n"
+    );
+}
+
+/* Fuji MakerNote 0x1401 FilmMode encoder at 0x0221D1B0.
+ * NN/RA use Fuji's standard 0x0A00/0x0B00 codes.  CUSTOM has no standard
+ * profile, so it is tagged as the legal color PROVIA base (0x0000) instead
+ * of leaving a donor/B&W code.  All stock simulations run the original. */
+LE __attribute__((naked, used, noinline))
+void gfx_film_metadata_filmmode_entry(void) {
+    __asm__ volatile(
+        "ldr r2, =g_film_active_extension\n"
+        "ldr r2, [r2]\n"
+        "cmp r2, #3\n"
+        "bne 1f\n"
+        "movw r0, #0x0a00\n"
+        "bx lr\n"
+        "1:\n"
+        "cmp r2, #2\n"
+        "bne 2f\n"
+        "movw r0, #0x0b00\n"
+        "bx lr\n"
+        "2:\n"
+        "cmp r2, #1\n"
+        "bne 3f\n"
+        "mov r0, #0\n"
+        "bx lr\n"
+        "3:\n"
+        "str r11, [sp, #-4]!\n"
+        "add r11, sp, #0\n"
+        "ldr pc, =0x0221d1b8\n"
+        ".ltorg\n"
+    );
+}
+
+/* Fuji MakerNote 0x1003 Saturation encoder at 0x0221CAB4.  The three extra
+ * film modes are color simulations, so clear any inherited mono/sepia
+ * saturation marker with the standard 0x8000 Film Simulation value. */
+__attribute__((naked, used, noinline))
+void gfx_film_metadata_saturation_entry(void) {
+    __asm__ volatile(
+        "ldr r2, =g_film_active_extension\n"
+        "ldr r2, [r2]\n"
+        "cmp r2, #0\n"
+        "beq 1f\n"
+        "movw r0, #0x8000\n"
+        "bx lr\n"
+        "1:\n"
+        "str r11, [sp, #-4]!\n"
+        "add r11, sp, #0\n"
+        "ldr pc, =0x0221cabc\n"
+        ".ltorg\n"
     );
 }

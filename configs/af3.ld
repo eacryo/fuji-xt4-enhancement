@@ -8,6 +8,6 @@ SECTIONS {
 
  .bss 0x4930000 (NOLOAD) : { *(.bss*) *(COMMON) } :data
  /DISCARD/ : { *(.ARM.exidx*) *(.comment*) *(.note*) }
- ASSERT(SIZEOF(.text)<=0x4c00,"AF三窗代码超过跳板前空间")
+ASSERT(SIZEOF(.text)<=0x4200,"AF三窗代码超过跳板前空间")
  ASSERT(SIZEOF(.bss)<=2097152,"AF三窗上下文及图像缓冲超过声明容量")
 }

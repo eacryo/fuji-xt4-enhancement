@@ -76,7 +76,7 @@ def read_stub_literal(image: bytes, stub: int, slot_size: int) -> list[int]:
 
 
 def verify_hooks(image: bytes, hooks: dict, cfg: dict, lut_symbols: dict[str, int],
-                 container: dict) -> None:
+                 hot_symbols: dict[str, int], container: dict) -> None:
     symbols = cfg["dispatch_symbols"]
     tramp_base = int(str(cfg["trampoline_base"]), 0)
     entry_for = {name: tramp_base + index * 8 for index, name in enumerate(symbols)}
@@ -100,7 +100,7 @@ def verify_hooks(image: bytes, hooks: dict, cfg: dict, lut_symbols: dict[str, in
         name = hook["name"]
         site = int(str(hook["xt4_site"]), 0)
         word = struct.unpack_from("<I", image, site)[0]
-        if (word & 0x0E000000) != 0x0A000000:
+        if (word & 0x0F000000) != 0x0B000000:
             fail(f"{name}: direct BL site {site:#x} is not a BL")
         target = decode_branch_target(site, word)
         if name.startswith("lut_"):
@@ -109,6 +109,12 @@ def verify_hooks(image: bytes, hooks: dict, cfg: dict, lut_symbols: dict[str, in
                 fail(f"{name}: missing LUT symbol {hook['target']}")
             if target != expected:
                 fail(f"{name}: LUT hook target {target:#x} != {expected:#x}")
+        elif hook.get("fixed") or name.startswith("raw_"):
+            expected = hot_symbols.get(hook["target"])
+            if expected is None:
+                fail(f"{name}: missing fixed-controller symbol {hook['target']}")
+            if target != expected:
+                fail(f"{name}: fixed hook target {target:#x} != {expected:#x}")
         else:
             expected = entry_for[hook["target"]]
             if target != expected:
@@ -167,8 +173,10 @@ def main(argv: list[str] | None = None) -> int:
     if container["abi_version"] != int(cfg["abi_version"]):
         fail("container ABI version mismatch")
     lut_symbols = load_symbols_bytes(build_args.lut_elf.read_bytes(), build_args.lut_elf.name)
+    hot_symbols = load_symbols_bytes(build_args.hotswap_elf.read_bytes(),
+                                     build_args.hotswap_elf.name)
     check_elf_matches_image(build_args.hotswap_elf, image)
-    verify_hooks(image, hooks, cfg, lut_symbols, container)
+    verify_hooks(image, hooks, cfg, lut_symbols, hot_symbols, container)
 
     # Slot A in the container must be exactly the A code embedded in ffboot.
     for seg in container["slots"][0]["segments"]:

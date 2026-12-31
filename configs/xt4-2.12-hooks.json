@@ -229,6 +229,24 @@
       "target": "gfx_lut_enabled",
       "stock_bytes": "a9ffffeb",
       "note": "X-T4-only: stock LUT enable 0x0208B288 call in the stock wrapper (r1=0 still). Calls stock enable first; overrides 0->1 only when ready && ctx[0x148]!=7 && helper(ctx)==0 && STILLS+DISPLAY."
+    },
+    {
+      "name": "raw_engine_first",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x02249790",
+      "target": "gfx_film_raw_engine_wrap",
+      "stock_bytes": "0c64fdeb",
+      "fixed": true,
+      "note": "RAW conversion engine BL site 1: brackets the original 10-argument 0x021A27C8 call with g_raw_engine_depth so the film class producer can select g_film_extension_raw."
+    },
+    {
+      "name": "raw_engine_second",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x0224A854",
+      "target": "gfx_film_raw_engine_wrap",
+      "stock_bytes": "db5ffdeb",
+      "fixed": true,
+      "note": "RAW conversion engine BL site 2: same depth bracket around the second 0x021A27C8 call."
     }
   ],
   "fixed_patches": [
@@ -273,6 +291,38 @@
       "target": "gfx_lut_menu_commit_entry",
       "stock_bytes": "f04f2de920b08de2",
       "note": "Experimental on-camera LUT menu: menu_commit entry trampoline."
+    },
+    {
+      "name": "film_virtual_branch",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x01E0F040",
+      "target": "gfx_film_virtual_branch_entry",
+      "stock_bytes": "04202de50020a0e3",
+      "note": "xt4-212 base: replace the donor's fixed SEPIA/MONOCHROME remap with our FILM_EXTENSION state. Stock entries keep their original class, CUSTOM uses the PROVIA class, and only the extra NN/RA entries select the donor's marker/LUT identity."
+    },
+    {
+      "name": "film_raw_commit",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x020375D4",
+      "target": "gfx_film_raw_commit_entry",
+      "stock_bytes": "f04b2de91cb08de2",
+      "note": "In-camera RAW conversion film commit (group 0x677): synthetic items store g_film_extension_raw and commit legal PROVIA base via the original function; stock items replay unchanged."
+    },
+    {
+      "name": "film_makernote_filmmode",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x0221D1B0",
+      "target": "gfx_film_metadata_filmmode_entry",
+      "stock_bytes": "04b02de500b08de2",
+      "note": "Fuji MakerNote FilmMode (tag 0x1401): NN=0x0A00, RA=0x0B00, CUSTOM=legal color base 0x0000; stock paths replay the original encoder."
+    },
+    {
+      "name": "film_makernote_saturation",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x0221CAB4",
+      "target": "gfx_film_metadata_saturation_entry",
+      "stock_bytes": "04b02de500b08de2",
+      "note": "Fuji MakerNote Saturation (tag 0x1003): clear inherited mono/sepia markers for the three extra color modes (standard Film Simulation 0x8000)."
     }
   ],
   "symbol_patches": [
@@ -289,6 +339,202 @@
       "target": "g_iq_props",
       "stock_bytes": "206b5101",
       "note": "IMAGE QUALITY MenuTable.props48 -> controller BSS extension row properties."
+    },
+    {
+      "name": "lut_menu_movie_iq_entries",
+      "xt4_site": "0x014F3C84",
+      "target": "g_iq_movie_entries",
+      "stock_bytes": "d0394f01",
+      "note": "Movie IMAGE QUALITY MenuTable.entries -> controller BSS extension table with IQ LUT mode/folder/file rows."
+    },
+    {
+      "name": "lut_menu_movie_iq_props",
+      "xt4_site": "0x014F3C88",
+      "target": "g_iq_movie_props",
+      "stock_bytes": "303a4f01",
+      "note": "Movie IMAGE QUALITY MenuTable.props48 -> extended movie IQ row properties."
+    },
+    {
+      "name": "film_still_main_entries",
+      "xt4_site": "0x01515934",
+      "target": "g_film_entries",
+      "stock_bytes": "c0505101",
+      "note": "Main still FILM SIMULATION MenuTable.entries -> extended 12+3 rows."
+    },
+    {
+      "name": "film_still_main_props",
+      "xt4_site": "0x01515938",
+      "target": "g_film_props",
+      "stock_bytes": "28515101",
+      "note": "Main still FILM SIMULATION MenuTable.props48 -> extended properties."
+    },
+    {
+      "name": "film_still_b_entries",
+      "xt4_site": "0x01515954",
+      "target": "g_film_entries",
+      "stock_bytes": "c0505101",
+      "note": "Second still FILM SIMULATION MenuTable.entries -> extended 12+3 rows."
+    },
+    {
+      "name": "film_still_b_props",
+      "xt4_site": "0x01515958",
+      "target": "g_film_props",
+      "stock_bytes": "28515101",
+      "note": "Second still FILM SIMULATION MenuTable.props48 -> extended properties."
+    },
+    {
+      "name": "film_still_c_entries",
+      "xt4_site": "0x014EC2AC",
+      "target": "g_film_fn_entries",
+      "stock_bytes": "70b94e01",
+      "note": "Static Fn FILM SIMULATION MenuTable.entries -> its own extended rows (preserves Fn filter subtable pointers)."
+    },
+    {
+      "name": "film_still_c_props",
+      "xt4_site": "0x014EC2B0",
+      "target": "g_film_fn_props",
+      "stock_bytes": "d8b94e01",
+      "note": "Static Fn FILM SIMULATION MenuTable.props48 -> its own extended properties."
+    },
+    {
+      "name": "film_q_still_entries",
+      "xt4_site": "0x015045E4",
+      "target": "g_film_flat_entries",
+      "stock_bytes": "603d5001",
+      "note": "Q/shortcut still flat film list entries -> extended 18+3 rows."
+    },
+    {
+      "name": "film_q_still_props",
+      "xt4_site": "0x015045E8",
+      "target": "g_film_flat_still_props",
+      "stock_bytes": "f83d5001",
+      "note": "Q/shortcut still flat film list properties -> restored labels and extras."
+    },
+    {
+      "name": "film_movie_a_entries",
+      "xt4_site": "0x015158F4",
+      "target": "g_film_movie_entries",
+      "stock_bytes": "08565101",
+      "note": "Movie FILM SIMULATION MenuTable.entries -> extended 12+3 rows."
+    },
+    {
+      "name": "film_movie_a_props",
+      "xt4_site": "0x015158F8",
+      "target": "g_film_movie_props",
+      "stock_bytes": "70565101",
+      "note": "Movie FILM SIMULATION MenuTable.props48 -> extended properties."
+    },
+    {
+      "name": "film_movie_b_entries",
+      "xt4_site": "0x01515914",
+      "target": "g_film_movie_entries",
+      "stock_bytes": "08565101",
+      "note": "Second movie FILM SIMULATION MenuTable.entries -> shared extended rows."
+    },
+    {
+      "name": "film_movie_b_props",
+      "xt4_site": "0x01515918",
+      "target": "g_film_movie_props",
+      "stock_bytes": "70565101",
+      "note": "Second movie FILM SIMULATION MenuTable.props48 -> shared extended properties."
+    },
+    {
+      "name": "film_movie_c_entries",
+      "xt4_site": "0x014EC1A4",
+      "target": "g_film_movie_fn_entries",
+      "stock_bytes": "b8be4e01",
+      "note": "Movie Fn FILM SIMULATION MenuTable.entries -> its own extended rows (preserves Fn movie filter subtable pointers)."
+    },
+    {
+      "name": "film_movie_c_props",
+      "xt4_site": "0x014EC1A8",
+      "target": "g_film_movie_fn_props",
+      "stock_bytes": "20bf4e01",
+      "note": "Movie Fn FILM SIMULATION MenuTable.props48 -> its own extended properties."
+    },
+    {
+      "name": "film_movie_opt_entries",
+      "xt4_site": "0x014EC1C4",
+      "target": "g_film_movie_fn_entries",
+      "stock_bytes": "b8be4e01",
+      "note": "MOVIE OPTIMIZED CONTROL film row entries -> shared movie Fn extended rows."
+    },
+    {
+      "name": "film_movie_opt_props",
+      "xt4_site": "0x014EC1C8",
+      "target": "g_film_movie_fn_props",
+      "stock_bytes": "20bf4e01",
+      "note": "MOVIE OPTIMIZED CONTROL film row properties -> shared movie Fn extended properties."
+    },
+    {
+      "name": "film_q_movie_entries",
+      "xt4_site": "0x015045C4",
+      "target": "g_film_flat_entries",
+      "stock_bytes": "88415001",
+      "note": "Q/shortcut movie flat film list entries -> shared extended 18+3 rows."
+    },
+    {
+      "name": "film_q_movie_props",
+      "xt4_site": "0x015045C8",
+      "target": "g_film_flat_movie_props",
+      "stock_bytes": "20425001",
+      "note": "Q/shortcut movie flat film list properties -> restored labels and extras."
+    },
+    {
+      "name": "film_bkt1_entries",
+      "xt4_site": "0x015144B4",
+      "target": "g_film_flat_entries",
+      "stock_bytes": "78405101",
+      "note": "BKT FILM 1 flat film list entries -> shared extended 18+3 rows."
+    },
+    {
+      "name": "film_bkt1_props",
+      "xt4_site": "0x015144B8",
+      "target": "g_film_bkt_props",
+      "stock_bytes": "10415101",
+      "note": "BKT FILM 1 properties -> extended copy with BKT fallback labels."
+    },
+    {
+      "name": "film_bkt2_entries",
+      "xt4_site": "0x015148FC",
+      "target": "g_film_flat_entries",
+      "stock_bytes": "c0445101",
+      "note": "BKT FILM 2 flat film list entries -> shared extended 18+3 rows."
+    },
+    {
+      "name": "film_bkt2_props",
+      "xt4_site": "0x01514900",
+      "target": "g_film_bkt_props",
+      "stock_bytes": "58455101",
+      "note": "BKT FILM 2 properties -> shared extended BKT properties."
+    },
+    {
+      "name": "film_bkt3_entries",
+      "xt4_site": "0x01514D44",
+      "target": "g_film_flat_entries",
+      "stock_bytes": "08495101",
+      "note": "BKT FILM 3 flat film list entries -> shared extended 18+3 rows."
+    },
+    {
+      "name": "film_bkt3_props",
+      "xt4_site": "0x01514D48",
+      "target": "g_film_bkt_props",
+      "stock_bytes": "a0495101",
+      "note": "BKT FILM 3 properties -> shared extended BKT properties."
+    },
+    {
+      "name": "film_raw_entries",
+      "xt4_site": "0x014FD244",
+      "target": "g_raw_entries",
+      "stock_bytes": "08ce4f01",
+      "note": "In-camera RAW conversion FILM SIMULATION table entries -> own extended 18+3 rows."
+    },
+    {
+      "name": "film_raw_props",
+      "xt4_site": "0x014FD248",
+      "target": "g_raw_props",
+      "stock_bytes": "a0ce4f01",
+      "note": "In-camera RAW conversion FILM SIMULATION table properties -> own extended properties."
     }
   ]
 }

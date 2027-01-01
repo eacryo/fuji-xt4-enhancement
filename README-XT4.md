@@ -264,6 +264,16 @@ LUT Phase 1 原型实验包（安全 FULL + 日志 + `lut.elf`，**模拟器验�
 
 ## 构建与检查
 
+仓库不提交/上传修改好的固件；请在本地使用跨平台一键命令构建（只需 Python 3 标准库 + LLVM `clang` 和 `ld.lld`，不依赖 `sh`/`awk`/Homebrew 固定路径）：
+
+```sh
+python3 tools/build_firmware.py --base-dir /path/to/base
+```
+
+Windows 使用 `py tools\build_firmware.py --base-dir C:\path\to\base`。`base` 目录需包含用户自备的 `ffboot.bin`/`ffinit.bin`（也识别大写 `FFBOOT.BIN`/`FFINIT.BIN`），也可用 `--base-ffboot`、`--base-ffinit`。默认 `ai-menu` profile 生成安全 FULL + A/B 热更新 + AI AF/菜单 + Fn/Q 快捷键 + LUT 延迟加载的本地镜像到 `artifacts/xt4-ai-menu/`，产物目录已被 `.gitignore` 忽略；另有 `ai-no-menu`、`full-hotswap`、`full`、`default` profile，详见 [README.md](README.md) 第三节。可加 `--output` 指定新目录、`--stock-ffboot` 恢复原厂胶片资源、`--clang` 指定 LLVM；输出目录已存在时不会覆盖。
+
+`--stock-ffboot` 可选：不提供时保留 base 自身的胶片资源；要复现当前 AI 菜单实验包的资源恢复结果，请同时传入官方 2.12 `ffboot.bin`。以下 `sh build_arm.sh` 步骤保留给 POSIX 高级/实验构建：
+
 ```sh
 sh tools/run_checks.sh
 ```

@@ -183,6 +183,26 @@ python3 tools/make_sdota_delta.py \
 - Python 3；运行 Unicorn 回归还需 `capstone`、`unicorn`、`pyelftools`；
 - 生成 openfugaku base 需要 Rust/Cargo 和 Git。
 
+### 0. 一键跨平台构建（推荐）
+
+修改后的固件只在本地生成，不会上传到仓库（`artifacts/`、`build/` 均在 `.gitignore` 中）。准备好自备的 base 对（目录中需有 `ffboot.bin`/`ffinit.bin`，Windows/相机卡上的大写 `FFBOOT.BIN`/`FFINIT.BIN` 也可识别）后，在仓库根目录执行一条命令：
+
+```sh
+python3 tools/build_firmware.py --base-dir /path/to/base
+```
+
+Windows PowerShell / CMD：
+
+```bat
+py tools\build_firmware.py --base-dir C:\path\to\base
+```
+
+也可以用 `--base-ffboot` 和 `--base-ffinit` 分别指定两个文件。命令会完成模块编译、热换容器打包和最终镜像组装，默认 profile 为 `ai-menu`（安全 FULL + A/B 热更新 + AI AF/菜单 + Fn/Q 快捷键 + LUT 延迟加载），输出到 `artifacts/xt4-ai-menu/`；输出已存在时需要指定新的 `--output`，或自行清理旧目录。
+
+可用 profile：`ai-menu`（默认）、`ai-no-menu`、`full-hotswap`、`full`、`default`；可用 `--stock-ffboot` 指定官方 2.12 `ffboot.bin` 以恢复原厂胶片资源（不提供时保留 base 自身的胶片资源；要复现当前 AI 菜单实验包的资源恢复结果，请同时传入官方 stock ffboot）。构建脚本只要求 Python 3 标准库 + LLVM `clang` 与 `lld`（打包需要 `ld.lld`），不依赖 `sh`、`awk`、Homebrew 固定路径或 `/tmp`；Windows 可安装官方 LLVM 后将 `clang.exe`/`ld.lld.exe` 所在目录加入 `PATH`，或用 `--clang` 指定。macOS Homebrew 和 Linux 发行版自带的 LLVM 包同样适用。
+
+仓库中的 `build_arm.sh` 仍保留给 POSIX 高级/实验构建（AC48、第四窗等）；普通用户优先使用上面的 Python 一键命令。
+
 ### 1. 从官方原厂固件生成干净的 fast-read base
 
 openfugaku 的 `xp4_fast_sd_card` 示例会校验官方 DAT 身份，输出**纯原厂 2.12** + fast SD read 的 `ffboot.bin` / `ffinit.bin`：
@@ -197,7 +217,7 @@ cd /Users/ceres/IdeaProjects/fuji-xt4-face
 
 预期输出：`/tmp/xt4-stock-fast/ffboot.bin` 与 `ffinit.bin`。该 base 是纯原厂内容，**不含** `xt4-212-patcher` 的额外胶片模拟/Nostalgic Neg./REALA ACE 等改动。
 
-### 2. 构建本项目的模块
+### 2. 分步构建本项目的模块（POSIX）
 
 ```sh
 GFX_AF3_FULL=1 GFX_HOTSWAP=1 OUT=/tmp/xt4-hs-build sh build_arm.sh
@@ -205,7 +225,7 @@ GFX_AF3_FULL=1 GFX_HOTSWAP=1 OUT=/tmp/xt4-hs-build sh build_arm.sh
 
 `GFX_AF3_FULL=1` 启用安全 FULL AF/眼增强；`GFX_HOTSWAP=1` 同时构建 A/B 热更新控制器、无线日志和页差分路径。输出包括 `af3-log.elf`、`logger.elf`、`eye_flow_model_log.elf`、`eye_window36.elf`、`lut.elf`、`hotswap.elf`、`HOTSWAP.BIN`。
 
-### 3. 组装修改后的 `ffboot.bin` / `ffinit.bin`
+### 3. 分步组装修改后的 `ffboot.bin` / `ffinit.bin`
 
 ```sh
 python3 tools/build_xt4_image.py \
@@ -299,7 +319,8 @@ ffinit 输入: openfugaku xp4_fast_sd_card 输出 (02893d17…8c454)
 
 ## 六、构建与文件说明
 
-- 主构建脚本：[build_arm.sh](build_arm.sh)，镜像组装：[tools/build_xt4_image.py](tools/build_xt4_image.py)，A/B 容器：[tools/build_hotswap.py](tools/build_hotswap.py)。
+- 跨平台一键构建：[tools/build_firmware.py](tools/build_firmware.py)（推荐；Python 3 + LLVM clang/lld）。
+- 主 POSIX 构建脚本：[build_arm.sh](build_arm.sh)，镜像组装：[tools/build_xt4_image.py](tools/build_xt4_image.py)，A/B 容器：[tools/build_hotswap.py](tools/build_hotswap.py)。
 - 服务端：[tools/hotswap_server.py](tools/hotswap_server.py)；页差分生成：[tools/make_sdota_delta.py](tools/make_sdota_delta.py)；fast ffinit base 对齐：[tools/retarget_fast_ffinit.py](tools/retarget_fast_ffinit.py)。
 - 开发与硬件证据：[README-XT4.md](README-XT4.md)、[HOTSWAP.md](docs/xt4/HOTSWAP.md)、[SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md)、[SD-LUT-MENU-PROTOTYPE.md](docs/xt4/SD-LUT-MENU-PROTOTYPE.md)、[KEYLESS-UPDATE.md](docs/xt4/KEYLESS-UPDATE.md)。
 - 真机证据目录：[docs/xt4/evidence/](docs/xt4/evidence/)；当前 v17 差分证据：[sd-delta-v16-v17-20261230.txt](docs/xt4/evidence/sd-delta-v16-v17-20261230.txt)；此前损坏历史与根因更正：[sd-ota-card-corruption-20261230.txt](docs/xt4/evidence/sd-ota-card-corruption-20261230.txt)。

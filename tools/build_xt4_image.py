@@ -1896,11 +1896,18 @@ def main(argv: list[str] | None = None) -> int:
             "entry hooks were not all installed: "
             f"installed={len(hook_report['entry_hooks'])} "
             f"expected={len(manifest.get('entry_hooks', []))}")
-    if len(hook_report["symbol_patches"]) != len(manifest.get("symbol_patches", [])):
+    installed_symbol_patches = {
+        hook["name"] for hook in hook_report["symbol_patches"]
+    }
+    missing_symbol_patches = [
+        hook["name"] for hook in manifest.get("symbol_patches", [])
+        if not hook.get("optional")
+        and hook["name"] not in installed_symbol_patches
+    ]
+    if missing_symbol_patches:
         raise BuildError(
-            "symbol patches were not all installed: "
-            f"installed={len(hook_report['symbol_patches'])} "
-            f"expected={len(manifest.get('symbol_patches', []))}")
+            "required symbol patches were not installed: "
+            f"{', '.join(missing_symbol_patches)}")
     wants_eye_result = af_features["empty_rescue"] or af_features["fourth"]
     eye_result_installed = any(
         hook["name"] == "eye_result" for hook in hook_report["direct_bl_hooks"])

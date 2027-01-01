@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """FujiMod application-start regression for the AI AF MODE menu row.
 
-Navigates IMAGE QUALITY -> AI AF MODE -> OFF and checks that the stock menu
-engine reaches the new child table and commits item 2 into the fixed AI mode
-state.  Also dumps the child table built in the reserved AI BSS block.
+Navigates AF/MF SETTING -> first row AI AF MODE -> OFF and checks that the
+stock menu engine reaches the new child table and commits item 2 into the
+fixed AI mode state.  Also dumps the AF/MF extension built in the reserved AI
+BSS-range block.
 """
 from __future__ import annotations
 
@@ -24,25 +25,27 @@ from test_lut_menu_emulator import (  # noqa: E402
 )
 
 AI_MENU_BLOCK = 0x045DF000
-AI_STILL_GRP = 0x7DE
-AI_MOVIE_GRP = 0x7DF
+AFMF_ENTRIES = 0x045DF100
+AI_MODE_GRP = 0x7DE
 SHARED_ADDR = 0x0450FF00
 
 
 def ai_off_actions() -> list[dict]:
-    """IMAGE QUALITY row 7 -> AI AF MODE -> item 2 (OFF)."""
-    actions = [{"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}}]
-    actions += [{"at_ms": 8000 + 600 * i,
-                 "press": {"control": "DOWN", "hold_ms": 100}}
-                for i in range(7)]
-    actions += [
-        {"at_ms": 12500, "press": {"control": "EXE_M", "hold_ms": 100}},
-        {"at_ms": 13400, "press": {"control": "DOWN", "hold_ms": 100}},
-        {"at_ms": 13800, "press": {"control": "DOWN", "hold_ms": 100}},
-        {"at_ms": 14600, "press": {"control": "EXE_M", "hold_ms": 100}},
-        {"at_ms": 16000, "press": {"control": "DISP_B", "hold_ms": 100}},
-        {"at_ms": 17000, "press": {"control": "S1", "hold_ms": 800}},
-        {"at_ms": 19000, "press": {"control": "S2", "hold_ms": 150}},
+    """AF/MF SETTING first row -> AI AF MODE -> item 2 (OFF)."""
+    actions = [
+        {"at_ms": 7000, "press": {"control": "EXE_M", "hold_ms": 100}},
+        {"at_ms": 7700, "press": {"control": "LEFT", "hold_ms": 100}},
+        {"at_ms": 8200, "press": {"control": "DOWN", "hold_ms": 100}},
+        {"at_ms": 8800, "press": {"control": "RIGHT", "hold_ms": 100}},
+        # RIGHT enters AF/MF SETTING with its first row (AI AF MODE) selected;
+        # EXE_M opens that row's value list directly.
+        {"at_ms": 10000, "press": {"control": "EXE_M", "hold_ms": 100}},
+        {"at_ms": 11500, "press": {"control": "DOWN", "hold_ms": 100}},
+        {"at_ms": 12100, "press": {"control": "DOWN", "hold_ms": 100}},
+        {"at_ms": 13000, "press": {"control": "EXE_M", "hold_ms": 100}},
+        {"at_ms": 14500, "press": {"control": "DISP_B", "hold_ms": 100}},
+        {"at_ms": 15500, "press": {"control": "S1", "hold_ms": 800}},
+        {"at_ms": 17500, "press": {"control": "S2", "hold_ms": 150}},
     ]
     return actions
 
@@ -80,7 +83,7 @@ def main() -> int:
         f"0x{mode_addr:x}:0x10",
         f"0x{dbg_addr:x}:0x40",
         f"0x{SHARED_ADDR:x}:0x58",
-        f"0x{AI_MENU_BLOCK:x}:0x120",
+        f"0x{AI_MENU_BLOCK:x}:0x600",
     ])
 
     handoff = args.emo / "official-setup-dump-out/dump-10aec.bin"
@@ -149,28 +152,29 @@ def main() -> int:
 
     mode = dump(mode_addr, 1)[0]
     dbg = struct.unpack("<16I", dump(dbg_addr, 0x40))
-    block = dump(AI_MENU_BLOCK, 0x120)
+    block = dump(AI_MENU_BLOCK, 0x600)
     table0 = struct.unpack_from("<HHHHIIIIII", block, 0)
-    table1 = struct.unpack_from("<HHHHIIIIII", block, 32)
-    entries = [struct.unpack_from("<II", block, 64 + i * 8) for i in range(4)]
+    entries = [struct.unpack_from("<II", block, 32 + i * 8) for i in range(4)]
+    afmf_first = struct.unpack_from("<II", block, AFMF_ENTRIES - AI_MENU_BLOCK)
     print(f"AI mode={mode} menu_dbg={dbg}", flush=True)
-    print(f"AI table0={table0}", flush=True)
-    print(f"AI table1={table1}", flush=True)
+    print(f"AI table={table0} entries={entries} afmf_first={afmf_first}", flush=True)
     failures = []
     if mode != 2:
         failures.append(f"AI mode={mode}, expected 2 (OFF)")
     if not (dbg[7] and dbg[8]):
         failures.append(f"AI menu commit hooks did not run: {dbg[:14]}")
-    if table0[2] != AI_STILL_GRP or table1[2] != AI_MOVIE_GRP:
-        failures.append("AI child tables were not installed at the reserved block")
+    if (table0[0], table0[2], table0[6], table0[9]) != (0x59, AI_MODE_GRP, 0x01512D08, 0x4E5):
+        failures.append(f"AI child table header wrong: {table0}")
     expected_entries = [(0, 0), (1, 0), (2, 0), (0x7FFFFFFE, 0)]
     if entries != expected_entries:
         failures.append(f"AI child entries wrong: {entries}")
+    if afmf_first != (0x1E6, AI_MENU_BLOCK):
+        failures.append(f"AF/MF first row is not AI AF MODE: {afmf_first}")
     if failures:
         print("FAIL: " + "; ".join(failures))
         return 1
     print(f"out dir: {out}")
-    print("AI AF MODE menu emulator test OK (AI AF MODE -> OFF)")
+    print("AF/MF first-row AI AF MODE emulator test OK (AI AF MODE -> OFF)")
     return 0
 
 

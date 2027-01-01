@@ -562,6 +562,22 @@
       "target": "g_raw_props",
       "stock_bytes": "a0ce4f01",
       "note": "In-camera RAW conversion FILM SIMULATION table properties -> own extended properties."
+    },
+    {
+      "name": "ai_afmf_menu_entries",
+      "xt4_site": "0x01512D1C",
+      "target": "g_afmf_entries",
+      "stock_bytes": "e0285101",
+      "optional": true,
+      "note": "AF/MF SETTING MenuTable.entries -> AI-mode-first table; target exists only in AI builds (skipped in default/non-AI builds)."
+    },
+    {
+      "name": "ai_afmf_menu_props",
+      "xt4_site": "0x01512D20",
+      "target": "g_afmf_props",
+      "stock_bytes": "78295101",
+      "optional": true,
+      "note": "AF/MF SETTING MenuTable.props48 -> AI-mode-first properties; target exists only in AI builds (skipped in default/non-AI builds)."
     }
   ]
 }

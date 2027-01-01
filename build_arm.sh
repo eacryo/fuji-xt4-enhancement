@@ -266,15 +266,13 @@ if [ "$AI_READONLY" = 1 ]; then
 fi
 LUT_MENU_AI_DEFINES=""
 if [ "${GFX_AI_AF_MENU:-0}" = 1 ]; then
-  AI_MENU_GET=$(llvm-readelf -s "$OUT/af3-log.elf" | \
-    awk '$8=="gfx_ai_af_get_mode" && $4=="FUNC"{print "0x"$2; exit}')
   AI_MENU_SET=$(llvm-readelf -s "$OUT/af3-log.elf" | \
     awk '$8=="gfx_ai_af_set_mode" && $4=="FUNC"{print "0x"$2; exit}')
   AI_MENU_INSTALL=$(llvm-readelf -s "$OUT/af3-log.elf" | \
     awk '$8=="gfx_ai_af_menu_install" && $4=="FUNC"{print "0x"$2; exit}')
   AI_MENU_GET_HOOK=$(llvm-readelf -s "$OUT/af3-log.elf" | \
     awk '$8=="gfx_ai_af_menu_get_hook" && $4=="FUNC"{print "0x"$2; exit}')
-  for sym in AI_MENU_GET AI_MENU_SET AI_MENU_INSTALL AI_MENU_GET_HOOK; do
+  for sym in AI_MENU_SET AI_MENU_INSTALL AI_MENU_GET_HOOK; do
     eval val=\$$sym
     if [ -z "$val" ]; then
       echo "fixed AI menu symbol lookup failed: $sym" >&2
@@ -285,7 +283,7 @@ if [ "${GFX_AI_AF_MENU:-0}" = 1 ]; then
       exit 1
     fi
   done
-  LUT_MENU_AI_DEFINES="-DGFX_AI_AF_MENU=1 -DGFX_AI_AF_FIXED_GET_MODE=$AI_MENU_GET -DGFX_AI_AF_FIXED_SET_MODE=$AI_MENU_SET -DGFX_AI_AF_FIXED_MENU_INSTALL=$AI_MENU_INSTALL -DGFX_AI_AF_FIXED_MENU_GET_HOOK=$AI_MENU_GET_HOOK"
+  LUT_MENU_AI_DEFINES="-DGFX_AI_AF_MENU=1 -DGFX_AI_AF_FIXED_SET_MODE=$AI_MENU_SET -DGFX_AI_AF_FIXED_MENU_INSTALL=$AI_MENU_INSTALL -DGFX_AI_AF_FIXED_MENU_GET_HOOK=$AI_MENU_GET_HOOK"
 fi
 if [ "${GFX_AI_AF_INJECT_EYE:-0}" = 1 ]; then
   # llvm-nm prints Thumb function addresses without the low interworking bit.

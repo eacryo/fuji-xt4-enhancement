@@ -325,6 +325,46 @@ def main() -> int:
             raise SystemExit("Fn bridge did not cycle back to HUMAN")
         print("Fn bridge human/pet/off cycle and key-up filter OK")
 
+    pool_state_syms = (
+        "g_ai_active", "g_ai_valid", "g_ai_req", "g_ai_cx", "g_ai_cy",
+        "g_ai_h", "g_ai_af_mode",
+    )
+    if all(name in syms for name in pool_state_syms):
+        mode_addr = syms["g_ai_af_mode"]
+        uc.mem_write(mode_addr, b"\x00")
+        uc.mem_write(syms["g_ai_active"], b"\x01")
+        uc.mem_write(syms["g_ai_cx"], struct.pack("<h", 320))
+        uc.mem_write(syms["g_ai_cy"], struct.pack("<h", 240))
+        size_req = 0x12345
+
+        def inject_height(height: int, cx: int = 320) -> int:
+            uc.mem_write(syms["g_ai_cx"], struct.pack("<h", cx))
+            uc.mem_write(syms["g_ai_h"], struct.pack("<h", height))
+            uc.mem_write(syms["g_ai_valid"], b"\x01")
+            uc.mem_write(syms["g_ai_req"], struct.pack("<I", size_req))
+            uc.mem_write(pool, b"\x00" * 64)
+            ret, vals = inject(size_req)
+            if ret != 1:
+                raise SystemExit(f"hysteresis inject failed at h={height}: {ret}")
+            return vals[1]
+
+        # 115 px is exactly the 102/128 boundary.  A 1-px wobble must not
+        # immediately switch the seed class; only crossing the +/-8 px band
+        # may change it.
+        checks = [
+            (115, 5, 320), (116, 5, 320), (120, 5, 320), (124, 6, 320),
+            (120, 6, 320), (110, 6, 320), (106, 5, 320),
+            # A different target center resets the class and re-quantizes.
+            (116, 6, 500), (115, 6, 500), (106, 5, 500),
+        ]
+        for height, want, cx in checks:
+            got = inject_height(height, cx)
+            if got != want:
+                raise SystemExit(
+                    f"pool size hysteresis h={height} cx={cx}: got k={got}, "
+                    f"expected {want}")
+        print("pool seed size hysteresis across the 102/128 boundary OK")
+
     print(f"tracker face calls={face_calls[0]} eye calls={eye_calls[0]}")
     print("tracker lock, pool, eye selection, E8/E9 and runtime gates OK")
     return 0

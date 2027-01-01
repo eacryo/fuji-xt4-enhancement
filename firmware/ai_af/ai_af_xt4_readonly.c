@@ -9,6 +9,18 @@
 #include "ai_models.h"
 #include "ai_af_menu.h"
 
+/* Fixed AF/MF SETTING extension arrays live outside the runtime AI BSS clear
+ * range.  Mark them as absolute OBJECT symbols so the image builder can
+ * redirect the stock MenuTable only when this AI object is present. */
+__asm__(
+    ".globl g_afmf_entries\n"
+    ".type g_afmf_entries, %object\n"
+    ".set g_afmf_entries, 0x045DF100\n"
+    ".globl g_afmf_props\n"
+    ".type g_afmf_props, %object\n"
+    ".set g_afmf_props, 0x045DF1A0\n"
+);
+
 #ifndef GFX_AF3_LOG_EMIT
 #error "read-only AI AF adapter requires the logging AF build"
 #endif
@@ -26,6 +38,13 @@ static i16 g_ai_cx, g_ai_cy, g_ai_h;
 #ifdef GFX_AI_AF_INJECT_POOL
 static u32 g_ai_req;
 static u8 g_ai_valid;
+#ifdef GFX_AI_AF_TRACKER
+/* Last injected size class and anchor.  Keeping the class across the 1-pixel
+ * height quantization boundary prevents 102/128-px seed chatter while the
+ * same face is stable.  A large center jump starts a fresh class. */
+static u8 g_ai_pool_k, g_ai_pool_k_valid;
+static i16 g_ai_pool_k_cx, g_ai_pool_k_cy;
+#endif
 #endif
 #ifdef GFX_AI_AF_INJECT_EYE
 static u32 g_ai_eye_req;
@@ -43,16 +62,15 @@ static i16 g_ai_logged_anchor_x, g_ai_logged_anchor_y;
 static u8 g_ai_mode_seen;
 extern volatile u8 g_ai_af_mode;
 
-u32 gfx_ai_af_get_mode(void) {
-    return g_ai_af_mode;
-}
-
 u32 gfx_ai_af_set_mode(u32 next) {
     if (next > 2u) return g_ai_af_mode;
     u8 old = g_ai_af_mode;
     if (old == (u8)next) return g_ai_af_mode;
     g_ai_af_mode = (u8)next;
     g_ai_mode_seen = old; /* force the next prepare to invalidate samples */
+#if defined(GFX_AI_AF_INJECT_POOL) && defined(GFX_AI_AF_TRACKER)
+    g_ai_pool_k_valid = 0u;
+#endif
 #ifdef GFX_AI_AF_INJECT_POOL
     g_ai_valid = 0u;
 #endif
@@ -70,7 +88,7 @@ u32 gfx_ai_af_toggle_mode(void) {
 }
 
 u32 gfx_ai_af_menu_get_hook(u32 group, u32 *out) {
-    if ((u32)(group - XT4_AI_MODE_GRP) > 1u) return 0u;
+    if (group != XT4_AI_MODE_GRP) return 0u;
     if (out) *out = g_ai_af_mode;
     return 1u;
 }
@@ -110,20 +128,6 @@ static void ai_menu_build_table(AiMenuTable *t, u16 root, u32 parent, u16 group,
     for (u32 w = 0u; w < 12u; ++w) p[3].w[w] = 0xFFFFFFFFu;
 }
 
-static void ai_menu_insert_row(AiMenuEntry *e, AiMenuProps *p, u32 count,
-                               u32 sub_tbl) {
-    for (u32 i = count - 1u; i > XT4_AI_ROW_INDEX; --i) {
-        e[i].item_val = e[i - 1u].item_val;
-        e[i].sub_tbl = e[i - 1u].sub_tbl;
-        for (u32 w = 0u; w < 12u; ++w) p[i].w[w] = p[i - 1u].w[w];
-    }
-    e[XT4_AI_ROW_INDEX].item_val = XT4_AI_ROW_MODE;
-    e[XT4_AI_ROW_INDEX].sub_tbl = sub_tbl;
-    ai_menu_zero(&p[XT4_AI_ROW_INDEX], sizeof(p[XT4_AI_ROW_INDEX]));
-    p[XT4_AI_ROW_INDEX].w[0] = 0x356u;
-    p[XT4_AI_ROW_INDEX].w[1] = (u32)(uintptr_t)k_ai_menu_row;
-}
-
 static void ai_menu_dcache_clean(void *addr, u32 len) {
     uintptr_t line = (uintptr_t)addr & ~(uintptr_t)63u;
     uintptr_t last = (uintptr_t)addr + (uintptr_t)(len - 1u);
@@ -133,23 +137,35 @@ static void ai_menu_dcache_clean(void *addr, u32 len) {
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
-void gfx_ai_af_menu_install(void *still_entries, void *still_props,
-                            void *movie_entries, void *movie_props) {
+void gfx_ai_af_menu_install(void) {
     AiMenuBlock *blk = (AiMenuBlock *)(uintptr_t)XT4_AI_MENU_BLOCK_ADDR;
+    AiMenuEntry *e = (AiMenuEntry *)(uintptr_t)XT4_AFMF_ENTRIES_ADDR;
+    AiMenuProps *p = (AiMenuProps *)(uintptr_t)XT4_AFMF_PROPS_ADDR;
+    const volatile AiMenuEntry *se =
+        (const volatile AiMenuEntry *)(uintptr_t)XT4_AFMF_STOCK_ENTRIES;
+    const volatile AiMenuProps *sp =
+        (const volatile AiMenuProps *)(uintptr_t)XT4_AFMF_STOCK_PROPS;
     ai_menu_zero(blk, sizeof(*blk));
-    ai_menu_build_table(&blk->table[0], 0x58u, 0x01516FA0u,
+    ai_menu_build_table(&blk->table, XT4_AFMF_ROOT_TBL_ID, XT4_AFMF_TABLE,
                         XT4_AI_MODE_GRP, XT4_AI_MODE_TID,
                         blk->entries, blk->props);
-    ai_menu_build_table(&blk->table[1], 0x5Fu, 0x014F3C70u,
-                        XT4_AI_MODE_MOVIE_GRP, XT4_AI_MODE_MOVIE_TID,
-                        blk->entries, blk->props);
-    ai_menu_insert_row((AiMenuEntry *)still_entries, (AiMenuProps *)still_props,
-                       XT4_AI_STILL_ENTRY_COUNT,
-                       (u32)(uintptr_t)&blk->table[0]);
-    ai_menu_insert_row((AiMenuEntry *)movie_entries, (AiMenuProps *)movie_props,
-                       XT4_AI_MOVIE_ENTRY_COUNT,
-                       (u32)(uintptr_t)&blk->table[1]);
+    for (u32 i = 0u; i < XT4_AFMF_STOCK_ROWS; ++i) {
+        e[i + 1u].item_val = se[i].item_val;
+        e[i + 1u].sub_tbl = se[i].sub_tbl;
+        for (u32 w = 0u; w < 12u; ++w) p[i + 1u].w[w] = sp[i].w[w];
+    }
+    e[0].item_val = XT4_AI_ROW_MODE;
+    e[0].sub_tbl = (u32)(uintptr_t)&blk->table;
+    ai_menu_zero(&p[0], sizeof(p[0]));
+    p[0].w[0] = XT4_AFMF_HEADER_MSG;
+    p[0].w[1] = (u32)(uintptr_t)k_ai_menu_row;
+    e[XT4_AFMF_ENTRY_COUNT - 1u].item_val = 0x7FFFFFFEu;
+    e[XT4_AFMF_ENTRY_COUNT - 1u].sub_tbl = 0u;
+    for (u32 w = 0u; w < 12u; ++w)
+        p[XT4_AFMF_ENTRY_COUNT - 1u].w[w] = 0xFFFFFFFFu;
     ai_menu_dcache_clean(blk, sizeof(*blk));
+    ai_menu_dcache_clean(e, XT4_AFMF_ENTRY_COUNT * sizeof(*e));
+    ai_menu_dcache_clean(p, XT4_AFMF_ENTRY_COUNT * sizeof(*p));
 }
 
 #ifdef GFX_AI_AF_TRACKER
@@ -426,8 +442,12 @@ u32 gfx_ai_af_xt4_inject_pool(u8 *pool, const u32 *work, u32 request_id) {
      * request, an unlocked scan suppresses stock faces instead of letting
      * stock reacquire a different target.  Return 2 means "pool deliberately
      * cleared, skip stock + empty rescue". */
-    if (!g_ai_active || g_ai_af_mode == 2u) return 0u;
+    if (!g_ai_active || g_ai_af_mode == 2u) {
+        g_ai_pool_k_valid = 0u;
+        return 0u;
+    }
     if (!g_ai_valid || g_ai_h < 28 || g_ai_h > 406) {
+        g_ai_pool_k_valid = 0u;
         ((volatile u32 *)pool)[0] = 0u;
         return 2u;
     }
@@ -438,7 +458,28 @@ u32 gfx_ai_af_xt4_inject_pool(u8 *pool, const u32 *work, u32 request_id) {
 #endif
 
     int k = 0;
+#ifdef GFX_AI_AF_TRACKER
+    /* 16 in doubled-height units = +/-8 px of face height hysteresis. */
+    if (g_ai_pool_k_valid &&
+        ai_abs((int)g_ai_cx - (int)g_ai_pool_k_cx) <= 24 &&
+        ai_abs((int)g_ai_cy - (int)g_ai_pool_k_cy) <= 24) {
+        k = (int)g_ai_pool_k;
+        if (k > 11) k = 11;
+        while (k < 11 &&
+               (int)g_ai_h * 2 > (int)sizes[k] + (int)sizes[k + 1] + 16) ++k;
+        while (k > 0 &&
+               (int)g_ai_h * 2 < (int)sizes[k - 1] + (int)sizes[k] - 16) --k;
+    } else {
+        while (k < 11 &&
+               (int)g_ai_h * 2 > (int)sizes[k] + (int)sizes[k + 1]) ++k;
+    }
+    g_ai_pool_k = (u8)k;
+    g_ai_pool_k_valid = 1u;
+    g_ai_pool_k_cx = g_ai_cx;
+    g_ai_pool_k_cy = g_ai_cy;
+#else
     while (k < 11 && (int)g_ai_h * 2 > (int)sizes[k] + (int)sizes[k + 1]) ++k;
+#endif
     int sz = sizes[k];
     /* The record is injected before stock pool_read(), which derives the
      * descriptor geometry from this seed. */

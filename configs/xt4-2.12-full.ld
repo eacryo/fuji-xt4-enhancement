@@ -42,9 +42,9 @@ SECTIONS {
  /DISCARD/ : { *(.ARM.exidx*) *(.comment*) *(.note*) *(.ARM.attributes*) }
 ASSERT(SIZEOF(.text)<=0x4200,"AF3 full module exceeds its code slot")
  ASSERT(SIZEOF(.eye4)<=0xe00,"fourth-window code exceeds its page")
-/* Keep the fixed AI-mode menu block at 0x045DF000..0x045E0000 outside
- * __ai_bss_start..__ai_bss_end so the runtime BSS clearing never wipes the
- * child table.  The block is initialized by gfx_lut_menu_init(). */
+/* Keep the fixed AI-mode child table and AF/MF arrays at
+ * 0x045DF000..0x045E0000 outside __ai_bss_start..__ai_bss_end so the runtime
+ * BSS clearing never wipes them.  gfx_lut_menu_init() installs them. */
 ASSERT(SIZEOF(.ai_bss)<=0xAF000,"AI AF read-only runtime exceeds 0x4530000..0x45DF000")
  ASSERT(SIZEOF(.bss)<=2097152,"AF3 module exceeds the declared BSS capacity")
 }

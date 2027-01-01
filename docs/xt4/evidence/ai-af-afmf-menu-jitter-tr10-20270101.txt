@@ -1,0 +1,117 @@
+X-T4 AF/MF AI mode menu relocation + Human-mode jitter log review (tr10, 2027-01-01)
+==================================================================================
+
+1. Menu relocation
+------------------
+The AI AF MODE row was removed from still/movie IMAGE QUALITY.  It is now the
+first row of AF/MF SETTING, before the stock FOCUS AREA row:
+
+  AF/MF SETTING (MenuTable 0x01512D08, 18 stock rows, root_tbl_id 0x59)
+    AI AF MODE  HUMAN / CAT & DOG / OFF
+    FOCUS AREA
+    AF MODE
+    ... 17 more stock rows ...
+
+  parent row item     0x1E6
+  child group         0x7DE
+  child tbl_id        0x4E5
+  child table block   0x045DF000..0x045DF100
+  AF/MF entries       0x045DF100..0x045DF1A0 (20 * 8 bytes)
+  AF/MF props         0x045DF1A0..0x045DF560 (20 * 48 bytes)
+
+The stock AF/MF table header is redirected by two builder symbol patches:
+
+  0x01512D1C  entries  0x015128E0 -> g_afmf_entries (0x045DF100)
+  0x01512D20  props48  0x01512978 -> g_afmf_props   (0x045DF1A0)
+
+g_afmf_entries/g_afmf_props are absolute OBJECT symbols defined only by
+firmware/ai_af/ai_af_xt4_readonly.c.  Non-AI builds do not define them, so the
+optional symbol patches are skipped and the compiled default image remains
+byte-identical to v47 (sha256 649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830).
+
+The fixed AI installer copies all 18 stock entries and all 48-byte property
+blocks behind the AI row, appends the sentinel at index 19, and builds the
+three-option child table.  No controller BSS grows; the extension is inside
+the reserved AI range 0x045DF000..0x045E0000 and outside
+__ai_bss_start..__ai_bss_end.
+
+2. Log review: Human-mode jitter
+--------------------------------
+Pulled from the camera:
+  artifacts/xt4-wifi-logs/AF000022-20270101-171531.LOG  (1,012,224 bytes)
+  tick 0..15304, 100 Hz, 11,257 event rows
+
+Mode transitions (F3 new, old):
+  3444  HUMAN -> CAT & DOG
+  3461  CAT & DOG -> OFF
+  4926  OFF -> CAT & DOG
+  6061  CAT & DOG -> HUMAN
+
+The last Human segment (6061..15304, 92.4 s) contains 517 E2 pool-injection
+events.  The seed size class is derived from AI face height with:
+
+  sizes = {32,40,51,64,81,102,128,161,203,256,323,406}
+  while (h*2 > sizes[k] + sizes[k+1]) k++;
+
+At k=5/6 the boundary is exactly 115 px.  A 1-px height change at that
+boundary flips the injected stock-AF box from 102 px to 128 px (or back).
+Recent logs show this chatter repeatedly:
+
+  log                         E2     size flips  102<->128 flips  stable-center flips
+  AF000016-...153633.LOG      243       27            12                  5
+  AF000017-...154924.LOG      794      101             7                 85
+  AF000018-...155412.LOG      285       22             2                 16
+  AF000019-...162457.LOG     2837      405           115                156
+  AF000022-...171531.LOG      656       51            30                  4
+
+"stable-center flips" = consecutive injected boxes with center movement
+< 12 px but a changed size class.  AF000017 and AF000019 show large runs of
+size chatter while the target center was nearly stationary, which is a
+plausible source of AF/lens micro-hunting and visible view jitter in Human
+mode.  AF000022's Human segment also contains 21 x-direction reversals and
+16 center jumps > 40 px; those can reflect real subject/camera motion or
+multiple faces and cannot be separated from the log alone.
+
+Mitigation implemented in tr10:
+  - Keep the previous injected size class for the same target center.
+  - Only switch size class after face height crosses the boundary by +/-8 px
+    (margin 16 in doubled-height units).
+  - Reset the hysteresis when the target center moves more than 24 px, on a
+    mode change, or when the AI sample becomes invalid.
+  - Still recompute from scratch when a new target is acquired.
+
+This does not change Human/CAT/OFF state semantics or AI OFF fallback.  A
+controlled real-camera re-test is required to confirm whether the visible
+jitter is gone; if it persists, capture AF*.LOG with a stationary camera and
+mark the exact time so center-switch/multi-face behavior can be separated
+from the size quantization issue.
+
+3. Validation
+-------------
+Passed on the final build:
+  - tools/test_ai_af_menu_hooks.py
+      AF/MF first row, 18 intact shifted stock rows, child labels, IQ row removal
+  - tools/test_ai_af_menu_emulator.py (FujiMod X-T4 2.12 application start)
+      real navigation AF/MF SETTING -> first row AI AF MODE -> OFF
+      final g_ai_af_mode = 2; child table and AF/MF first row verified
+  - tools/test_ai_af_tracker_adapter.py (TRACE_DIV=1 build)
+      pool seed hysteresis across 115/116/120/124/110/106 px and target-center reset
+  - tools/test_ai_af_readonly_adapter.py (non-tracker direct variant)
+  - tools/test_ai_af_poc.py (ARM32 vs host-C byte-identical snapshot)
+  - tools/verify_hotswap.py
+  - tools/verify_xt4_hooks.py
+  - default FULL+HOTSWAP non-AI build hash equals v47 (see above)
+
+Final tr10 image (TRACE_DIV=8, AI menu enabled):
+  ffboot.bin  sha256 51f5ff2fac1339a890581f952d1e82ebefe9c539499983c6dce38115116a1bd8
+  ffinit.bin  sha256 7207d322bd4f74a18b9318b1297917fb74acc768e9b6cc960a35e5d8e6c34132
+  HOTSWAP.BIN sha256 2e4b1233a93a6e34e48ac4cdd6fe49e1ffaf44ce40948d148cd91457002696fa
+
+  upgrade  tr9  -> tr10: 135,860 bytes, 33 pages (ffboot 32, ffinit 1)
+           /tmp/xt4-tr9-to-tr10.delta
+  rollback tr10 -> v47:  218,180 bytes, 53 pages (ffboot 52, ffinit 1)
+           /tmp/xt4-tr10-to-v47.delta
+
+The tr9 -> tr10 delta was delivered to the camera SD card with status=0
+(32 records).  Cold boot with Fn1 + rear dial and real-camera verification
+remain pending.

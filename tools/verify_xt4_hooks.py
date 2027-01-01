@@ -176,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
         + [as_int(h["xt4_site"], "xt4_site") + 4 for h in directs]
         + [as_int(h["xt4_site"], "xt4_site") + len(bytes.fromhex(h["patched_bytes"]))
            for h in fixed]
+        + [as_int(h["xt4_site"], "xt4_site") + 4
+           for h in manifest.get("symbol_patches", [])]
         + [as_int(h["stub"], "stub")
            + as_int(h.get("slot_size", STUB_SLOT_SIZE), "slot_size") for h in tramps]
     )
@@ -190,6 +192,9 @@ def main(argv: list[str] | None = None) -> int:
         site = as_int(hook["xt4_site"], "xt4_site")
         data = bytes.fromhex(hook["stock_bytes"])
         image[site:site + len(data)] = data
+    for hook in manifest.get("symbol_patches", []):
+        site = as_int(hook["xt4_site"], "xt4_site")
+        image[site:site + 4] = bytes.fromhex(hook["stock_bytes"])
 
     report = install_hooks(image, symbols, manifest)
     if len(report["trampoline_hooks"]) != len(tramps):
@@ -203,6 +208,10 @@ def main(argv: list[str] | None = None) -> int:
         fail("unexpected number of direct BL hooks")
     if len(report["fixed_patches"]) != len(fixed):
         fail("not every fixed patch was installed")
+    expected_symbol = sum(
+        1 for h in manifest.get("symbol_patches", []) if h["target"] in symbols)
+    if len(report["symbol_patches"]) != expected_symbol:
+        fail("unexpected number of symbol patches installed")
     eye_result_hook = next(h for h in directs if h["name"] == "eye_result")
     if eye_result_hook.get("target") != "gfx_af3_native_eye_result":
         fail("eye_result hook does not target gfx_af3_native_eye_result")

@@ -1,6 +1,11 @@
 X-T4 AI AF MODE menu (tr9, 2027-01-01)
 =====================================
 
+Historical layout note: tr9 placed AI AF MODE in IMAGE QUALITY.  This was
+superseded by tr10, which removes the IQ row and inserts AI AF MODE as the
+first row of AF/MF SETTING (before FOCUS AREA).  The tr9 image/hash records
+below remain as history.
+
 Feature
 -------
 When built with GFX_AI_AF_MENU=1 (and GFX_AI_READONLY=1), the still and movie

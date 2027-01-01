@@ -14,8 +14,8 @@
 已移除的 GFX100S 固定地址：
 
 - 猫狗模式标志原为 `*(u8*)0x0491FF00`，现改为模块内
-  `g_ai_af_mode`：0=人类、1=猫狗、2=关闭。X-T4 的 `IMAGE QUALITY → AI AF MODE`
-  菜单可直接选择三态；Fn「仅白平衡锁定」handler 仍可通过固定 ARM bridge
+  `g_ai_af_mode`：0=人类、1=猫狗、2=关闭。X-T4 的 `AF/MF SETTING → AI AF MODE`
+  （菜单第一项，在 `FOCUS AREA` 之前）可直接选择三态；Fn「仅白平衡锁定」handler 仍可通过固定 ARM bridge
   运行期循环这三个状态，并按 `KEY_DOWN` 锁存。菜单与 Fn 共用同一状态。
 - 追踪器中的 `dmb ish` 仅在 ARM 编译启用；主机参考实现编译为空操作。
 - 主机编译时取消 `.ws_c1/.ws_c3` 的 ARM section 属性。
@@ -24,8 +24,11 @@
 
 - `.ai_text` 放在镜像未使用区 `0x00860000`，包含代码和人类+猫狗权重；
 - `.ai_bss/.ws_c1/.ws_c3` 放在 `0x04530000..0x0455a4b8`，初始化时清零；
-  AI 菜单三选项子表固定在 `0x045df000..0x045df120`，初始化时由
-  `gfx_lut_menu_init()` 调用 `gfx_ai_af_menu_install()` 填写，不随 `.ai_bss` 清零。
+  AI 菜单三选项子表固定在 `0x045df000..0x045df100`，AF/MF 扩展数组固定在
+  `0x045df100..0x045df1a0`（entries）和 `0x045df1a0..0x045df560`（props）。
+  初始化时由 `gfx_lut_menu_init()` 调用 `gfx_ai_af_menu_install()` 填写，
+  不随 `.ai_bss` 清零。AI 构建会把原厂 AF/MF 的 18 行整体后移，把
+  `AI AF MODE` 放在第一项；非 AI 构建不定义扩展符号，菜单保持原样。
 - `gfx_af3_native_prepare(request)` 在 `request+136` 读取输入地址后调用只读
   adapter，不修改任何请求、脸池、眼描述符或镜头状态；
 - `GFX_AI_AF_PERIOD` 控制推理周期（默认 32；当前真机实验用 1），
@@ -43,7 +46,7 @@ LiveCrop、SoftSleep 等 GFX100S 专用胶水仍未导入；Fn 模式循环、AI
 
 AI 菜单必须在构建时显式加 `GFX_AI_AF_MENU=1`（同时要求
 `GFX_AI_READONLY=1`）。菜单控制器只通过构建期从 `af3-log.elf` 解析出的固定
-Thumb 地址调用 `gfx_ai_af_get_mode` / `gfx_ai_af_set_mode` /
+Thumb 地址调用 `gfx_ai_af_set_mode` /
 `gfx_ai_af_menu_install` / `gfx_ai_af_menu_get_hook`；非 AI 构建不引用这些
 地址，仍与 v47 固件字节级一致。
 
@@ -62,6 +65,11 @@ X-T4 的 640×480 像素框和四像素眼位（置信度/边界为暂定门限�
 - 原厂眼搜索、PDAF 和镜头控制继续照常运行，没有直接写眼位输出。
 - 每次成功补入记录 `E2`：seq、请求号、尺度/尺寸、x/y。默认关闭；普通构建
   与 v47 字节级一致。
+- tracker 模式对注入候选尺寸使用 ±8 px 迟滞：同一目标中心下，只有脸高
+  越过相邻尺寸档边界至少 8 px 才换档；目标中心跳变 >24 px、模式切换或样本
+  失效时重置。这用于抑制 Human 模式下 102/128 px 档位在 115 px 边界附近
+  的逐帧抖动（原因与日志统计见
+  `docs/xt4/evidence/ai-af-afmf-menu-jitter-tr10-20270101.txt`）。
 - 2027-01-01 真机试验中，26 次推理有 22 次高置信帧全部产生 E2；其余 4 次
   阈值不足。相机保持在线，22 个注入请求随后均被原厂完成事件记录到
   `raw=1`。这验证了候选进入原厂池，但仍未直接证明马达实际移动或对焦改善。

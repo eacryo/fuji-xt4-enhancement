@@ -3,11 +3,12 @@
 
 Loads the hot-swap controller/menu code and the linked AI text from a built
 ffboot, runs gfx_lut_menu_init(), then exercises the menu hooks directly:
-  * the AI AF MODE row is inserted into both still and movie IMAGE QUALITY;
+  * AF/MF SETTING gets the AI AF MODE row as its first entry;
+  * the stock AF/MF rows are shifted intact behind it;
   * the child table exposes HUMAN / CAT & DOG / OFF;
-  * get/commit dispatch uses the fixed AI mode state in both directions;
-  * repeated commits avoid duplicate F3 log events;
-  * the AI child group passes the stock predicate/gate checks.
+  * still/movie IMAGE QUALITY keeps only its original LUT extension rows;
+  * get/commit dispatch uses the fixed AI mode state;
+  * repeated commits avoid duplicate F3 log events.
 """
 from __future__ import annotations
 
@@ -25,11 +26,16 @@ from unicorn.arm_const import (
 )
 
 AI_MENU_BLOCK = 0x045DF000
+AFMF_ENTRIES = 0x045DF100
+AFMF_PROPS = 0x045DF1A0
 AI_ROW = 0x1E6
-AI_STILL_GRP = 0x7DE
-AI_MOVIE_GRP = 0x7DF
-STILL_ROOT, STILL_PARENT, STILL_TID = 0x58, 0x01516FA0, 0x4E5
-MOVIE_ROOT, MOVIE_PARENT, MOVIE_TID = 0x5F, 0x014F3C70, 0x4E6
+AI_MODE_GRP = 0x7DE
+AI_TID = 0x4E5
+AFMF_ROOT, AFMF_PARENT = 0x59, 0x01512D08
+AFMF_STOCK_ENTRIES, AFMF_STOCK_PROPS = 0x015128E0, 0x01512978
+AFMF_STOCK_ROWS, AFMF_ENTRY_COUNT = 18, 20
+AFMF_TABLE_ENTRIES_SITE = 0x01512D1C
+AFMF_TABLE_PROPS_SITE = 0x01512D20
 IQ_GRP = 9
 STACK = 0x70010000
 SENTINEL = 0x7001F000
@@ -72,7 +78,7 @@ def main() -> int:
     uc.mem_map(0, 0x044E9000, UC_PROT_ALL)
     uc.mem_write(0, boot)
     uc.mem_map(0x0450F000, 0x2000, UC_PROT_ALL)
-    uc.mem_map(AI_MENU_BLOCK, 0x1000, UC_PROT_ALL)
+    uc.mem_map(AI_MENU_BLOCK, 0x2000, UC_PROT_ALL)
     ai_start = af["__ai_bss_start"]
     ai_end = (af["__ai_bss_end"] + 0xFFF) & ~0xFFF
     uc.mem_map(ai_start, ai_end - ai_start, UC_PROT_ALL)
@@ -116,28 +122,31 @@ def main() -> int:
             "entries": entries, "props": props, "tid": tid,
         }
 
-    # Build all stock/private menu tables, including the AI installer call.
+    # The image builder must have redirected AF/MF SETTING to the fixed AI
+    # arrays.  The AI installer builds the actual rows at gfx_lut_menu_init().
+    if u32(AFMF_TABLE_ENTRIES_SITE) != af["g_afmf_entries"]:
+        raise SystemExit("AF/MF entries pointer was not patched to g_afmf_entries")
+    if u32(AFMF_TABLE_PROPS_SITE) != af["g_afmf_props"]:
+        raise SystemExit("AF/MF props pointer was not patched to g_afmf_props")
+
     call(hot["gfx_lut_menu_init"])
 
-    still_block = table_at(AI_MENU_BLOCK)
-    movie_block = table_at(AI_MENU_BLOCK + 32)
-    for name, block, root, parent, group, tid in (
-            ("still", still_block, STILL_ROOT, STILL_PARENT, AI_STILL_GRP, STILL_TID),
-            ("movie", movie_block, MOVIE_ROOT, MOVIE_PARENT, AI_MOVIE_GRP, MOVIE_TID)):
-        if (block["root"], block["menu_type"], block["disp_grp"], block["pad"],
-                block["items_per_page"], block["flags"], block["parent"],
-                block["tid"]) != (root, 0, group, 0, 8, 0, parent, tid):
-            raise SystemExit(f"{name} AI menu table header mismatch: {block}")
-        if block["entries"] != AI_MENU_BLOCK + 64 or block["props"] != AI_MENU_BLOCK + 96:
-            raise SystemExit(f"{name} AI menu table arrays are not the shared block")
-    entries = [struct.unpack("<II", uc.mem_read(AI_MENU_BLOCK + 64 + i * 8, 8))
-               for i in range(4)]
-    if entries != [(0, 0), (1, 0), (2, 0), (0x7FFFFFFE, 0)]:
-        raise SystemExit(f"AI child entries wrong: {entries}")
+    block = table_at(AI_MENU_BLOCK)
+    if (block["root"], block["menu_type"], block["disp_grp"], block["pad"],
+            block["items_per_page"], block["flags"], block["parent"],
+            block["tid"]) != (AFMF_ROOT, 0, AI_MODE_GRP, 0, 8, 0,
+                              AFMF_PARENT, AI_TID):
+        raise SystemExit(f"AI child table header mismatch: {block}")
+    if block["entries"] != AI_MENU_BLOCK + 32 or block["props"] != AI_MENU_BLOCK + 64:
+        raise SystemExit(f"AI child table arrays are not the shared block: {block}")
+    child_entries = [struct.unpack("<II", uc.mem_read(AI_MENU_BLOCK + 32 + i * 8, 8))
+                     for i in range(4)]
+    if child_entries != [(0, 0), (1, 0), (2, 0), (0x7FFFFFFE, 0)]:
+        raise SystemExit(f"AI child entries wrong: {child_entries}")
     labels = []
     for i, want in enumerate(("HUMAN", "CAT & DOG", "OFF")):
-        p1 = u32(AI_MENU_BLOCK + 96 + i * 48 + 4)
-        p2 = u32(AI_MENU_BLOCK + 96 + i * 48 + 8)
+        p1 = u32(AI_MENU_BLOCK + 64 + i * 48 + 4)
+        p2 = u32(AI_MENU_BLOCK + 64 + i * 48 + 8)
         if p1 != p2:
             raise SystemExit(f"AI child option {i} text pointers disagree")
         got = read_cstr(uc, p1)
@@ -146,73 +155,93 @@ def main() -> int:
             raise SystemExit(f"AI child option {i} label {got!r} != {want!r}")
     print(f"AI menu child labels={labels} OK")
 
-    for label, sym, real_rows, table_index in (
-            ("still", "g_iq_entries", 23, 0),
-            ("movie", "g_iq_movie_entries", 11, 1)):
-        entries_addr = hot[sym]
-        props_addr = hot["g_iq_props" if label == "still" else "g_iq_movie_props"]
-        item = u32(entries_addr + 7 * 8)
-        sub = u32(entries_addr + 7 * 8 + 4)
-        if item != AI_ROW or sub != AI_MENU_BLOCK + table_index * 32:
-            raise SystemExit(f"{label} IQ AI row mismatch item={item:#x} sub={sub:#x}")
-        sentinel_index = 27 if label == "still" else 15
-        if u32(entries_addr + sentinel_index * 8) != 0x7FFFFFFE:
-            raise SystemExit(f"{label} IQ sentinel moved incorrectly")
-        label_ptr = u32(props_addr + 7 * 48 + 4)
-        if read_cstr(uc, label_ptr) != "AI AF MODE":
-            raise SystemExit(f"{label} AI parent label mismatch: {read_cstr(uc, label_ptr)!r}")
-        if u32(entries_addr + 4 * 8) != 0x1E0 or u32(entries_addr + 6 * 8) != 0x1E2:
-            raise SystemExit(f"{label} LUT rows no longer precede AI row")
-    print("still/movie IQ AI AF MODE row inserted after LUT rows OK")
+    # AF/MF SETTING gets the AI row at index zero, followed by all 18 stock
+    # rows and the sentinel, with the stock properties copied byte-for-byte.
+    entries_addr = af["g_afmf_entries"]
+    props_addr = af["g_afmf_props"]
+    if (entries_addr, props_addr) != (AFMF_ENTRIES, AFMF_PROPS):
+        raise SystemExit(f"fixed AF/MF array addresses changed: {entries_addr:#x}/{props_addr:#x}")
+    first_item, first_sub = struct.unpack("<II", uc.mem_read(entries_addr, 8))
+    if first_item != AI_ROW or first_sub != AI_MENU_BLOCK:
+        raise SystemExit(f"AF/MF first row mismatch: item={first_item:#x} sub={first_sub:#x}")
+    label_ptr = u32(props_addr + 4)
+    if read_cstr(uc, label_ptr) != "AI AF MODE" or u32(props_addr) != 0x355:
+        raise SystemExit(f"AF/MF first label mismatch: {read_cstr(uc, label_ptr)!r}")
+    for i in range(AFMF_STOCK_ROWS):
+        got_e = struct.unpack("<II", uc.mem_read(entries_addr + (i + 1) * 8, 8))
+        want_e = struct.unpack_from("<II", boot, AFMF_STOCK_ENTRIES + i * 8)
+        if got_e != want_e:
+            raise SystemExit(f"AF/MF stock entry {i} changed after shift: {got_e} != {want_e}")
+        got_p = uc.mem_read(props_addr + (i + 1) * 48, 48)
+        want_p = boot[AFMF_STOCK_PROPS + i * 48:AFMF_STOCK_PROPS + (i + 1) * 48]
+        if bytes(got_p) != want_p:
+            raise SystemExit(f"AF/MF stock props {i} changed after shift")
+    sentinel = struct.unpack("<II", uc.mem_read(
+        entries_addr + (AFMF_ENTRY_COUNT - 1) * 8, 8))
+    if sentinel != (0x7FFFFFFE, 0):
+        raise SystemExit(f"AF/MF sentinel wrong: {sentinel}")
+    sentinel_props = uc.mem_read(props_addr + (AFMF_ENTRY_COUNT - 1) * 48, 48)
+    if any(word != 0xFFFFFFFF for word in struct.unpack("<12I", sentinel_props)):
+        raise SystemExit("AF/MF sentinel properties wrong")
+    print("AF/MF AI AF MODE first row + intact shifted stock rows OK")
 
-    # Predicate/gate for the AI child groups behave like every other private
-    # three-option group, and the parent row is accepted in IQ group 9.
+    # IMAGE QUALITY must not contain the AI row anymore; only its LUT rows stay.
+    for label, sym, real_rows, mode_rows in (
+            ("still", "g_iq_entries", 23, 3), ("movie", "g_iq_movie_entries", 11, 3)):
+        base = hot[sym]
+        items = [u32(base + i * 8) for i in range(real_rows + mode_rows + 1)]
+        if AI_ROW in items:
+            raise SystemExit(f"{label} IQ still contains AI row")
+        if items[-1] != 0x7FFFFFFE:
+            raise SystemExit(f"{label} IQ sentinel changed: {items[-3:]}")
+        if items[4:7] != [0x1E0, 0x1E1, 0x1E2]:
+            raise SystemExit(f"{label} IQ LUT rows changed: {items[4:7]}")
+    print("still/movie IQ no longer contain AI row OK")
+
+    # Predicate/gate for the AI child group and AF/MF parent row.
     scratch = STACK + 0x1000
-    for group in (AI_STILL_GRP, AI_MOVIE_GRP):
-        for item in range(3):
-            uc.mem_write(scratch, b"\xff" * 4)
-            if call(hot["gfx_lut_menu_pred_hook"], group, item, scratch) != 1 \
-                    or u32(scratch) != 0:
-                raise SystemExit(f"AI pred rejected valid group {group:#x} item {item}")
-            uc.mem_write(scratch, b"\xff" * 4)
-            if call(hot["gfx_lut_menu_gate_hook"], 1, group, item, scratch) != 1 \
-                    or u32(scratch) != 1:
-                raise SystemExit(f"AI gate rejected valid group {group:#x} item {item}")
-    for item in (0x1E0, 0x1E2, 0x1E6):
+    for item in range(3):
+        uc.mem_write(scratch, b"\xff" * 4)
+        if call(hot["gfx_lut_menu_pred_hook"], AI_MODE_GRP, item, scratch) != 1 \
+                or u32(scratch) != 0:
+            raise SystemExit(f"AI pred rejected valid item {item}")
+        uc.mem_write(scratch, b"\xff" * 4)
+        if call(hot["gfx_lut_menu_gate_hook"], 1, AI_MODE_GRP, item, scratch) != 1 \
+                or u32(scratch) != 1:
+            raise SystemExit(f"AI gate rejected valid item {item}")
+    for item in (0x1E0, 0x1E2, AI_ROW):
         uc.mem_write(scratch, b"\xff" * 4)
         if call(hot["gfx_lut_menu_pred_hook"], IQ_GRP, item, scratch) != 1 \
                 or u32(scratch) != 0:
-            raise SystemExit(f"IQ parent row {item:#x} predicate rejected")
-    print("AI child predicate/gate and IQ parent-row hooks OK")
+            raise SystemExit(f"group-9 parent row {item:#x} predicate rejected")
+    print("AI child predicate/gate and AF/MF parent-row hooks OK")
 
-    # Real fixed AI menu get/commit paths.  Start from an explicit HUMAN.
+    # Real fixed AI menu get/commit paths.  Start from an explicit OFF.
     mode_addr = af["g_ai_af_mode"]
     uc.mem_write(mode_addr, bytes((2,)))
-    for group in (AI_STILL_GRP, AI_MOVIE_GRP):
-        uc.mem_write(scratch, b"\xff" * 4)
-        if call(hot["gfx_lut_menu_get_hook"], group, scratch) != 1 \
-                or u32(scratch) != 2:
-            raise SystemExit(f"AI get did not return OFF for group {group:#x}")
+    uc.mem_write(scratch, b"\xff" * 4)
+    if call(hot["gfx_lut_menu_get_hook"], AI_MODE_GRP, scratch) != 1 \
+            or u32(scratch) != 2:
+        raise SystemExit("AI get did not return OFF")
     mark = len(events)
-    if call(hot["gfx_lut_menu_commit_hook"], AI_STILL_GRP, 0) != 1:
+    if call(hot["gfx_lut_menu_commit_hook"], AI_MODE_GRP, 0) != 1:
         raise SystemExit("AI commit HUMAN was not consumed")
     if uc.mem_read(mode_addr, 1)[0] != 0:
         raise SystemExit("AI commit HUMAN did not reach the AI mode state")
     if len(events) != mark + 1 or events[-1][:3] != (0xF3, 0, 2):
         raise SystemExit(f"AI commit HUMAN F3 log wrong: {events[mark:]}")
-    # Same selection is a no-op and must not spam SD logs.
     mark = len(events)
-    if call(hot["gfx_lut_menu_commit_hook"], AI_STILL_GRP, 0) != 1 \
+    if call(hot["gfx_lut_menu_commit_hook"], AI_MODE_GRP, 0) != 1 \
             or len(events) != mark:
         raise SystemExit("same AI menu selection logged again")
-    if call(hot["gfx_lut_menu_commit_hook"], AI_MOVIE_GRP, 1) != 1 \
+    if call(hot["gfx_lut_menu_commit_hook"], AI_MODE_GRP, 1) != 1 \
             or uc.mem_read(mode_addr, 1)[0] != 1:
         raise SystemExit("AI commit CAT & DOG failed")
-    if call(hot["gfx_lut_menu_commit_hook"], AI_STILL_GRP, 2) != 1 \
+    if call(hot["gfx_lut_menu_commit_hook"], AI_MODE_GRP, 2) != 1 \
             or uc.mem_read(mode_addr, 1)[0] != 2:
         raise SystemExit("AI commit OFF failed")
     uc.mem_write(scratch, b"\xff" * 4)
-    if call(hot["gfx_lut_menu_get_hook"], AI_STILL_GRP, scratch) != 1 \
+    if call(hot["gfx_lut_menu_get_hook"], AI_MODE_GRP, scratch) != 1 \
             or u32(scratch) != 2:
         raise SystemExit("AI get did not reflect OFF after commit")
     print(f"AI menu get/set + F3 log path OK; events={events[-3:]}")

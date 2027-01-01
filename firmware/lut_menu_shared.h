@@ -27,8 +27,16 @@ typedef struct {
     uint32_t monitor_refresh; /* controller/LUT task asks next ISP update to rebuild monitor LUT */
     char folder_name[8];   /* "LT1" .. "LT64" */
     char file_name[48];    /* selected leaf name, no drive/folder */
+#if defined(GFX_AI_AF_MENU) || defined(GFX_LUT_LAZY_LOAD)
+    uint32_t scan_request; /* menu/shortcut asks the LUT task to recheck first scan */
+    uint32_t menu_lock;    /* shared controller/LUT-task publication lock */
+#endif
 } LutMenuShared;
 
+#if defined(GFX_AI_AF_MENU) || defined(GFX_LUT_LAZY_LOAD)
+_Static_assert(sizeof(LutMenuShared) == 96u, "LutMenuShared AI-menu ABI");
+#else
 _Static_assert(sizeof(LutMenuShared) == 88u, "LutMenuShared ABI");
+#endif
 
 #endif

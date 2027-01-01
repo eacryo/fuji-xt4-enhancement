@@ -127,6 +127,24 @@
       "note": "X-T4 AWB-lock Fn handler event call -> fixed AI ARM bridge (cycles human/pet/off; optional in non-AI builds)."
     },
     {
+      "name": "ai_fn_resolve",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x01FD7974",
+      "target": "gfx_ai_af_fn_resolve",
+      "stock_bytes": "ac32c5eb",
+      "optional": true,
+      "note": "X-T4 Fn/Q setting-ID mapper call -> fixed AI resolver; calls stock 0x0112442C first, handles synthetic shortcut binding IDs 0x69/0x6A for resolved values, and returns the stock mapped value for every other ID (optional in non-AI builds)."
+    },
+    {
+      "name": "ai_q_convert",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x01022F84",
+      "target": "gfx_q_convert_resolve",
+      "stock_bytes": "f4fb03eb",
+      "optional": true,
+      "note": "X-T4 value-conversion call -> fixed AI resolver; maps Fn candidate/binding 0x69/0x6A both ways in table 0x014C4580, Q candidate IDs 0x02/0x23 <-> config bytes 0xFC/0xFD, and config 0xFC/0xFD -> grid IDs 0x1CC/0x1D0 (no global grid reverse). All other calls tail-call 0x01121F5C (optional in non-AI builds)."
+    },
+    {
       "name": "timer_create",
       "gfx_site": "0x025B4C88",
       "xt4_site": "0x024D57E8",
@@ -578,6 +596,886 @@
       "stock_bytes": "78295101",
       "optional": true,
       "note": "AF/MF SETTING MenuTable.props48 -> AI-mode-first properties; target exists only in AI builds (skipped in default/non-AI builds)."
+    },
+    {
+      "name": "ai_fnchoice_154d500_entries",
+      "xt4_site": "0x0154D514",
+      "target": "g_fnchoice_entries",
+      "stock_bytes": "20c65401",
+      "optional": true,
+      "note": "FUNCTION (Fn) SETTING choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_fnchoice_154d500_props",
+      "xt4_site": "0x0154D518",
+      "target": "g_fnchoice_props",
+      "stock_bytes": "40c85401",
+      "optional": true,
+      "note": "FUNCTION (Fn) SETTING choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_fnchoice_154d520_entries",
+      "xt4_site": "0x0154D534",
+      "target": "g_fnchoice_entries",
+      "stock_bytes": "20c65401",
+      "optional": true,
+      "note": "FUNCTION (Fn) SETTING choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_fnchoice_154d520_props",
+      "xt4_site": "0x0154D538",
+      "target": "g_fnchoice_props",
+      "stock_bytes": "40c85401",
+      "optional": true,
+      "note": "FUNCTION (Fn) SETTING choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_fnchoice_154d540_entries",
+      "xt4_site": "0x0154D554",
+      "target": "g_fnchoice_entries",
+      "stock_bytes": "20c65401",
+      "optional": true,
+      "note": "FUNCTION (Fn) SETTING choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_fnchoice_154d540_props",
+      "xt4_site": "0x0154D558",
+      "target": "g_fnchoice_props",
+      "stock_bytes": "40c85401",
+      "optional": true,
+      "note": "FUNCTION (Fn) SETTING choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_fnchoice_154d560_entries",
+      "xt4_site": "0x0154D574",
+      "target": "g_fnchoice_entries",
+      "stock_bytes": "20c65401",
+      "optional": true,
+      "note": "FUNCTION (Fn) SETTING choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_fnchoice_154d560_props",
+      "xt4_site": "0x0154D578",
+      "target": "g_fnchoice_props",
+      "stock_bytes": "40c85401",
+      "optional": true,
+      "note": "FUNCTION (Fn) SETTING choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d2b0_entries",
+      "xt4_site": "0x0152D2C4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d2b0_props",
+      "xt4_site": "0x0152D2C8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d2d0_entries",
+      "xt4_site": "0x0152D2E4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d2d0_props",
+      "xt4_site": "0x0152D2E8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d2f0_entries",
+      "xt4_site": "0x0152D304",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d2f0_props",
+      "xt4_site": "0x0152D308",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d310_entries",
+      "xt4_site": "0x0152D324",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d310_props",
+      "xt4_site": "0x0152D328",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d330_entries",
+      "xt4_site": "0x0152D344",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d330_props",
+      "xt4_site": "0x0152D348",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d350_entries",
+      "xt4_site": "0x0152D364",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d350_props",
+      "xt4_site": "0x0152D368",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d370_entries",
+      "xt4_site": "0x0152D384",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d370_props",
+      "xt4_site": "0x0152D388",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d390_entries",
+      "xt4_site": "0x0152D3A4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d390_props",
+      "xt4_site": "0x0152D3A8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d3b0_entries",
+      "xt4_site": "0x0152D3C4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d3b0_props",
+      "xt4_site": "0x0152D3C8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d3d0_entries",
+      "xt4_site": "0x0152D3E4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d3d0_props",
+      "xt4_site": "0x0152D3E8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d3f0_entries",
+      "xt4_site": "0x0152D404",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d3f0_props",
+      "xt4_site": "0x0152D408",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d410_entries",
+      "xt4_site": "0x0152D424",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d410_props",
+      "xt4_site": "0x0152D428",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d430_entries",
+      "xt4_site": "0x0152D444",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d430_props",
+      "xt4_site": "0x0152D448",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d450_entries",
+      "xt4_site": "0x0152D464",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d450_props",
+      "xt4_site": "0x0152D468",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d470_entries",
+      "xt4_site": "0x0152D484",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d470_props",
+      "xt4_site": "0x0152D488",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d490_entries",
+      "xt4_site": "0x0152D4A4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d490_props",
+      "xt4_site": "0x0152D4A8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d4b0_entries",
+      "xt4_site": "0x0152D4C4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d4b0_props",
+      "xt4_site": "0x0152D4C8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d4d0_entries",
+      "xt4_site": "0x0152D4E4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d4d0_props",
+      "xt4_site": "0x0152D4E8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d4f0_entries",
+      "xt4_site": "0x0152D504",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d4f0_props",
+      "xt4_site": "0x0152D508",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d510_entries",
+      "xt4_site": "0x0152D524",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d510_props",
+      "xt4_site": "0x0152D528",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d530_entries",
+      "xt4_site": "0x0152D544",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d530_props",
+      "xt4_site": "0x0152D548",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d550_entries",
+      "xt4_site": "0x0152D564",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d550_props",
+      "xt4_site": "0x0152D568",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d570_entries",
+      "xt4_site": "0x0152D584",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d570_props",
+      "xt4_site": "0x0152D588",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d590_entries",
+      "xt4_site": "0x0152D5A4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d590_props",
+      "xt4_site": "0x0152D5A8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d5b0_entries",
+      "xt4_site": "0x0152D5C4",
+      "target": "g_quick_entries",
+      "stock_bytes": "b0cb5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list entries -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_quick_152d5b0_props",
+      "xt4_site": "0x0152D5C8",
+      "target": "g_quick_props",
+      "stock_bytes": "b0cc5201",
+      "optional": true,
+      "note": "EDIT/SAVE QUICK MENU choice list properties -> extended AI shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152be70_entries",
+      "xt4_site": "0x0152BE84",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152be70_props",
+      "xt4_site": "0x0152BE88",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152be90_entries",
+      "xt4_site": "0x0152BEA4",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152be90_props",
+      "xt4_site": "0x0152BEA8",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152beb0_entries",
+      "xt4_site": "0x0152BEC4",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152beb0_props",
+      "xt4_site": "0x0152BEC8",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bed0_entries",
+      "xt4_site": "0x0152BEE4",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bed0_props",
+      "xt4_site": "0x0152BEE8",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bef0_entries",
+      "xt4_site": "0x0152BF04",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bef0_props",
+      "xt4_site": "0x0152BF08",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf10_entries",
+      "xt4_site": "0x0152BF24",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf10_props",
+      "xt4_site": "0x0152BF28",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf30_entries",
+      "xt4_site": "0x0152BF44",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf30_props",
+      "xt4_site": "0x0152BF48",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf50_entries",
+      "xt4_site": "0x0152BF64",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf50_props",
+      "xt4_site": "0x0152BF68",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf70_entries",
+      "xt4_site": "0x0152BF84",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf70_props",
+      "xt4_site": "0x0152BF88",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf90_entries",
+      "xt4_site": "0x0152BFA4",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bf90_props",
+      "xt4_site": "0x0152BFA8",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bfb0_entries",
+      "xt4_site": "0x0152BFC4",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bfb0_props",
+      "xt4_site": "0x0152BFC8",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bfd0_entries",
+      "xt4_site": "0x0152BFE4",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bfd0_props",
+      "xt4_site": "0x0152BFE8",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bff0_entries",
+      "xt4_site": "0x0152C004",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152bff0_props",
+      "xt4_site": "0x0152C008",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c010_entries",
+      "xt4_site": "0x0152C024",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c010_props",
+      "xt4_site": "0x0152C028",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c030_entries",
+      "xt4_site": "0x0152C044",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c030_props",
+      "xt4_site": "0x0152C048",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c050_entries",
+      "xt4_site": "0x0152C064",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c050_props",
+      "xt4_site": "0x0152C068",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c070_entries",
+      "xt4_site": "0x0152C084",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c070_props",
+      "xt4_site": "0x0152C088",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c090_entries",
+      "xt4_site": "0x0152C0A4",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c090_props",
+      "xt4_site": "0x0152C0A8",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c0b0_entries",
+      "xt4_site": "0x0152C0C4",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c0b0_props",
+      "xt4_site": "0x0152C0C8",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c0d0_entries",
+      "xt4_site": "0x0152C0E4",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c0d0_props",
+      "xt4_site": "0x0152C0E8",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c0f0_entries",
+      "xt4_site": "0x0152C104",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c0f0_props",
+      "xt4_site": "0x0152C108",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c110_entries",
+      "xt4_site": "0x0152C124",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c110_props",
+      "xt4_site": "0x0152C128",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c130_entries",
+      "xt4_site": "0x0152C144",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c130_props",
+      "xt4_site": "0x0152C148",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c150_entries",
+      "xt4_site": "0x0152C164",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c150_props",
+      "xt4_site": "0x0152C168",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c170_entries",
+      "xt4_site": "0x0152C184",
+      "target": "g_vquick_entries",
+      "stock_bytes": "88b85201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list entries -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_vquick_152c170_props",
+      "xt4_site": "0x0152C188",
+      "target": "g_vquick_props",
+      "stock_bytes": "60b95201",
+      "optional": true,
+      "note": "VIDEO EDIT/SAVE QUICK MENU choice list props -> extended AI video shortcut list (AI builds only)."
+    },
+    {
+      "name": "ai_qfunc_entries",
+      "xt4_site": "0x01501A7C",
+      "target": "g_qfunc_entries",
+      "stock_bytes": "b80d5001",
+      "optional": true,
+      "note": "Q function registry (table 4) entries -> extended AI registry list (AI builds only)."
+    },
+    {
+      "name": "ai_qfunc_props",
+      "xt4_site": "0x01501A80",
+      "target": "g_qfunc_props",
+      "stock_bytes": "880f5001",
+      "optional": true,
+      "note": "Q function registry (table 4) properties -> extended AI registry list (AI builds only)."
     }
   ]
 }

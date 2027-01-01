@@ -319,7 +319,7 @@ class HotswapServer:
         except (OSError, ValueError):
             return
 
-    def current(self) -> tuple[bytes, int] | None:
+    def current(self, expected_abi: int | None = None) -> tuple[bytes, int] | None:
         """Return (container bytes, header_crc32) or None if missing/invalid."""
         try:
             data = self.container.read_bytes()
@@ -340,6 +340,16 @@ class HotswapServer:
                     self._last_error_sig = sig
                     print(f"[hotswap] refusing invalid container "
                           f"{self.container}: {exc}", flush=True)
+            return None
+        if expected_abi is not None and int(parsed["abi_version"]) != expected_abi:
+            sig = f"abi:{parsed['abi_version']}:{expected_abi}"
+            with self._lock:
+                if self._last_error_sig != sig:
+                    self._last_error_sig = sig
+                    print(
+                        f"[hotswap] refusing container {self.container}: "
+                        f"ABI {parsed['abi_version']} does not match camera "
+                        f"ABI {expected_abi}", flush=True)
             return None
         with self._lock:
             self._last_error_sig = None
@@ -534,11 +544,16 @@ class HotswapServer:
                 return
 
             # v2 protocol
-            if abi != hf.ABI_VERSION:
+            supported_abis = (
+                hf.ABI_VERSION, hf.AI_BUILD_ABI_VERSION,
+                hf.AI_NO_MENU_ABI_VERSION,
+            )
+            if abi not in supported_abis:
                 if not self._abi_warned:
                     print(
                         f"[hotswap] camera {addr[0]} requested hot-swap ABI "
-                        f"{abi}, server/firmware expect {hf.ABI_VERSION}; "
+                        f"{abi}, server accepts ABI {hf.ABI_VERSION} and "
+                        f"{hf.AI_BUILD_ABI_VERSION}/{hf.AI_NO_MENU_ABI_VERSION}; "
                         "refusing until the camera runs the matching image",
                         flush=True,
                     )
@@ -677,7 +692,7 @@ class HotswapServer:
                 conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_SENDLOG, 0))
                 self.receive_log(conn, addr)
                 return
-            current = self.current()
+            current = self.current(expected_abi=abi)
             if current is None:
                 conn.sendall(struct.pack("<III", RESPONSE_MAGIC_V2, CMD_NONE, 0))
                 return

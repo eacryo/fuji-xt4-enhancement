@@ -29,6 +29,13 @@
 #define GFX_HOTSWAP_ABI_VERSION GFX_HOTSWAP_ABI_VERSION_DEFAULT
 #endif
 
+/* Explicit controller declaration checked by the offline image builder.
+ * Default non-AI controllers keep ABI 2 and do not emit this marker. */
+#define GFX_HOTSWAP_COMPAT_MAGIC      0x31435348u /* 'HSC1' */
+#define GFX_HOTSWAP_COMPAT_VERSION    1u
+#define GFX_HOTSWAP_FEATURE_AI_READONLY 1u
+#define GFX_HOTSWAP_FEATURE_AI_MENU     2u
+
 #define GFX_HOTSWAP_MAGIC           0x31485458u /* 'XTH1' */
 #define GFX_HOTSWAP_FORMAT_VERSION  1u
 #define GFX_HOTSWAP_HEADER_SIZE     4096u

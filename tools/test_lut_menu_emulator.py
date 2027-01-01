@@ -33,6 +33,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SHARED_ADDR = 0x0450FF00
 SHARED_BYTES = 88
+NON_AI_SHARED_BYTES = SHARED_BYTES
+AI_SHARED_BYTES = 96
 DEST_ADDR = 0x0277539C
 VIEW_BYTES = 0x8000
 LUT_NAME_BYTES = 48
@@ -124,13 +126,17 @@ def word(raw: bytes, addr: int, base: int = 0) -> int:
 
 def parse_shared(raw: bytes) -> dict:
     fields = struct.unpack_from("<8I", raw, 0)
-    return {
+    state = {
         "magic": fields[0], "mode": fields[1], "folder": fields[2],
         "file": fields[3], "file_count": fields[4], "generation": fields[5],
         "scan_pending": fields[6],
         "folder_name": raw[32:40].split(b"\0", 1)[0].decode("ascii", "replace"),
         "file_name": raw[40:88].split(b"\0", 1)[0].decode("ascii", "replace"),
+        "scan_request": 0, "menu_lock": 0,
     }
+    if len(raw) >= AI_SHARED_BYTES:
+        state["scan_request"], state["menu_lock"] = struct.unpack_from("<II", raw, 88)
+    return state
 
 
 def film_select_actions(row: int, movie: bool = False) -> list[dict]:
@@ -246,6 +252,8 @@ def main(argv: list[str] | None = None) -> int:
 
     hot = load_symbols(args.hotswap_elf)
     lut = load_symbols(args.lut_elf)
+    ai_lut = "gfx_lut_lazy_load_marker" in lut
+    shared_bytes = AI_SHARED_BYTES if ai_lut else NON_AI_SHARED_BYTES
     ext_addr = hot["g_film_extension"]
     ext_movie_addr = hot["g_film_extension_movie"]
     film_entries_addr = hot["g_film_entries"]
@@ -279,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
     table_addr = lut["g_lut_table"]
     guard_start = min(lut_dbg_addr, ready_addr, started_addr)
     dump_spec = ";".join([
-        f"0x{SHARED_ADDR:x}:0x{SHARED_BYTES:x}",
+        f"0x{SHARED_ADDR:x}:0x{shared_bytes:x}",
         f"0x{dbg_addr:x}:0x40",
         f"0x{guard_start:x}:0x50",
         f"0x{ext_addr:x}:0x{ext_dump_size:x}",
@@ -350,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     camera_path.write_text(json.dumps(camera, indent=1) + "\n", encoding="utf-8")
 
     cases = [
+        ("idle_boot", [], 20),
         ("film_custom", film_select_actions(14), 28),
         ("film_ra", film_select_actions(12), 28),
         ("film_nn", film_select_actions(13), 28),
@@ -360,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
         ("stock_sepia", film_select_actions(11), 28),
         ("stock_mono", stock_mono_actions(), 28),
     ]
+    if not ai_lut:
+        cases = [case for case in cases if case[0] != "idle_boot"]
     if args.only:
         cases = [c for c in cases if c[0] == args.only]
         if not cases:
@@ -393,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
                 return b""
             return raw[:size]
 
-        shared_raw = read_dump(SHARED_ADDR, SHARED_BYTES)
+        shared_raw = read_dump(SHARED_ADDR, shared_bytes)
         dbg_raw = read_dump(dbg_addr, 0x40)
         guard_raw = read_dump(guard_start, 0x50)
         ext_raw = read_dump(ext_addr, ext_dump_size)
@@ -433,6 +444,29 @@ def main(argv: list[str] | None = None) -> int:
         screenshots = sorted(out.glob("bank1-*.png"))
         if not screenshots:
             failures.append(f"{name}: emulator produced no screenshots")
+
+        if name == "idle_boot":
+            # No menu/shortcut interaction: the deferred scan and LUT I/O
+            # must stay untouched across many polling periods.
+            if state["magic"] != 0x314D554C:
+                failures.append(f"{name}: bad shared magic {state['magic']:#x}")
+            if (state["scan_pending"] or state["scan_request"] or
+                    state["menu_lock"]):
+                failures.append(f"{name}: idle shared state not clear: {state}")
+            if state["file_count"] != 0 or state["file_name"]:
+                failures.append(f"{name}: idle LUT selection was populated: {state}")
+            if dbg[10] != 0:
+                failures.append(
+                    f"{name}: directory scan task ran {dbg[10]} times while idle")
+            if (lut_dbg["ATTEMPTS"] != 0 or lut_dbg["BYTES"] != 0 or
+                    lut_dbg["READY"] != 0 or lut_dbg["HITS_CUSTOM"] != 0 or
+                    guard[0] != 0):
+                failures.append(
+                    f"{name}: idle boot performed LUT I/O "
+                    f"(ATTEMPTS={lut_dbg['ATTEMPTS']}, BYTES={lut_dbg['BYTES']}, "
+                    f"READY={lut_dbg['READY']}, HITS_CUSTOM={lut_dbg['HITS_CUSTOM']}, "
+                    f"guard_ready={guard[0]})")
+            continue
 
         if state["magic"] != 0x314D554C:
             failures.append(f"{name}: bad shared magic {state['magic']:#x}")
@@ -591,13 +625,20 @@ def main(argv: list[str] | None = None) -> int:
         if name == "movie_ra":
             # The movie path reaches our get/commit wrappers (dbg[12]/dbg[13])
             # but the still-menu pred/gate helpers are not on this route.
-            if not (dbg[7] and dbg[13]):
+            hooks_ok = bool(dbg[8]) if ai_lut else bool(dbg[7] and dbg[13])
+            if not hooks_ok:
                 failures.append(f"{name}: movie menu commit hooks did not run ({dbg[:14]})")
         elif name == "movie_display_only":
-            if not (dbg[7] and dbg[8]):
+            hooks_ok = bool(dbg[8]) if ai_lut else bool(dbg[7] and dbg[8])
+            if not hooks_ok:
                 failures.append(f"{name}: movie IQ mode hooks did not run ({dbg[:14]})")
-        elif not (dbg[2] and dbg[4] and (dbg[6] or dbg[12]) and (dbg[8] or dbg[13])):
-            failures.append(f"{name}: custom menu hooks did not run ({dbg[2:9]})")
+        else:
+            hooks_ok = (
+                dbg[2] and dbg[4] and dbg[6] and dbg[8] if ai_lut else
+                dbg[2] and dbg[4] and (dbg[6] or dbg[12]) and
+                (dbg[8] or dbg[13]))
+            if not hooks_ok:
+                failures.append(f"{name}: custom menu hooks did not run ({dbg[2:9]})")
         if name != "movie_ra" and ext_movie != 0:
             failures.append(f"{name}: movie state unexpectedly {ext_movie}")
         if any(bkt_exts):
@@ -608,6 +649,11 @@ def main(argv: list[str] | None = None) -> int:
             failures.append(f"{name}: directory scan task did not run")
         if state["scan_pending"] != 0:
             failures.append(f"{name}: scan still pending")
+        if ai_lut and (state["scan_request"] != 0 or state["menu_lock"] != 0):
+            failures.append(
+                f"{name}: AI shared request/lock not cleared: "
+                f"scan_request={state['scan_request']} "
+                f"menu_lock={state['menu_lock']}")
         if state["folder_name"] != "LT1":
             failures.append(f"{name}: default folder name {state['folder_name']!r}")
         if lut_dbg["HITS_CLOSE_FAIL"] != 0:
@@ -629,8 +675,12 @@ def main(argv: list[str] | None = None) -> int:
                 failures.append(f"{name}: scanner kept {dbg[11]} LT1 files, expected 2")
             if views != [0, 1]:
                 failures.append(f"{name}: CUSTOM should fill both views, got {views}")
-            if name == "film_custom" and (dbg[12] == 0 or dbg[13] == 0):
-                failures.append(f"{name}: extended film menu hooks not called")
+            if name == "film_custom":
+                hooks_ok = (
+                    dbg[12] != 0 and dbg[8] != 0 if ai_lut else
+                    dbg[12] != 0 and dbg[13] != 0)
+                if not hooks_ok:
+                    failures.append(f"{name}: extended film menu hooks not called")
             if name == "mode_to_custom" and dbg[6] == 0:
                 failures.append(f"{name}: IQ mode hook not called")
             failures += [f"{name}: {e}" for e in check_bw_table(table)]
@@ -699,6 +749,13 @@ def main(argv: list[str] | None = None) -> int:
             # custom lookup may occur.
             if lut_dbg["HITS_CUSTOM"] != 0:
                 failures.append(f"{name}: preloaded LUT was routed while OFF")
+            if ai_lut and (lut_dbg["ATTEMPTS"] != 0 or
+                           lut_dbg["BYTES"] != 0 or
+                           lut_dbg["READY"] != 0):
+                failures.append(
+                    f"{name}: AI OFF mode performed LUT I/O "
+                    f"(ATTEMPTS={lut_dbg['ATTEMPTS']}, "
+                    f"BYTES={lut_dbg['BYTES']}, READY={lut_dbg['READY']})")
             # The stock black-and-white/SEPIA path must not silently use the
             # donor NN/RA LUT data now that those simulations have their own
             # extra menu entries.

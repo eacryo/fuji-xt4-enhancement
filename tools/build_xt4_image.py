@@ -723,6 +723,15 @@ def _owner(modules: list[dict], name: str) -> tuple[dict, int] | None:
     return None
 
 
+def read_module_bytes(module: dict, address: int, size: int) -> bytes | None:
+    for segment in module["segments"]:
+        start = segment["address"]
+        if start <= address and address + size <= start + segment["filesz"]:
+            offset = address - start
+            return segment["payload"][offset:offset + size]
+    return None
+
+
 def _in_exec_segment(module: dict, value: int) -> bool:
     for segment in module["segments"]:
         if (segment["filesz"] > 0 and (segment["flags"] & 1)
@@ -755,6 +764,97 @@ def scan_high_addresses(module: dict) -> list[int]:
                     if value in GFX100S_FOURTH_ADDRESSES:
                         found.add(value)
     return sorted(found)
+
+
+HOTSWAP_AI_CODE_RANGE = (0x00860000, 0x0088B000)
+AI_READONLY_CORE_SYMBOLS = (
+    "gfx_ai_af_readonly_init", "gfx_ai_af_readonly_frame",
+)
+
+
+def scan_fixed_ai_references(module: dict) -> list[int]:
+    """Find fixed AI addresses referenced by a pre-compat controller."""
+    found: set[int] = set()
+    start_ai, end_ai = HOTSWAP_AI_CODE_RANGE
+    for segment in module["segments"]:
+        if not segment["filesz"] or not (segment["flags"] & 1):
+            continue
+        data = segment["payload"]
+        lows: dict[int, int] = {}
+        for off in range(0, len(data) - 3, 4):
+            word = struct.unpack_from("<I", data, off)[0]
+            if start_ai <= word < end_ai:
+                found.add(word)
+            if (word >> 28) == 0xF:
+                continue
+            if (word & 0x0FF00000) == 0x03000000:  # movw
+                reg = (word >> 12) & 0xF
+                lows[reg] = ((word >> 4) & 0xF000) | (word & 0xFFF)
+            elif (word & 0x0FF00000) == 0x03400000:  # movt
+                reg = (word >> 12) & 0xF
+                if reg in lows:
+                    value = (
+                        (((word >> 4) & 0xF000) | (word & 0xFFF)) << 16
+                    ) | lows[reg]
+                    if start_ai <= value < end_ai:
+                        found.add(value)
+    return sorted(found)
+
+
+def hotswap_compat(modules: list[dict]) -> dict | None:
+    owner = _owner(modules, "gfx_hotswap_compat")
+    if owner is None:
+        return None
+    module, value = owner
+    if module["role"] != "hotswap":
+        raise BuildError("gfx_hotswap_compat is not in the hotswap controller")
+    raw = read_module_bytes(module, value, 16)
+    if raw is None:
+        raise BuildError("gfx_hotswap_compat is not in a loadable controller segment")
+    magic, version, abi, flags = struct.unpack("<4I", raw)
+    if magic != 0x31435348 or version != 1:
+        raise BuildError(
+            f"unknown hotswap compatibility declaration magic={magic:#x} version={version}")
+    if flags not in (1, 3):
+        raise BuildError(f"invalid hotswap AI feature flags {flags:#x}")
+    return {"abi": abi, "flags": flags}
+
+
+def validate_controller_compat(modules: list[dict], symbols: dict[str, int],
+                               cfg: dict) -> dict | None:
+    owner = _owner(modules, "gfx_hotswap_init")
+    if owner is None:
+        return None
+    controller = owner[0]
+    if controller["role"] != "hotswap":
+        raise BuildError("gfx_hotswap_init is not in the hotswap controller")
+    compat = hotswap_compat(modules)
+    ai_core = [name for name in AI_READONLY_CORE_SYMBOLS if name in symbols]
+    if compat is None:
+        fixed = scan_fixed_ai_references(controller)
+        if fixed:
+            shown = ", ".join(f"{value:#x}" for value in fixed[:4])
+            raise BuildError(
+                "legacy AI hot-swap controller references fixed AI code "
+                f"({shown}) but lacks gfx_hotswap_compat; rebuild it from current "
+                "sources instead of mixing it with a no-menu AF/LUT build")
+        if ai_core:
+            raise BuildError(
+                "the AF ELF contains the AI runtime but the hotswap controller "
+                "lacks the gfx_hotswap_compat declaration")
+        return None
+    expected_key = (
+        "ai_build_abi_version" if compat["flags"] & 2
+        else "ai_no_menu_abi_version"
+    )
+    if compat["abi"] != int(cfg[expected_key]):
+        raise BuildError(
+            f"AI hotswap controller compat ABI {compat['abi']} != "
+            f"configured {expected_key} {cfg[expected_key]}")
+    if not ai_core or len(ai_core) != len(AI_READONLY_CORE_SYMBOLS):
+        raise BuildError(
+            "AI hotswap controller requires the complete AI readonly AF runtime")
+    return compat
 
 
 def validate_af_features(modules: list[dict], allow_experimental_fourth: bool = False) -> dict:
@@ -929,8 +1029,10 @@ def validate_manifest(manifest: dict) -> None:
         optional = hook.get("optional", False)
         if not isinstance(optional, bool):
             raise BuildError(f"{name}: optional must be true or false")
-        if optional and name not in ("eye_result", "ai_fn_mode"):
-            raise BuildError(f"{name}: only eye_result/ai_fn_mode hooks may be optional")
+        if optional and name not in ("eye_result", "ai_fn_mode", "ai_fn_resolve",
+                                     "ai_q_convert"):
+            raise BuildError(
+                f"{name}: only eye_result/ai_fn_mode/ai_fn_resolve/ai_q_convert hooks may be optional")
         if name == "eye_result":
             if hook.get("target") != "gfx_af3_native_eye_result":
                 raise BuildError(
@@ -1461,6 +1563,18 @@ def load_hotswap_config(path: Path, manifest: dict) -> dict:
     if int(cfg.get("abi_version", hf.ABI_VERSION)) != hf.ABI_VERSION:
         raise BuildError(
             f"hot-swap config abi_version {cfg.get('abi_version')} != format ABI {hf.ABI_VERSION}")
+    if int(cfg.get("ai_build_abi_version", hf.AI_BUILD_ABI_VERSION)) != \
+            hf.AI_BUILD_ABI_VERSION:
+        raise BuildError(
+            f"hot-swap config ai_build_abi_version "
+            f"{cfg.get('ai_build_abi_version')} != AI build ABI "
+            f"{hf.AI_BUILD_ABI_VERSION}")
+    if int(cfg.get("ai_no_menu_abi_version", hf.AI_NO_MENU_ABI_VERSION)) != \
+            hf.AI_NO_MENU_ABI_VERSION:
+        raise BuildError(
+            f"hot-swap config ai_no_menu_abi_version "
+            f"{cfg.get('ai_no_menu_abi_version')} != AI no-menu ABI "
+            f"{hf.AI_NO_MENU_ABI_VERSION}")
     if int(str(cfg.get("trampoline_base")), 0) != 0x0089B000:
         raise BuildError("hot-swap config trampoline_base must be 0x0089B000")
     if int(cfg.get("trampoline_count", 0)) != hf.DISPATCH_WORDS:
@@ -1535,9 +1649,12 @@ def validate_hotswap_container(path: Path, cfg: dict,
         raise BuildError(f"hot-swap container not found: {path}")
     data = path.read_bytes()
     parsed = hf.parse_container(data)
-    if parsed["abi_version"] != int(cfg["abi_version"]):
+    compat = hotswap_compat(modules)
+    expected_abi = compat["abi"] if compat is not None else int(cfg["abi_version"])
+    if parsed["abi_version"] != expected_abi:
         raise BuildError(
-            f"hot-swap container ABI {parsed['abi_version']} != config {cfg['abi_version']}")
+            f"hot-swap container ABI {parsed['abi_version']} != "
+            f"controller build ABI {expected_abi}")
     slot0, slot1 = parsed["slots"]
     if slot0["dispatch"] != list(dispatch_a):
         raise BuildError(
@@ -1749,6 +1866,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.hotswap_elf is not None:
         module_items.append(("hotswap", args.hotswap_elf))
     symbols, segments, modules = load_modules(module_items)
+    if hotswap_cfg is not None:
+        validate_controller_compat(modules, symbols, hotswap_cfg)
     logdeps = validate_log_dependencies(
         modules, allow_experimental_fourth=args.allow_experimental_fourth)
     af_features = validate_af_features(
@@ -1908,6 +2027,106 @@ def main(argv: list[str] | None = None) -> int:
         raise BuildError(
             "required symbol patches were not installed: "
             f"{', '.join(missing_symbol_patches)}")
+    shortcut_symbols = (
+        "g_afmf_entries", "g_afmf_props", "g_fnchoice_entries",
+        "g_fnchoice_props", "g_quick_entries", "g_quick_props",
+        "g_vquick_entries", "g_vquick_props",
+        "g_qfunc_entries", "g_qfunc_props", "gfx_ai_af_fn_resolve",
+        "gfx_q_convert_resolve",
+    )
+    shortcut_present = [name for name in shortcut_symbols if name in symbols]
+    hot_ai_marker = _owner(modules, "g_ai_lut_info")
+    hot_touched_marker = _owner(modules, "g_lut_menu_touched")
+    hot_abi_owner = _owner(modules, "gfx_ai_menu_abi")
+    lut_lazy_owner = _owner(modules, "gfx_lut_lazy_load_marker")
+    controller_compat = hotswap_compat(modules)
+    controller_menu_declared = (
+        controller_compat is not None and bool(controller_compat["flags"] & 2)
+    )
+    if (hot_ai_marker is not None or hot_touched_marker is not None or
+            hot_abi_owner is not None or lut_lazy_owner is not None or
+            controller_menu_declared) and \
+            not shortcut_present:
+        raise BuildError(
+            "AI menu markers are present but the AF ELF does not define the "
+            "full AI shortcut symbol set and gfx_ai_menu_abi")
+    if shortcut_present:
+        if len(shortcut_present) != len(shortcut_symbols):
+            raise BuildError(
+                "partial AI shortcut symbol set: "
+                f"{', '.join(shortcut_present)}")
+        installed_direct_bl = {
+            hook["name"] for hook in hook_report["direct_bl_hooks"]
+        }
+        for required_hook in ("ai_fn_resolve", "ai_q_convert"):
+            if required_hook not in installed_direct_bl:
+                raise BuildError(
+                    "AI shortcut tables are present but "
+                    f"{required_hook} hook is missing")
+        if not controller_menu_declared:
+            raise BuildError(
+                "AI shortcut tables require a hotswap controller declaring "
+                "gfx_hotswap_compat with the AI_MENU feature flag")
+        hot_owner = _owner(modules, "g_ai_lut_info")
+        if (hot_owner is None or hot_owner[0]["role"] != "hotswap" or
+                "g_lut_menu_touched" not in hot_owner[0]["symbols"]):
+            raise BuildError(
+                "AI shortcut tables require a hotswap controller built with "
+                "the AI menu hooks")
+        if hot_abi_owner is None or hot_abi_owner[0]["role"] != "hotswap":
+            raise BuildError(
+                "AI shortcut tables require controller ABI metadata "
+                "gfx_ai_menu_abi")
+        abi_bytes = read_module_bytes(hot_abi_owner[0], hot_abi_owner[1], 12)
+        if abi_bytes is None:
+            raise BuildError("gfx_ai_menu_abi is not in a loadable segment")
+        abi_set, abi_get, abi_install = struct.unpack("<3I", abi_bytes)
+        for label, got, sym in (
+                ("set mode", abi_set, "gfx_ai_af_set_mode"),
+                ("menu get", abi_get, "gfx_ai_af_menu_get_hook"),
+                ("menu install", abi_install, "gfx_ai_af_menu_install")):
+            want = symbols.get(sym)
+            if want is None or got != want:
+                raise BuildError(
+                    f"AI menu controller {label} address {got:#x} does not "
+                    f"match AF symbol {sym}="
+                    f"{want if want is not None else 'missing'}")
+        if lut_lazy_owner is None or lut_lazy_owner[0]["role"] != "lut":
+            raise BuildError(
+                "AI shortcut tables require a LUT module built with "
+                "GFX_LUT_LAZY_LOAD")
+        required_shortcut_patches = (
+            "ai_afmf_menu_entries", "ai_afmf_menu_props",
+            "ai_qfunc_entries", "ai_qfunc_props",
+        )
+        missing_required = [
+            name for name in required_shortcut_patches
+            if name not in installed_symbol_patches
+        ]
+        fnchoice_patches = [
+            name for name in installed_symbol_patches
+            if name.startswith("ai_fnchoice_")
+        ]
+        quick_patches = [
+            name for name in installed_symbol_patches
+            if name.startswith("ai_quick_")
+        ]
+        vquick_patches = [
+            name for name in installed_symbol_patches
+            if name.startswith("ai_vquick_")
+        ]
+        if missing_required or len(fnchoice_patches) != 8 or \
+                len(quick_patches) != 50 or len(vquick_patches) != 50:
+            raise BuildError(
+                "partial AI shortcut table installation: expected all 4 Fn "
+                "and 25+25 Q shared headers plus the AF/MF and Q-registry "
+                f"patches; missing={missing_required}, "
+                f"fnchoice={len(fnchoice_patches)}, quick={len(quick_patches)}, "
+                f"vquick={len(vquick_patches)}")
+    elif hot_abi_owner is not None:
+        raise BuildError(
+            "AI menu controller gfx_ai_menu_abi is present but the AF ELF "
+            "does not define the AI shortcut symbol set")
     wants_eye_result = af_features["empty_rescue"] or af_features["fourth"]
     eye_result_installed = any(
         hook["name"] == "eye_result" for hook in hook_report["direct_bl_hooks"])

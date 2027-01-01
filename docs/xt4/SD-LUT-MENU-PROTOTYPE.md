@@ -59,7 +59,7 @@ LUT FILE        当前文件夹内按名字排序的真实 .CUB 列表（最多 
 | menu_get 入口 | `0x0205DB58` |
 | menu_gate 入口 | `0x0205BE4C` |
 | menu_commit 入口 | `0x020517FC` |
-| 共享菜单状态 `LutMenuShared` | `0x0450FF00`（88 B） |
+| 共享菜单状态 `LutMenuShared` | `0x0450FF00`（非 AI 88 B；AI 菜单 96 B） |
 | 控制器 BSS | `0x044E0000..0x044E6C48`（< `0x7000`） |
 | 控制器 `.text` | `0x0089C008..`（当前 `0x3BE4`，槽上限 `0x3FF8`） |
 | 菜单初始化/属性表附加段 | `0x00898480`（`0x84E`，`0x898480..0x899000` 间隙） |
@@ -67,7 +67,7 @@ LUT FILE        当前文件夹内按名字排序的真实 .CUB 列表（最多 
 | 菜单 hook/入口附加段 | `0x0089B830`（`0x638`，`0x89B830..0x89C000` 间隙） |
 | LUT 主代码 | `0x00896000..0x00897AFB`（`0x1AFB`，槽上限 `0x1F58`） |
 | LUT hook 附加段 | `0x0089A940..0x0089ABEC`（`0x2AC`，`0x89A940..0x89B000` 间隙） |
-| LUT BSS | `0x04500000..0x0450FF58`（数据结束 `0x0450C148`，共享块 `0x0450FF00..0x0450FF58`） |
+| LUT BSS | `0x04500000..0x0450FF58`（AI 菜单到 `0x0450FF60`；数据结束 `0x0450C148`，共享块从 `0x0450FF00` 开始） |
 
 - 菜单三个附加代码段由 `configs/xt4-2.12-hotswap.ld` 的独立 `PHDRS`
   固定放置；字符串放在同一段的 `.rodata.lutmenu`。主 `.text` 仍从
@@ -83,13 +83,15 @@ LUT FILE        当前文件夹内按名字排序的真实 .CUB 列表（最多 
   （`g_iq_entries` / `g_iq_props`）。
 - `native_lut.c` 的 hook 入口因主 LUT 代码槽紧张，移到
   `0x0089A940` 的 `.text.lutextra`；主 LUT `.text` 保持不超过 `0x1F58`。
-  LUT `.bss` 的 `.zerobss` 元数据仍覆盖完整 `0x04500000..0x0450FF58`，
+  LUT `.bss` 的 `.zerobss` 元数据覆盖完整 `0x04500000..0x0450FF58`（AI 菜单
+  构建因共享块新增 `scan_request/menu_lock` 两字段延伸到 `0x0450FF60`）；
   `lut_ensure_started()` 清零时跳过共享块，避免把菜单状态清掉。
 
 ## 3. 共享状态与目录扫描
 
-`firmware/lut_menu_shared.h` 定义两端共享的 88 B 结构（固定地址
-`0x0450FF00`）：
+`firmware/lut_menu_shared.h` 定义两端共享的结构（固定地址
+`0x0450FF00`；非 AI 构建 88 B，AI 菜单构建在末尾追加 `scan_request` 与
+`menu_lock`，共 96 B）：
 
 ```c
 typedef struct {
@@ -103,9 +105,18 @@ typedef struct {
     uint32_t reserved;
     char folder_name[8];    /* "LT1".."LT64" */
     char file_name[48];     /* selected leaf name */
+#if defined(GFX_AI_AF_MENU) || defined(GFX_LUT_LAZY_LOAD)
+    uint32_t scan_request;  /* menu/shortcut asks for the first scan */
+    uint32_t menu_lock;     /* controller/LUT publication lock */
+#endif
 } LutMenuShared;
 ```
 
+- AI 菜单构建使用热换容器 ABI 3、AI 无菜单构建使用 ABI 4（默认非 AI 为
+  2），控制器在 `gfx_hotswap_compat` 中显式声明 ABI 与 AI 能力；
+  `hs_validate_header()` 装载前拒绝不匹配的 ABI，因此菜单/无菜单/默认三类
+  固定布局不能交叉装载。构建器同时拒绝没有声明
+  但引用固定 AI 地址的旧 tr10 类控制器，避免新旧容器固定入口混装。
 - 菜单 hook 写共享块后做 D-Cache clean+invalidate；LUT 轮询任务读前
   clean+invalidate。菜单 `get/pred/gate` 只在对自定义组取值时同步缓存，
   避免在 stock 菜单每秒数千次普通行查询上做不必要的缓存维护。

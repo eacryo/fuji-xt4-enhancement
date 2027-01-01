@@ -70,6 +70,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="do not put HOTSWAP.BIN on the virtual card; expect no swap")
     ap.add_argument("--bad-crc", action="store_true",
                     help="put a container with a corrupted header CRC on the card; expect no swap")
+    ap.add_argument("--reject-abi", action="store_true",
+                    help="expect the controller to reject a mismatched container ABI "
+                         "with HS_ERR_HEADER and no swap")
     ap.add_argument("--net-config", default=None,
                     help="put A:\\HS_NET.TXT with this host:port on the card; the SD path "
                          "must then be ignored (Wi-Fi is down in the emulator, so no swap)")
@@ -200,11 +203,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"active={fields['active_slot']}")
         if fields["net_commits"] != 0:
             errors.append("unexpected network commit in the emulator")
-    elif args.no_file or args.bad_crc:
+    elif args.no_file or args.bad_crc or args.reject_abi:
         if fields["commits"] != 0 or fields["active_slot"] != 0:
             errors.append(
                 f"unexpected swap without a valid file: commits={fields['commits']} "
                 f"active={fields['active_slot']} error={fields['last_error']}")
+        if (args.bad_crc or args.reject_abi) and fields["last_error"] != 2:
+            errors.append(
+                f"header rejection error code is {fields['last_error']}, expected 2")
         expected_a = parsed["slots"][0]["dispatch"]
         if targets_now[:hf.DISPATCH_USED] != expected_a[:hf.DISPATCH_USED]:
             errors.append("trampoline table changed without a valid swap")
@@ -244,7 +250,8 @@ def main(argv: list[str] | None = None) -> int:
     if errors:
         print("FAIL: " + "; ".join(errors))
         return 1
-    print("HOTSWAP emulator test OK" if not (args.no_file or args.bad_crc or args.net_config)
+    print("HOTSWAP emulator test OK" if not (args.no_file or args.bad_crc or
+                                             args.reject_abi or args.net_config)
           else "HOTSWAP negative emulator test OK")
     return 0
 

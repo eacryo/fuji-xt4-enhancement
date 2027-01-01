@@ -54,6 +54,15 @@
 #include "card_lock.h"
 #include "lut_menu_shared.h"
 
+#ifdef GFX_LUT_LAZY_LOAD
+/* Linker-visible marker so the image builder can reject an AI-menu AF/controller
+ * paired with a non-lazy LUT module. */
+__attribute__((used, section(".text.lutextra"))) uint32_t
+gfx_lut_lazy_load_marker(void) {
+    return 0x4C5A4C59u;
+}
+#endif
+
 /* ------------------------------------------------------------------------- */
 /* X-T4 2.12 stock entry points (static-analysis candidates)                 */
 /* ------------------------------------------------------------------------- */
@@ -660,6 +669,9 @@ static CubeStream g_lut_cube;
 static char g_lut_path[64];
 static volatile uint32_t g_lut_fs_dead;
 static volatile uint32_t g_lut_active_mode;
+#ifdef GFX_LUT_LAZY_LOAD
+static volatile uint32_t g_lut_auto_scan_requested;
+#endif
 /* 4-byte placeholder that makes the ELF declare the shared card-lock word in
  * the guard segment (the builder then checks zero base bytes and overlap).
  * The lock itself is accessed by absolute address in card_lock.h. */
@@ -804,6 +816,21 @@ static int32_t lut_load_once(void) {
     return 0;
 }
 
+#ifdef GFX_LUT_LAZY_LOAD
+static uint32_t lut_shared_lock(volatile LutMenuShared *ms) {
+    uint32_t flags;
+    __asm__ volatile("mrs %0, cpsr\n\tcpsid if\n\t"
+                     : "=r"(flags) :: "memory");
+    while (__atomic_exchange_n(&ms->menu_lock, 1u, __ATOMIC_ACQUIRE)) { }
+    return flags;
+}
+
+static void lut_shared_unlock(volatile LutMenuShared *ms, uint32_t flags) {
+    __atomic_store_n(&ms->menu_lock, 0u, __ATOMIC_RELEASE);
+    __asm__ volatile("msr cpsr_c, %0\n\t" :: "r"(flags) : "memory");
+}
+#endif
+
 /* Low-priority watching task.  It never exits: the controller menu may switch
  * OFF/display/stills or pick another folder/file at any time, and the shared
  * generation word tells us when to disable or reload without a reboot. */
@@ -814,6 +841,38 @@ static void lut_task(uint32_t unused) {
     uint32_t loaded_generation = 0u;
     int loaded = 0;
     for (;;) {
+#ifdef GFX_LUT_LAZY_LOAD
+        /* The controller menu/shortcut only raises scan_request.  Recheck the
+         * live file count and pending state under the common controller lock
+         * before turning it into a scan, so a request that raced with a
+         * completed publish cannot rescan the already-published labels. */
+        dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+        if (ms->magic == XT4_LUT_MENU_MAGIC) {
+            uint32_t lock_flags = lut_shared_lock(ms);
+            dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+            if (ms->magic == XT4_LUT_MENU_MAGIC) {
+                uint32_t request = ms->scan_request;
+                uint32_t count0 = ms->file_count;
+                uint32_t pending0 = ms->scan_pending;
+                uint32_t mode0 = ms->mode;
+                int changed = 0;
+                if (request) {
+                    ms->scan_request = 0u;
+                    changed = 1;
+                }
+                if (count0 == 0u && pending0 == 0u &&
+                    (request || (!g_lut_auto_scan_requested &&
+                                 mode0 != XT4_LUT_MODE_OFF))) {
+                    ms->scan_pending = 1u;
+                    g_lut_auto_scan_requested = 1u;
+                    changed = 1;
+                }
+                if (changed)
+                    dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+            }
+            lut_shared_unlock(ms, lock_flags);
+        }
+#endif
         dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
         uint32_t magic = ms->magic;
         uint32_t generation = ms->generation;
@@ -830,6 +889,21 @@ static void lut_task(uint32_t unused) {
             sleep_ticks(LUT_POLL_TICKS);
             continue;
         }
+#ifdef GFX_LUT_LAZY_LOAD
+        if (mode == XT4_LUT_MODE_OFF) {
+            /* No visible LUT is requested: do not read or parse a file at boot.
+             * The task stays alive and starts loading when a mode is enabled. */
+            __atomic_store_n(&g_lut_ready, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_lut_dbg[DBG_READY], 0u, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_lut_active_mode, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_lut_dbg[DBG_PARSE_RC], (uint32_t)LUT_ERR_DISABLED,
+                             __ATOMIC_RELAXED);
+            loaded = 0;
+            loaded_generation = generation;
+            sleep_ticks(LUT_POLL_TICKS);
+            continue;
+        }
+#endif
         if (count == 0u || folder >= XT4_LUT_MAX_FOLDERS) {
             __atomic_store_n(&g_lut_ready, 0u, __ATOMIC_RELEASE);
             __atomic_store_n(&g_lut_dbg[DBG_READY], 0u, __ATOMIC_RELAXED);
@@ -860,7 +934,19 @@ static void lut_task(uint32_t unused) {
             continue;
         }
         int ok = 0;
+#ifdef GFX_LUT_LAZY_LOAD
+        uint32_t retry_interrupted = 0u;
+#endif
         for (uint32_t attempt = 0u; attempt < LUT_ATTEMPTS; attempt++) {
+#ifdef GFX_LUT_LAZY_LOAD
+            if (attempt != 0u) {
+                dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+                if (ms->generation != generation || ms->mode != mode) {
+                    retry_interrupted = 1u;
+                    break;
+                }
+            }
+#endif
             __atomic_store_n(&g_lut_dbg[DBG_ATTEMPTS], attempt + 1u, __ATOMIC_RELAXED);
             int32_t rc = lut_load_once();
             if (rc == 0) { ok = 1; break; }
@@ -870,9 +956,17 @@ static void lut_task(uint32_t unused) {
             if (!(rc == LUT_ERR_NO_DRIVE || rc == LUT_ERR_LOCK ||
                   rc == LUT_ERR_OPEN || rc == LUT_ERR_READ)) break;
             dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
-            if (ms->generation != generation || ms->mode != mode) break;
+            if (ms->generation != generation || ms->mode != mode) {
+#ifdef GFX_LUT_LAZY_LOAD
+                retry_interrupted = 1u;
+#endif
+                break;
+            }
             sleep_ticks(100u);
         }
+#ifdef GFX_LUT_LAZY_LOAD
+        if (!ok && retry_interrupted) loaded = 0;
+#endif
         if (ok) {
             /* Publish only if the selected file did not move while reading.
              * A mode-only change (which does not bump generation) is picked up
@@ -882,7 +976,11 @@ static void lut_task(uint32_t unused) {
             if (ms->magic == XT4_LUT_MENU_MAGIC &&
                 ms->generation == generation &&
                 ms->folder == folder && ms->file_count != 0u &&
-                current_mode <= XT4_LUT_MODE_STILLS_DISPLAY) {
+                current_mode <= XT4_LUT_MODE_STILLS_DISPLAY
+#ifdef GFX_LUT_LAZY_LOAD
+                && current_mode != XT4_LUT_MODE_OFF
+#endif
+                ) {
                 __atomic_store_n(&g_lut_active_mode, current_mode, __ATOMIC_RELEASE);
                 __atomic_store_n(&g_lut_dbg[DBG_READY], 1u, __ATOMIC_RELAXED);
                 __atomic_store_n(&g_lut_ready, 1u, __ATOMIC_RELEASE);

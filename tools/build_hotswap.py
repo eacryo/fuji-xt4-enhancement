@@ -85,10 +85,26 @@ def build(args: argparse.Namespace) -> dict:
     config = json.loads(args.hotswap_config.read_text("utf-8"))
     if int(config.get("schema", 0)) != 1:
         raise BuildError("unsupported hot-swap config schema")
-    abi_version = int(config.get("abi_version", hf.ABI_VERSION))
-    if abi_version != hf.ABI_VERSION:
+    default_abi = int(config.get("abi_version", hf.ABI_VERSION))
+    ai_build_abi = int(config.get("ai_build_abi_version", hf.AI_BUILD_ABI_VERSION))
+    ai_no_menu_abi = int(config.get("ai_no_menu_abi_version",
+                                   hf.AI_NO_MENU_ABI_VERSION))
+    if default_abi != hf.ABI_VERSION:
         raise BuildError(
-            f"hot-swap config abi_version {abi_version} != format ABI {hf.ABI_VERSION}")
+            f"hot-swap config abi_version {default_abi} != format ABI {hf.ABI_VERSION}")
+    if ai_build_abi != hf.AI_BUILD_ABI_VERSION:
+        raise BuildError(
+            f"hot-swap config ai_build_abi_version {ai_build_abi} != "
+            f"AI build ABI {hf.AI_BUILD_ABI_VERSION}")
+    if ai_no_menu_abi != hf.AI_NO_MENU_ABI_VERSION:
+        raise BuildError(
+            f"hot-swap config ai_no_menu_abi_version {ai_no_menu_abi} != "
+            f"AI no-menu ABI {hf.AI_NO_MENU_ABI_VERSION}")
+    abi_version = default_abi if args.abi_version is None else int(args.abi_version)
+    if abi_version not in (default_abi, ai_build_abi, ai_no_menu_abi):
+        raise BuildError(
+            f"container ABI {abi_version} is not one of the supported ABIs "
+            f"({default_abi}/{ai_build_abi}/{ai_no_menu_abi})")
     tramp_base = int(str(config["trampoline_base"]), 0)
     if tramp_base != 0x0089B000:
         raise BuildError(f"trampoline_base {tramp_base:#x} disagrees with firmware layout")
@@ -280,6 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hooks", type=Path, default=ROOT / "configs" / "xt4-2.12-hooks.json")
     parser.add_argument("--hotswap-config", type=Path,
                         default=ROOT / "configs" / "xt4-2.12-hotswap.json")
+    parser.add_argument("--abi-version", type=int, default=None,
+                        help="container ABI (default 2, AI menu 3, AI no-menu 4)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     try:

@@ -313,6 +313,25 @@ static const uint32_t g_hs_module_meta[4] = {
     GFX_MODULE_META_MAGIC, GFX_MODULE_ABI_VERSION, 0u, 0u,
 };
 
+#if defined(GFX_AI_AF_READONLY) || defined(GFX_AI_AF_MENU)
+#ifdef GFX_AI_AF_MENU
+#define GFX_HOTSWAP_COMPAT_AI_FLAGS \
+    (GFX_HOTSWAP_FEATURE_AI_READONLY | GFX_HOTSWAP_FEATURE_AI_MENU)
+#else
+#define GFX_HOTSWAP_COMPAT_AI_FLAGS GFX_HOTSWAP_FEATURE_AI_READONLY
+#endif
+/* Lives in the 16-byte spare at the end of the fixed menu segment.  The
+ * builder validates the explicit feature flags and ABI; older controllers
+ * without this declaration are rejected when they reference fixed AI code. */
+__attribute__((used, section(".rodata.lutmenu"), aligned(4)))
+const uint32_t gfx_hotswap_compat[4] = {
+    GFX_HOTSWAP_COMPAT_MAGIC,
+    GFX_HOTSWAP_COMPAT_VERSION,
+    GFX_HOTSWAP_ABI_VERSION,
+    GFX_HOTSWAP_COMPAT_AI_FLAGS,
+};
+#endif
+
 void *memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;

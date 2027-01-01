@@ -87,7 +87,8 @@ def wait_for(predicate, what: str, timeout: float = 10.0) -> None:
 class Server:
     def __init__(self, args, tmp: Path, port: int, ffboot: Path,
                  ffinit: Path, mismatch: bool = False,
-                 delta_file: Path | None = None) -> None:
+                 delta_file: Path | None = None,
+                 container: Path | None = None) -> None:
         self.tmp = tmp
         self.port = port
         self.log_path = tmp / "server.log"
@@ -100,7 +101,7 @@ class Server:
         self.log_handle = self.log_path.open("wb")
         cmd = [
             args.python, str(args.server),
-            "--container", str(args.container),
+            "--container", str(container or args.container),
             "--bind", "127.0.0.1", "--port", str(port),
             "--trigger-file", str(self.trigger),
             "--log-trigger-file", str(self.log_trigger),
@@ -182,6 +183,10 @@ def run(args) -> None:
             sock.close()
             # ABI 1 is the old trampoline layout and must also be refused.
             sock, cmd, length = cam.request_v2(abi=hf.ABI_VERSION - 1)
+            assert (cmd, length) == (CMD_NONE, 0)
+            sock.close()
+            # An AI-build ABI 3 camera must not be served the ABI 2 container.
+            sock, cmd, length = cam.request_v2(abi=hf.AI_BUILD_ABI_VERSION)
             assert (cmd, length) == (CMD_NONE, 0)
             sock.close()
 
@@ -279,6 +284,61 @@ def run(args) -> None:
                 print("PASS mismatched ffboot/ffinit pair refused")
             finally:
                 srv2.stop()
+            if args.ai_container is not None:
+                ai_tmp = tmp / "ai-container"
+                ai_tmp.mkdir()
+                ai_data = args.ai_container.read_bytes()
+                srv_ai = Server(args, ai_tmp, choose_port(), ffboot, ffinit,
+                                container=args.ai_container)
+                try:
+                    cam_ai = Camera(srv_ai.port)
+                    srv_ai.arm_file(srv_ai.trigger)
+                    # The ABI 2 camera must be refused and must not consume the
+                    # one-shot arm; the matching ABI 3 camera then receives it.
+                    sock, cmd, length = cam_ai.request_v2(abi=hf.ABI_VERSION)
+                    assert (cmd, length) == (CMD_NONE, 0)
+                    sock.close()
+                    sock, cmd, length = cam_ai.request_v2(
+                        abi=hf.AI_BUILD_ABI_VERSION)
+                    assert (cmd, length) == (CMD_HOTSWAP, len(ai_data))
+                    assert recv_exact(sock, length) == ai_data
+                    sock.close()
+                    sock, cmd, length = cam_ai.request_v2(
+                        abi=hf.AI_BUILD_ABI_VERSION)
+                    assert (cmd, length) == (CMD_NONE, 0)
+                    sock.close()
+                    print("PASS ABI 2/3 container matching and one-shot refusal")
+                finally:
+                    srv_ai.stop()
+            if args.ai_no_menu_container is not None:
+                ai_tmp = tmp / "ai-no-menu-container"
+                ai_tmp.mkdir()
+                ai_data = args.ai_no_menu_container.read_bytes()
+                srv_ai = Server(
+                    args, ai_tmp, choose_port(), ffboot, ffinit,
+                    container=args.ai_no_menu_container)
+                try:
+                    cam_ai = Camera(srv_ai.port)
+                    srv_ai.arm_file(srv_ai.trigger)
+                    sock, cmd, length = cam_ai.request_v2(abi=hf.ABI_VERSION)
+                    assert (cmd, length) == (CMD_NONE, 0)
+                    sock.close()
+                    sock, cmd, length = cam_ai.request_v2(
+                        abi=hf.AI_BUILD_ABI_VERSION)
+                    assert (cmd, length) == (CMD_NONE, 0)
+                    sock.close()
+                    sock, cmd, length = cam_ai.request_v2(
+                        abi=hf.AI_NO_MENU_ABI_VERSION)
+                    assert (cmd, length) == (CMD_HOTSWAP, len(ai_data))
+                    assert recv_exact(sock, length) == ai_data
+                    sock.close()
+                    sock, cmd, length = cam_ai.request_v2(
+                        abi=hf.AI_NO_MENU_ABI_VERSION)
+                    assert (cmd, length) == (CMD_NONE, 0)
+                    sock.close()
+                    print("PASS ABI 4 container matching and ABI 2/3 refusal")
+                finally:
+                    srv_ai.stop()
         except Exception:
             print("---- hot-swap server log ----")
             print(srv.text())
@@ -298,6 +358,10 @@ def main() -> int:
                         default=ROOT / "artifacts" / "xt4-2.12-hotswap-experimental" / "ffboot.bin")
     parser.add_argument("--ffinit", type=Path,
                         default=ROOT / "artifacts" / "xt4-2.12-hotswap-experimental" / "ffinit.bin")
+    parser.add_argument("--ai-container", type=Path, default=None,
+                        help="optional ABI 3 AI container for the cross-ABI protocol test")
+    parser.add_argument("--ai-no-menu-container", type=Path, default=None,
+                        help="optional ABI 4 AI no-menu container for the cross-ABI test")
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--port", type=int, default=0,
                         help="loopback port (0 picks a free port)")

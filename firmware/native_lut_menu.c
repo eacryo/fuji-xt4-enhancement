@@ -34,8 +34,10 @@
 /* The extra AI get/commit branch uses the last few bytes of the hooks gap;
  * move this unrelated RAW helper into the film-extra gap for headroom. */
 #define LM_RAW_HELPER LE
+#define LUT_FILM_GATE LE
 #else
 #define LM_RAW_HELPER LM_HOOK
+#define LUT_FILM_GATE LE
 #endif
 
 #define XT4_IQ_TABLE          0x01516FA0u
@@ -143,6 +145,28 @@ static char g_folder_labels[XT4_LUT_MAX_FOLDERS][6];
 static char g_file_labels[XT4_LUT_MAX_FILES][XT4_LUT_NAME_BYTES];
 static uint8_t g_find_entry[192] __attribute__((aligned(64)));
 static volatile uint32_t g_find_done, g_find_status;
+#ifdef GFX_AI_AF_MENU
+volatile uint8_t g_lut_menu_touched;
+static uint32_t g_lut_publish_flags;
+static LM void sync_shared(void);
+static LM_TASK __attribute__((noinline)) void lut_publish_lock(void) {
+    uint32_t flags;
+    __asm__ volatile("mrs %0, cpsr\n\tcpsid if\n\t"
+                     : "=r"(flags) :: "memory");
+    volatile LutMenuShared *ms =
+        (volatile LutMenuShared *)(uintptr_t)XT4_LUT_MENU_SHARED_ADDR;
+    while (__atomic_exchange_n(&ms->menu_lock, 1u, __ATOMIC_ACQUIRE)) { }
+    g_lut_publish_flags = flags;
+    sync_shared();
+}
+static LM_TASK __attribute__((noinline)) void lut_publish_unlock(void) {
+    uint32_t flags = g_lut_publish_flags;
+    volatile LutMenuShared *ms =
+        (volatile LutMenuShared *)(uintptr_t)XT4_LUT_MENU_SHARED_ADDR;
+    __atomic_store_n(&ms->menu_lock, 0u, __ATOMIC_RELEASE);
+    __asm__ volatile("msr cpsr_c, %0\n\t" :: "r"(flags) : "memory");
+}
+#endif
 volatile uint32_t g_lut_menu_dbg[16];
 volatile uint32_t g_film_extension;
 volatile uint32_t g_film_extension_movie;
@@ -154,11 +178,18 @@ volatile uint32_t g_film_extension_raw;
 volatile uint32_t g_raw_engine_depth;
 volatile uint32_t g_film_active_extension;
 volatile uint32_t g_film_force_refresh;
+uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item);
 
-static const char __attribute__((section(".rodata.lutmenu"))) k_row_folder[] = "LUT FOLDER";
-static const char __attribute__((section(".rodata.lutmenu"))) k_row_file[] = "LUT FILE";
+#ifdef GFX_AI_AF_MENU
+/* Keep the AI build's lutmenu init gap free for the lazy-scan helper. */
+#define LM_ROW_RODATA
+#else
+#define LM_ROW_RODATA __attribute__((section(".rodata.lutmenu")))
+#endif
+static const char LM_ROW_RODATA k_row_folder[] = "LUT FOLDER";
+static const char LM_ROW_RODATA k_row_file[] = "LUT FILE";
 static const char k_no_file[] = "NO FILE";
-static const char __attribute__((section(".rodata.lutmenu"))) k_scan_pattern[] = "*.CUB";
+static const char LM_ROW_RODATA k_scan_pattern[] = "*.CUB";
 static const char k_film_custom[] = "CUSTOM 3D LUT";
 static const char k_film_ra[] = "REALA ACE";
 static const char k_film_nn[] = "NOSTALGIC Neg.";
@@ -538,6 +569,31 @@ static LM_HOOK __attribute__((noinline)) void init_movie_iq_rows(void) {
     dcache_clean_range(&g_movie_file_table, sizeof(g_movie_file_table));
 }
 
+#ifdef GFX_AI_AF_MENU
+/* Pass both the existing LUT commit callback and the live file table to the
+ * fixed AI installer without adding code to the tight LUT init section. */
+typedef struct {
+    void *commit_cb;
+    void *file_table;
+} AiLutInfo;
+const AiLutInfo __attribute__((used, section(".rodata.film_extra")))
+    g_ai_lut_info = {
+        (void *)(uintptr_t)&gfx_lut_menu_commit_hook,
+        (void *)(uintptr_t)&g_file_table,
+    };
+typedef struct {
+    uint32_t set_mode;
+    uint32_t menu_get;
+    uint32_t menu_install;
+} AiMenuAbi;
+const AiMenuAbi __attribute__((used, section(".rodata.film_extra")))
+    gfx_ai_menu_abi = {
+        GFX_AI_AF_FIXED_SET_MODE,
+        GFX_AI_AF_FIXED_MENU_GET_HOOK,
+        GFX_AI_AF_FIXED_MENU_INSTALL,
+    };
+#endif
+
 LM void gfx_lut_menu_init(void) {
     if (__atomic_exchange_n(&g_lut_menu_dbg[15], 1u, __ATOMIC_ACQ_REL) != 0u) return;
     init_folder_labels();
@@ -555,7 +611,8 @@ LM void gfx_lut_menu_init(void) {
     init_iq_and_mode_rows();
     init_movie_iq_rows();
 #ifdef GFX_AI_AF_MENU
-    ((void (*)(void))(uintptr_t)GFX_AI_AF_FIXED_MENU_INSTALL)();
+    ((void (*)(void *))(uintptr_t)GFX_AI_AF_FIXED_MENU_INSTALL)(
+        (void *)(uintptr_t)&g_ai_lut_info);
 #endif
 
     volatile LutMenuShared *ms = menu_state();
@@ -573,7 +630,14 @@ LM void gfx_lut_menu_init(void) {
     ms->file = 0u;
     ms->file_count = 0u;
     ms->generation = 1u;
+#ifdef GFX_AI_AF_MENU
+    /* Defer the first folder scan until the LUT menu or its shortcut is used;
+     * this removes the boot-time FileX scan and LUT file preload from startup. */
+    ms->scan_pending = 0u;
+    g_lut_menu_touched = 0u;
+#else
     ms->scan_pending = 1u;
+#endif
     set_folder_name(ms, 0u);
     ms->file_name[0] = '\0';
     /* Publish the magic last so the LUT task never acts on a half-written
@@ -651,6 +715,15 @@ static LM uint32_t is_custom_group(uint32_t group, uint32_t *count) {
     return 0u;
 }
 
+#ifdef GFX_AI_AF_MENU
+static LM __attribute__((noinline)) void lut_menu_touch(volatile LutMenuShared *ms) {
+    if (g_lut_menu_touched) return;
+    ms->scan_request = 1u;
+    /* Callers immediately invoke sync_shared(), which cleans/invalidates the
+     * whole shared block for the LUT task. */
+}
+#endif
+
 static LM void sync_shared(void) {
     dcache_clean_inv_range((void *)menu_state(), sizeof(LutMenuShared));
 }
@@ -684,7 +757,9 @@ uint32_t gfx_lut_menu_pred_hook(uint32_t group, uint32_t item, uint32_t *out) {
 LM_HOOK uint32_t gfx_lut_menu_get_hook(uint32_t group, uint32_t *out) {
     volatile LutMenuShared *ms = menu_state();
     if (is_film_group(group)) {
+#ifndef GFX_AI_AF_MENU
         g_lut_menu_dbg[12]++;
+#endif
         sync_shared();
         uint32_t ext = *film_extension_ptr(group);
         if (ext >= XT4_FILM_EXT_CUSTOM && ext <= XT4_FILM_EXT_NN) {
@@ -708,12 +783,18 @@ LM_HOOK uint32_t gfx_lut_menu_get_hook(uint32_t group, uint32_t *out) {
     }
     if (group == XT4_FOLDER_GRP) {
         g_lut_menu_dbg[4]++;
+#ifdef GFX_AI_AF_MENU
+        lut_menu_touch(ms);
+#endif
         sync_shared();
         if (out) *out = ms->folder;
         return 1u;
     }
     if (group == XT4_FILE_GRP) {
         g_lut_menu_dbg[4]++;
+#ifdef GFX_AI_AF_MENU
+        lut_menu_touch(ms);
+#endif
         sync_shared();
         if (out) *out = ms->file;
         return 1u;
@@ -721,7 +802,7 @@ LM_HOOK uint32_t gfx_lut_menu_get_hook(uint32_t group, uint32_t *out) {
     return 0u;
 }
 
-LE static __attribute__((noinline)) uint32_t film_extra_gate(
+LUT_FILM_GATE static __attribute__((noinline)) uint32_t film_extra_gate(
     uint32_t mode, uint32_t group, uint32_t item, uint32_t *out) {
     uint32_t shooting = group == XT4_FILM_STILL_GRP ||
                         group == XT4_FILM_MOVIE_GRP;
@@ -770,7 +851,20 @@ LM_TASK __attribute__((naked, used, noinline)) void gfx_film_change_notify_entry
 }
 
 LM_HOOK uint32_t gfx_lut_menu_gate_hook(uint32_t mode, uint32_t group, uint32_t item, uint32_t *out) {
+#ifdef GFX_AI_AF_MENU
+    g_lut_menu_dbg[6]++;
+#else
     g_lut_menu_dbg[5]++;
+#endif
+#ifdef GFX_AI_AF_MENU
+    /* Fn assignment gates otherwise call the stock converter directly.  Accept
+     * our two synthetic Fn candidates before the stock path reaches it. */
+    if ((uint32_t)(group - 0x416u) <= (0x42Du - 0x416u) &&
+        (uint32_t)(item - 0x69u) <= 1u) {
+        if (out) *out = 1u;
+        return 1u;
+    }
+#endif
     if (is_film_group(group)) {
         g_lut_menu_dbg[12]++;
         if (is_film_extra(item))
@@ -778,7 +872,9 @@ LM_HOOK uint32_t gfx_lut_menu_gate_hook(uint32_t mode, uint32_t group, uint32_t 
         return 0u;
     }
     if (group == XT4_IQ_GROUP && is_custom_row(item)) {
+#ifndef GFX_AI_AF_MENU
         g_lut_menu_dbg[6]++;
+#endif
         if (out) *out = 0u;
         return 1u;
     }
@@ -786,7 +882,9 @@ LM_HOOK uint32_t gfx_lut_menu_gate_hook(uint32_t mode, uint32_t group, uint32_t 
     if (group == XT4_FOLDER_GRP || group == XT4_FILE_GRP)
         sync_shared();
     if (is_custom_group(group, &count)) {
+#ifndef GFX_AI_AF_MENU
         g_lut_menu_dbg[6]++;
+#endif
         uint32_t valid = item < count || (group == XT4_FILE_GRP && count == 0u && item == 0u);
         if (out) *out = (valid && mode == 1u) ? 1u : 0u;
         return 1u;
@@ -795,12 +893,19 @@ LM_HOOK uint32_t gfx_lut_menu_gate_hook(uint32_t mode, uint32_t group, uint32_t 
 }
 
 LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
+#ifndef GFX_AI_AF_MENU
     g_lut_menu_dbg[7]++;
+#endif
+#ifdef GFX_AI_AF_MENU
+    g_lut_menu_dbg[8]++;
+#endif
     sync_shared();
     volatile LutMenuShared *ms = menu_state();
     if (is_film_group(group)) {
+#ifndef GFX_AI_AF_MENU
         g_lut_menu_dbg[13]++;
         g_lut_menu_dbg[14] = item;
+#endif
         uint32_t movie = group == XT4_FILM_MOVIE_GRP ? 1u : 0u;
         uint32_t bkt = group >= XT4_FILM_BKT_FIRST &&
                        group <= XT4_FILM_BKT_LAST;
@@ -867,7 +972,9 @@ LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
     if (group == XT4_AI_MODE_GRP && item < 3u) {
         (void)((uint32_t (*)(uint32_t))(uintptr_t)
                GFX_AI_AF_FIXED_SET_MODE)(item);
+#ifndef GFX_AI_AF_MENU
         g_lut_menu_dbg[8]++;
+#endif
         return 1u;
     }
 #endif
@@ -919,10 +1026,15 @@ LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
             g_film_force_refresh = 1u;
             dcache_clean_inv_range((void *)ms, sizeof(*ms));
         }
+#ifndef GFX_AI_AF_MENU
         g_lut_menu_dbg[8]++;
+#endif
         return 1u;
     }
     if (group == XT4_FOLDER_GRP && item < XT4_LUT_MAX_FOLDERS) {
+#ifdef GFX_AI_AF_MENU
+        lut_publish_lock();
+#endif
         if (ms->folder != item) {
             ms->folder = item;
             set_folder_name(ms, item);
@@ -934,21 +1046,36 @@ LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
             set_file_table(0u);
             dcache_clean_inv_range((void *)ms, sizeof(*ms));
         }
+#ifdef GFX_AI_AF_MENU
+        lut_publish_unlock();
+#endif
+#ifndef GFX_AI_AF_MENU
         g_lut_menu_dbg[8]++;
+#endif
         return 1u;
     }
     if (group == XT4_FILE_GRP) {
+#ifdef GFX_AI_AF_MENU
+        lut_publish_lock();
+#endif
         if (ms->file_count != 0u && item < ms->file_count && ms->file != item) {
             ms->file = item;
             text_copy((char *)ms->file_name, g_file_labels[item], XT4_LUT_NAME_BYTES);
             ms->generation++;
             dcache_clean_inv_range((void *)ms, sizeof(*ms));
         }
+#ifdef GFX_AI_AF_MENU
+        lut_publish_unlock();
+#endif
+#ifndef GFX_AI_AF_MENU
         g_lut_menu_dbg[8]++;
+#endif
         return 1u;
     }
     if (group == XT4_IQ_GROUP && is_custom_row(item)) {
+#ifndef GFX_AI_AF_MENU
         g_lut_menu_dbg[8]++;
+#endif
         return 1u;
     }
     return 0u;
@@ -992,7 +1119,11 @@ static LM void sort_file_labels(uint32_t count) {
 
 static LM int scan_folder(uint32_t folder, uint32_t *out_count) {
     *out_count = 0u;
+#ifdef GFX_AI_AF_MENU
+    if (XT4_FS_MOUNTED('A') != 4u) return -2;
+#else
     if (XT4_FS_MOUNTED('A') != 4u) return 0;
+#endif
     int locked = 0;
     for (uint32_t i = 0u; i < 1000u; ++i) {
         int r = gfx_card_lock_try();
@@ -1060,6 +1191,14 @@ LM_TASK void gfx_lut_menu_task(void) {
     if (rc != 0) return;
     sync_shared();
     if (ms->folder != folder) return;
+#ifdef GFX_AI_AF_MENU
+    lut_publish_lock();
+    if (ms->magic != XT4_LUT_MENU_MAGIC || ms->folder != folder ||
+        ms->scan_pending == 0u) {
+        lut_publish_unlock();
+        return;
+    }
+#endif
     set_file_table(count);
     if (count != 0u) {
         uint32_t file = ms->file < count ? ms->file : 0u;
@@ -1073,8 +1212,17 @@ LM_TASK void gfx_lut_menu_task(void) {
     ms->scan_pending = 0u;
     ms->generation++;
     dcache_clean_inv_range((void *)ms, sizeof(*ms));
+#ifdef GFX_AI_AF_MENU
+    lut_publish_unlock();
+#endif
     g_lut_menu_dbg[10]++;
     g_lut_menu_dbg[11] = count;
+#ifdef GFX_AI_AF_MENU
+    /* A completed scan owns the published label list.  Do not let the lazy
+     * menu touch or the shortcut trigger a second scan while these names are
+     * in use. */
+    g_lut_menu_touched = 1u;
+#endif
 }
 
 __attribute__((naked, used, noinline, section(".text.lutmenu_hooks"))) void gfx_lut_menu_pred_entry(void) {

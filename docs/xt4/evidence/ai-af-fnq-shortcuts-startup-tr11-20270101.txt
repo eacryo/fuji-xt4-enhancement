@@ -1,0 +1,257 @@
+X-T4 Fn/Q shortcut entries + Q quick-menu integration + deferred LUT startup
+(tr11, 2027-01-01, offline only)
+=================================================================================
+
+Status
+------
+Built and validated offline.  Per user instruction this image is NOT written to
+the camera yet.  The camera remains on the previously deployed tr10 image.
+
+1. Shortcut entries in the Fn and Quick Menu candidate lists
+-------------------------------------------------------------
+Two functions are appended to both shortcut selection lists, with the exact
+display labels `AI AF MODE` and `LUT SELECT`:
+
+Fn FUNCTION (Fn) SETTING list
+  stock list: 67 rows + sentinel at 0x0154C620 / 0x0154C840
+  extended:   69 rows + sentinel at g_fnchoice_entries/g_fnchoice_props
+              (0x045D0000 / 0x045D0240)
+  all 4 MenuTables using the shared list are redirected by builder symbol
+  patches (entries/props).
+
+EDIT/SAVE QUICK MENU candidate lists
+  still Q stock list: 31 rows + sentinel at 0x0152CBB0 / 0x0152CCB0
+  still extended:      33 rows + sentinel at g_quick_entries/g_quick_props
+                       (0x045D1000 / 0x045D1120)
+  video Q stock list:  26 rows at 0x0152B888 / 0x0152B960 (independent list)
+  video extended:      28 rows + sentinel at g_vquick_entries/g_vquick_props
+                       (0x045D4400 / 0x045D4500)
+  all 25 still and 25 video MenuTables using these lists are redirected by
+  builder symbol patches (entries/props).
+
+All stock rows and 48-byte property blocks are copied byte-for-byte; only the
+two custom rows and sentinel are appended.
+
+Fn dispatcher path (Fn-assigned shortcut)
+  Fn rows use synthetic binding IDs 0x69 (AI AF MODE) and 0x6A (LUT SELECT).
+  Fn assignment edit menu uses conversion table 0x014C4580 (groups
+  0x416..0x42D), whose stock rows end at 0x68.  gfx_q_convert_resolve maps the
+  appended candidate/binding values 0x69/0x6A both ways for that table, and
+  clears 0x01786AAC on success.  Stock candidates still reach the original
+  converter.
+  gfx_lut_menu_gate_hook also accepts 0x69/0x6A in groups 0x416..0x42D for
+  modes 1/2/3, bypassing the stock independent validity check for those two
+  candidates; stock candidates fall through to the original gate.
+  site 0x01FD7974 (stock BL 0x0112442C) -> gfx_ai_af_fn_resolve
+    call the stock mapper 0x0112442C first; return its result unchanged for
+    every stock binding ID
+    0x69: cycle HUMAN -> CAT & DOG -> OFF
+    0x6A: cycle the next scanned LUT file (arms the lazy scan when needed)
+    return 0x42 (dispatcher's no-op epilogue target)
+  The image builder installs this as optional direct BL hook `ai_fn_resolve`
+  only when the AI module defines the target; non-AI builds skip it.
+
+Q candidate editor path
+  The stock Q candidate list only commits item values in 0..0x40, so it cannot
+  use 0x69/0x6A directly.  Our two Q candidate rows use unused in-range IDs:
+    0x02  AI AF MODE  -> config byte 0xFC -> Q grid function ID 0x1CC
+    0x23  LUT SELECT  -> config byte 0xFD -> Q grid function ID 0x1D0
+  The conversion hook is at 0x01022F84 (inner BL inside the stock wrapper at
+  0x01022F7C), resolver gfx_q_convert_resolve:
+    candidate forward: 0x02/0x23 -> 0xFC/0xFD
+    candidate reverse: 0xFC/0xFD -> 0x02/0x23 (editor echo)
+    grid forward:      0xFC/0xFD -> 0x1CC/0x1D0
+    every other direction, including grid reverse, tail-jumps to the stock
+    converter 0x01121F5C.  The hook is scoped to the candidate table
+    pointer 0x014CED60 and grid table pointer 0x014C8990.  A successful
+    conversion clears the stock error byte at 0x01786AAC.
+
+Q grid function registry and subtables
+  Q function registry table 4 at 0x01501A68 is extended from 57 stock rows to
+  57 stock + AI + LUT + sentinel (60 rows).  The stock sentinel props row
+  0x01501A38 is copied to the new tail.  Entries at 0x045D2000, props at
+  0x045D2200:
+    row 57: grid ID 0x1CC -> AI Q subtable 0x045D2E00
+    row 58: grid ID 0x1D0 -> LUT Q proxy   0x045D3000
+  Both custom subtables use the stock Q layout (root_tbl_id 3, menu_type 1,
+  parent = table 4 address 0x01501A68) and unique table IDs 0x4E5 / 0x4E6.
+  The AI Q subtable has inline entries 0..2 + sentinel and three props rows
+  with title message 0x83B and current-value icons 0xFF000894/895/896.
+  The LUT Q proxy uses group 0x7DB, Q-local entries at 0x045D4000, and Q props
+  at 0x045D3300 (65 rows reserved).  Both arrays are synchronized together
+  under the shared menu_lock from the live file table (w[0] title 0x833,
+  w[1]/w[2] file label, w[4] the custom 80x48 LUT icon) whenever generation
+  or file_count changes.  The video Q candidate list uses the same candidate
+  IDs and conversion table pointer (group 0x332); its own 26-row list is
+  expanded independently from the still Q list.
+
+Q UI verification (FujiMod X-T4 2.12 application-start emulator)
+  - Assign AI AF MODE to Q slot 1 via the real EDIT/SAVE QUICK MENU; slot 1
+    configuration saved as 0xFC.  Close and reopen Q: the AI tile is shown in
+    slot 1 with the AF icon and stock title `AF MODE`.  One rear-dial detent
+    (direct ADC channel 8/9 phases as in the tracker emulator test) changes
+    g_ai_af_mode 0 -> 1 and changes the tile icon from HUMAN to CAT & DOG.
+  - Assign LUT SELECT to Q slot 1; slot 1 configuration saved as 0xFD.  Close
+    and reopen Q: the LUT tile is shown with the custom LUT icon and stock
+    title `FILM SIMULATION`.  One ADC phase switches LUT_SHARED.file 0 -> 1,
+    generation 2 -> 3, file_name `PORTRA.CUB`.  Four ADC phases with two files
+    produce four commits and return file 0 / generation 6.  With three files
+    (BW.CUB, CHROME.CUB, PORTRA.CUB) the same four phases end at file 1,
+    generation 6, file_name `CHROME.CUB`, proving cycling rather than a no-op.
+  - Pressing OK on either custom Q tile exits to live view (the stock Q grid
+    semantics; value changes are made with the rear dial while the tile is
+    highlighted).
+  - Q candidate editor rows themselves display the exact labels `AI AF MODE`
+    and `LUT SELECT`.
+
+Known display limitation
+  The stock message table has no unused valid message IDs.  Its valid simple
+  range ends at 0xE44; 0xE45..0xE47 are special fixed records used by the
+  stock message lookup (0xE46 = `?MSG_ITEM_COPYRIGHT`, 0xE47 =
+  `?MSG_TITLE_ADDRESS_SET`).  Writing descriptors beyond the table therefore
+  has no effect, and overwriting a valid stock message would corrupt other
+  menus.  The Q grid title therefore keeps the closest stock messages 0x83B
+  (`AF MODE`) and 0x833 (`FILM SIMULATION`), while the assignment lists show
+  the exact names.  The LUT Q tile uses one generic LUT icon for all files and
+  does not show the current filename; the filename remains visible in the
+  normal IMAGE QUALITY -> LUT FILE menu.  Creating new message/GVFF text
+  resources was evaluated and intentionally deferred (the current offline
+  image has only about 0x96C bytes free in the GVFF tail and no general text
+  outline generator).
+
+Hot-swap compatibility (added after final Codex review)
+---------------------------------------------------------
+AI menu builds (GFX_AI_READONLY=1 GFX_AI_AF_MENU=1) use hot-swap container
+ABI 3, and AI no-menu builds (GFX_AI_READONLY=1 GFX_AI_AF_MENU=0) use ABI 4;
+the two layouts move the fixed AI function addresses differently.  The
+controller emits `gfx_hotswap_compat` (magic HSC1, version 1, the matching
+ABI, feature flags AI_READONLY[+AI_MENU]) in the spare tail of the fixed
+menu segment.  `hs_validate_header()` compares the container ABI with the
+compiled ABI before loading; the default non-AI build remains ABI 2 and does
+not emit the declaration (v47 hash unchanged).
+The image builder:
+  - validates the declaration and its ABI/flags;
+  - rejects a legacy AI controller that references fixed AI code
+    (tr10 example: 0x879ecd/0x879f8b/0x879fab) but lacks gfx_hotswap_compat;
+  - rejects an AI AF runtime paired with a controller lacking the declaration;
+  - rejects an AI-menu controller/container ABI 2 combination and a lazy LUT
+    paired with a non-AI-menu controller.
+The host hot-swap server accepts ABI 2/3/4 requests but serves only a
+container whose header ABI matches the camera request; a mismatched request
+returns CMD_NONE and does not consume the one-shot arm.
+
+2. Startup speed
+-----------------
+The deployed fast-read ffinit is unchanged; it still reads the 70.5 MB RAM
+image through the boot loader's fast SD path.  The additional boot-time SD
+work from the custom LUT module is removed:
+
+  - AI builds start with LUT mode OFF and scan_pending = 0;
+  - no FileX folder scan runs during boot;
+  - while mode == OFF the LUT task does not open/read/parse a .CUB file;
+  - the first LUT FOLDER/FILE menu query (or LUT SELECT shortcut) arms the
+    scan; enabling DISPLAY ONLY or STILLS + DISPLAY also requests the first
+    scan from the LUT polling task and triggers the actual load.
+
+Evidence:
+  - emulator mode_to_custom: scan and LUT load still complete; READY=1,
+    file_count=2, file_name=BW.CUB, both view buffers [0,1] match the table;
+  - emulator stock_sepia (mode OFF): task exists but ATTEMPTS=0, BYTES=0,
+    READY=0, while the menu scan still fills file_count=2 after menu access;
+  - boot-time LUT I/O is therefore gone, but no real-camera timing number is
+    claimed (application-start emulator does not execute ffinit).
+  - Reliability: a retry interrupted by a non-OFF mode change clears the
+    pre-set loaded state so the next poll resumes loading. In AI builds the
+    shared menu block appends scan_request/menu_lock (96 B total); the scan
+    publish and folder/file LUT commit paths share that spinlock with
+    interrupts masked while held. Menu/shortcut access only raises
+    scan_request; the LUT polling task rechecks file_count/scan_pending under
+    the same lock before setting scan_pending, so a request racing with a
+    completed publish cannot rescan or overwrite published labels. The default
+    non-AI shared block remains 88 B and contains no AI lock/critical section.
+
+3. Validation
+-------------
+Passed on the final offline q14 build (TRACE_DIV=8, AI menu enabled):
+  - tools/test_ai_af_menu_hooks.py
+      Fn/Q candidate lists, Q registry/table4 + AI Q subtable + LUT Q proxy,
+      LUT Q props sync, resolver stock-mapper call, 0x69/0x6A Fn actions,
+      Fn assignment table 0x014C4580 (groups 0x416/0x42D) 0x69/0x6A
+      candidate<->binding conversion, Fn gate acceptance for 0x69/0x6A in
+      modes 1/2/3 with stock candidates still falling through, real stock Fn
+      gate entry, commit branch 0x02059FD8, readback branch 0x02063DA8, real
+      mapper 0x0112442C and real dispatcher 0x01FD795C run end-to-end with
+      only the low-level storage/button-map helpers stubbed (items
+      0x69/0x6A and stock 0x20), both still and video Q shared table headers
+      (all 25+25 verified), independent video Q candidate list preservation
+      and appended rows, group 0x332 (video Q) candidate conversion,
+      Q conversion forward/reverse plus grid-reverse fallback, stock errors
+      The builder also rejects partial AI shortcut tables (8 Fn, 50 still Q
+      and 50 video Q table-header patches), any AI-menu or lazy-LUT marker
+      without the full AF shortcut symbol set, a non-AI-menu hotswap
+      controller or non-lazy LUT module, and compares controller ABI metadata
+      (gfx_ai_menu_abi) against the AF ELF's set/get/install addresses.
+  - tools/verify_hotswap.py PASS for q14 (compat ABI 3) and for the rebuilt
+    tr10 image/container pair (legacy ABI 2)
+  - tools/verify_xt4_hooks.py PASS (10 trampoline + 20 direct BL + 1 fixed)
+  - tools/test_ai_af_tracker_adapter.py PASS on final-code TRACE_DIV=1 build
+  - tools/test_ai_af_readonly_adapter.py PASS on final-code non-tracker
+    direct + pool/eye-injection variant
+  - tools/test_ai_af_poc.py PASS (ARM32 Unicorn vs host-C snapshot 173,162
+    bytes, sha256 c597fa871559a51293c37f037bc3add46c96b4164721d27df83b88600e4a0cfa)
+  - tools/test_hotswap_protocol.py with q14 AI menu (ABI 3) and q14 AI
+    no-menu (ABI 4) containers PASS: mismatched ABI 2/other-AI camera
+    requests are refused without consuming the arm, matching ABI receives
+    the container, and the arm is one-shot
+  - hot-swap emulator ABI cross-check:
+      q14 image + tr10 container: rejected, HS_ERR_HEADER=2, active_slot 0,
+        commits 0, trampoline unchanged (--reject-abi)
+      tr10 image + q14 container: rejected, HS_ERR_HEADER=2, active_slot 0,
+        commits 0, trampoline unchanged (--reject-abi)
+      q14 image + q14 container: normal Slot B swap, trampoline/Slot B
+        memory/header checks PASS
+      q14 menu image + q14 no-menu container (ABI 4): rejected,
+        HS_ERR_HEADER=2, no swap
+      q14 no-menu image + q14 menu container (ABI 3): rejected,
+        HS_ERR_HEADER=2, no swap
+      q14 menu image + q14 menu container: normal Slot B swap PASS
+      q14 no-menu image + q14 no-menu container (ABI 4): normal Slot B swap PASS
+  - builder negative checks (all exit 2 as expected):
+      legacy tr10 controller (fixed AI refs, no declaration) rejected
+      legacy tr10 controller + current AI no-menu AF rejected
+      default legacy controller + AI menu AF/lazy LUT rejected
+      q14 AI controller + ABI 2 container rejected
+      q14 menu AF/controller + ABI 4 container rejected (ABI 4 != 3)
+      q14 no-menu AF/controller + ABI 3 container rejected (ABI 3 != 4)
+      menu AF + no-menu controller / no-menu AF + menu controller rejected
+      default legacy controller + lazy LUT rejected
+    and the current q14 AI no-menu build with its declaration/ABI 4 container
+    packages and verifies successfully
+  - emulator LUT menu idle_boot (final q14 image): no actions, 20 guest
+    seconds; directory scan task count 0, ATTEMPTS=0, BYTES=0, READY=0,
+    HITS_CUSTOM=0, guard ready=0; shared scan_pending=scan_request=menu_lock=0
+    and file_count=0/file_name empty across multiple poll periods
+  - emulator LUT menu mode_to_custom and stock_sepia (final q14 image)
+    stock_sepia additionally asserts ATTEMPTS=0, BYTES=0, READY=0 on AI builds;
+    all menu scenarios assert final scan_request=menu_lock=0
+  - emulator film_custom PASS on final q14 image
+  - emulator AI AF/MF menu navigation -> OFF (final q14 image)
+  - emulator Q assignment/reopen on the final q14 image, AI dial -> mode 1, LUT one-phase switch
+    (file 0 -> 1, `PORTRA.CUB`, generation 2 -> 3, slot config 0xFD), and
+    3-file four-phase cycling (file 1, `CHROME.CUB`, generation 6); final
+    scan_request=0 and menu_lock=0
+  - full from-source rebuild of default FULL+HOTSWAP non-AI modules
+    (GFX_HOTSWAP=1 GFX_AF3_FULL=1 HS_BUILD_MARKER=0x00111602u) then image
+    builder is still byte-identical to v47:
+      649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830
+
+Offline tr11 image (TRACE_DIV=8, AI menu, ABI 3, NOT deployed):
+  ffboot.bin   cc84ec0fefde4f32e3f2644c3b30fee131db68f00a0d614c2d4149e5a81cdeb6
+  ffinit.bin   554864678099c7543c24a422ef5f374d82bdd6406f33340732361593abf197f4
+  HOTSWAP.BIN  bfb6ec1cd160ad6fac25d5d4cbbba83b7145a14f3317eb2cddd764e12999f806
+
+Offline q14 AI no-menu compatibility fixture (TRACE_DIV=8, ABI 4, not for camera):
+  ffboot.bin   f09d12eca1caef8844f7a9ac0a020ad29143e2794ba0f2301efba56f7fc7ade9
+  HOTSWAP.BIN  66d73a7db048825e3d3cefd78782946f2689f4a72c5f74ff4b1e94bb48a03923
+
+No SD delta was generated or sent to the camera for this offline build.

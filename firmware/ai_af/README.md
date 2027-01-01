@@ -50,6 +50,51 @@ Thumb 地址调用 `gfx_ai_af_set_mode` /
 `gfx_ai_af_menu_install` / `gfx_ai_af_menu_get_hook`；非 AI 构建不引用这些
 地址，仍与 v47 固件字节级一致。
 
+当 `GFX_AI_AF_MENU=1` 时还会启用两个快捷入口：
+
+- `FUNCTION (Fn) SETTING`、拍照 `EDIT/SAVE QUICK MENU` 和视频
+  `EDIT/SAVE QUICK MENU` 的候选选项表各追加 `AI AF MODE` / `LUT SELECT`
+  （列表都显示精确英文名称；视频 Q 使用独立的 26 行起始候选表），并把所有相关
+  原厂表的 entries/props 重定向到 `0x045D0000..` 的固定 AI 区域；
+- `0x01FD7974` 的原厂 Fn/Q 设置 ID 映射调用被替换为
+  `gfx_ai_af_fn_resolve`：先调用原 `0x0112442C`，普通绑定值原样返回；Fn 行的
+  合成绑定值 `0x69` 循环 AI 三态、`0x6A` 循环当前 LUT 文件（首次触发惰性
+  目录扫描），然后返回分发器的无操作索引 `0x42`；
+- Q 候选编辑菜单只接受范围内的候选 ID，因此 Q 表使用原厂未占用的
+  `0x02/0x23`（Fn 表仍用 `0x69/0x6A`）。`0x01022F84` 的转换钩子把
+  `0x02/0x23 <-> 0xFC/0xFD`（候选编辑）以及 `0xFC/0xFD -> 0x1CC/0x1D0`
+  （Q 网格）接起来；同时处理 Fn 分配表 `0x014C4580`（组 `0x416..0x42D`）
+  中候选/绑定值 `0x69/0x6A` 的双向转换。其他方向尾跳原 `0x01121F5C`，
+  尤其不做全局 group 9 反向映射；
+  AI 构建的 Fn 分配 gate 也会在 `0x416..0x42D` 组内直接放行 `0x69/0x6A`
+  候选（三个 mode 均返回允许），避免原厂独立校验绕过转换钩子后拒绝新项；
+  其他 Fn 候选和所有原厂组仍走原厂 gate；
+- Q 功能注册表 table 4（`0x01501A68`）追加两行：AI 网格 ID `0x1CC` 指向
+  `0x045D2E00` 的三态 Q 子表（group `0x7DE`，parent table 4，tid `0x4E5`），
+  LUT 网格 ID `0x1D0` 指向 `0x045D3000` 的 LUT 文件 Q 代理表（group `0x7DB`，
+  parent table 4，tid `0x4E6`，Q 本地 entries 在 `0x045D4000`、props 在
+  `0x045D3300`，两者在同一共享锁内随文件表同步）；
+- Q 网格中 AI tile 由拨轮循环三态并存回配置字节 `0xFC`；LUT tile 由拨轮
+  循环已扫描文件并存回 `0xFD`（单相位把 `BW.CUB` 切到 `PORTRA.CUB`，
+  4 相位在两文件下回绕到 `BW.CUB`，不是未切换）。Q tile 标题暂用原厂消息
+  `0x83B`（AF MODE）/ `0x833`（FILM SIMULATION），候选编辑列表才是精确的
+  `AI AF MODE` / `LUT SELECT`；LUT tile 使用通用 LUT 图标。
+
+AI 构建还通过 `GFX_LUT_LAZY_LOAD=1` 让 LUT 模块在 `mode == OFF` 时跳过
+文件读取；控制器也不在启动时扫描 LUT 目录，只有首次查询 LUT FOLDER/FILE、
+`LUT SELECT` 快捷键，或在 CUSTOM/胶片菜单直接启用非 OFF LUT 模式时，才由
+控制器/LUT 任务请求并执行扫描。默认非 AI 构建不启用这些路径。
+AI 菜单构建（`GFX_AI_READONLY=1 GFX_AI_AF_MENU=1`）使用热换容器 ABI 3，
+AI 无菜单构建（`GFX_AI_READONLY=1 GFX_AI_AF_MENU=0`）使用 ABI 4，以区分
+不同的 Slot B 固定 AI 地址布局；控制器在 `gfx_hotswap_compat` 中声明对应
+ABI 与 AI 运行时/菜单能力；默认非 AI 构建保持
+ABI 2，控制器不写该声明。镜像构建器会拒绝引用固定 AI 代码但没有该声明的旧
+控制器，也会拒绝 AI 构建与 ABI 2 容器/旧延迟加载混装。
+AI 构建把共享块从 88 B 扩为 96 B（末尾增加 `scan_request/menu_lock`）：
+菜单/快捷键只置扫描请求位，LUT 任务在同一共享锁内复核 `file_count` 与
+`scan_pending` 后再置位 pending；扫描发布与 folder/file 提交也共用该锁，
+避免扫描完成后再被旧请求重复触发。
+
 另有 `ai_af_xt4_map.h` 纯转换函数，将首个 AI 检测和双眼结果转换为
 X-T4 的 640×480 像素框和四像素眼位（置信度/边界为暂定门限）。该函数
 尚未被固件调用，未注入任何输出；主机测试为

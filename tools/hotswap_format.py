@@ -23,6 +23,12 @@ SLOT_COUNT = 2
 # changes.  ABI 2 moved the trampoline table to 0x0089B000 and the controller
 # to 0x0089C008; an ABI 1 camera must reject ABI 2 containers.
 ABI_VERSION = 2
+# AI builds compile the fixed AI runtime and menu calls by absolute address.
+# The menu and no-menu AI layouts also differ from each other, so each uses a
+# distinct container ABI that the cold-boot controller and image builder
+# require.
+AI_BUILD_ABI_VERSION = 3
+AI_NO_MENU_ABI_VERSION = 4
 MAX_FILE_BYTES = 0x00100000
 SLOT_B_BASE = 0x04510000
 SLOT_B_CAP = 0x00020000

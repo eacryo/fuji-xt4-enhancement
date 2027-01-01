@@ -103,8 +103,16 @@ fi
 
 # Phase 1 SD-card LUT loader (no menu changes; fixed path A:\LUT.CUB).
 # Kept as its own module so it can be built and placed independently of AF.
+LUT_EXTRA=""
+if [ "${GFX_AI_AF_MENU:-0}" = 1 ]; then
+  # Remove the boot-time LUT scan/preload from the AI-menu startup path.  The
+  # controller scans on first LUT menu access; the loader task only reads a file
+  # after a non-OFF routing mode is enabled.
+  LUT_EXTRA="-DGFX_LUT_LAZY_LOAD=1"
+fi
 # shellcheck disable=SC2086
-"$CLANG" $COMMON $DEFINES -Oz -c "$ROOT/firmware/native_lut.c" -o "$OUT/native_lut.o"
+"$CLANG" $COMMON $DEFINES $LUT_EXTRA -Oz -c "$ROOT/firmware/native_lut.c" \
+  -o "$OUT/native_lut.o"
 "$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-lut.ld" \
   -Wl,-e,gfx_lut_get_count "$OUT/native_lut.o" -o "$OUT/lut.elf"
 
@@ -165,8 +173,16 @@ fi
 LOG_DEFINES="$LOG_DEFINES -DGFX_AI_AF_TRACE_DIV=$AI_TRACE_DIV"
 AI_READONLY=0
 if [ "$HOTSWAP" = 1 ]; then
-  HOTSWAP_ABI=$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))['abi_version'])" \
-    "$ROOT/configs/xt4-2.12-hotswap.json")
+  HOTSWAP_ABI_KEY=abi_version
+  if [ "${GFX_AI_READONLY:-0}" = 1 ]; then
+    if [ "${GFX_AI_AF_MENU:-0}" = 1 ]; then
+      HOTSWAP_ABI_KEY=ai_build_abi_version
+    else
+      HOTSWAP_ABI_KEY=ai_no_menu_abi_version
+    fi
+  fi
+  HOTSWAP_ABI=$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])" \
+    "$ROOT/configs/xt4-2.12-hotswap.json" "$HOTSWAP_ABI_KEY")
   LOG_DEFINES="$LOG_DEFINES -DGFX_HOTSWAP_ENABLE=1 -DGFX_HOTSWAP_ABI_VERSION=$HOTSWAP_ABI"
 fi
 if [ "${GFX_AI_READONLY:-0}" = 1 ]; then
@@ -208,6 +224,17 @@ if [ "${GFX_AI_AF_MENU:-0}" = 1 ] && [ "$AI_READONLY" != 1 ]; then
   echo "GFX_AI_AF_MENU=1 requires GFX_AI_READONLY=1" >&2
   exit 1
 fi
+AI_MENU_DEFINES=""
+if [ "${GFX_AI_AF_MENU:-0}" = 1 ]; then
+  AI_MENU_DEFINES="-DGFX_AI_AF_MENU=1"
+fi
+HOTSWAP_AI_DEFINES=""
+if [ "$AI_READONLY" = 1 ]; then
+  HOTSWAP_AI_DEFINES="-DGFX_AI_AF_READONLY=1"
+fi
+if [ "${GFX_AI_AF_MENU:-0}" = 1 ]; then
+  HOTSWAP_AI_DEFINES="$HOTSWAP_AI_DEFINES -DGFX_AI_AF_MENU=1"
+fi
 
 # Experimental read-only AI AF layer.  This is strictly opt-in via
 # GFX_AI_READONLY=1; only the logging AF image includes it, while the normal
@@ -217,12 +244,12 @@ AI_AF_OBJS=""
 if [ "$AI_READONLY" = 1 ]; then
   AI_AF_OBJS="$OUT/ai_smlad.o $OUT/ai_nn.o $OUT/ai_models.o $OUT/ai_tracker_v4.o $OUT/ai_af_xt4_readonly.o $OUT/ai_fn_bridge.o"
   # shellcheck disable=SC2086
-  "$CLANG" $COMMON $LOG_DEFINES -O2 -marm -c "$AI_AF_DIR/ai_smlad.S" -o "$OUT/ai_smlad.o"
+  "$CLANG" $COMMON $LOG_DEFINES $AI_MENU_DEFINES -O2 -marm -c "$AI_AF_DIR/ai_smlad.S" -o "$OUT/ai_smlad.o"
   for src in ai_nn ai_models ai_tracker_v4 ai_af_xt4_readonly; do
     # shellcheck disable=SC2086
-    "$CLANG" $COMMON $LOG_DEFINES -O2 -mthumb -c "$AI_AF_DIR/$src.c" -o "$OUT/$src.o"
+    "$CLANG" $COMMON $LOG_DEFINES $AI_MENU_DEFINES -O2 -mthumb -c "$AI_AF_DIR/$src.c" -o "$OUT/$src.o"
   done
-  "$CLANG" $COMMON $LOG_DEFINES -O2 -marm -c "$AI_AF_DIR/ai_fn_bridge.S" -o "$OUT/ai_fn_bridge.o"
+  "$CLANG" $COMMON $LOG_DEFINES $AI_MENU_DEFINES -O2 -marm -c "$AI_AF_DIR/ai_fn_bridge.S" -o "$OUT/ai_fn_bridge.o"
 fi
 RUNTIME_OPT=-Os
 if [ "$AI_READONLY" = 1 ]; then
@@ -330,13 +357,20 @@ fi
 
 if [ "$HOTSWAP" = 1 ]; then
   # Fixed SD-triggered A/B hot-swap controller (never part of a swap slot).
+  HOTSWAP_OPT=-Os
+  if [ "$AI_READONLY" = 1 ]; then
+    # The AI compatibility declaration and ABI 3 validation grow the
+    # controller slightly; keep the fixed code slot with the smaller layout.
+    HOTSWAP_OPT=-Oz
+  fi
   # shellcheck disable=SC2086
-  "$CLANG" $COMMON $DEFINES -DGFX_HOTSWAP_ABI_VERSION="$HOTSWAP_ABI" \
+  "$CLANG" $COMMON $DEFINES $HOTSWAP_AI_DEFINES \
+    -DGFX_HOTSWAP_ABI_VERSION="$HOTSWAP_ABI" \
     -DGFX_HOTSWAP_LOG_EMIT="$LOGGER_EMIT" -DGFX_HOTSWAP_LOG_FLUSH="$LOGGER_FLUSH" \
     -DGFX_HOTSWAP_LOG_ACTIVE_ADDR="$LOGGER_ACTIVE" \
     -DGFX_HOTSWAP_LOG_PATH_ADDR="$LOGGER_PATH" \
     -DGFX_HOTSWAP_LOG_INDEX_ADDR="$LOGGER_INDEX" \
-    -Os -c "$ROOT/firmware/native_hotswap.c" -o "$OUT/native_hotswap.o"
+    "$HOTSWAP_OPT" -c "$ROOT/firmware/native_hotswap.c" -o "$OUT/native_hotswap.o"
   # shellcheck disable=SC2086
   "$CLANG" $COMMON $DEFINES $LUT_MENU_AI_DEFINES -Os -c \
     "$ROOT/firmware/native_lut_menu.c" \
@@ -386,6 +420,7 @@ if [ "$HOTSWAP" = 1 ]; then
     --eye-flow-elf "$OUT/eye_flow_model_log.elf" \
     --eye-window36-elf "$OUT/eye_window36.elf" \
     --slot-b-elf "$OUT/slot_b.elf" \
+    --abi-version "$HOTSWAP_ABI" \
     --output "$OUT/HOTSWAP.BIN"
 fi
 

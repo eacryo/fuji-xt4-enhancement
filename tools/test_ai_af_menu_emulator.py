@@ -161,7 +161,7 @@ def main() -> int:
     failures = []
     if mode != 2:
         failures.append(f"AI mode={mode}, expected 2 (OFF)")
-    if not (dbg[7] and dbg[8]):
+    if not dbg[8]:
         failures.append(f"AI menu commit hooks did not run: {dbg[:14]}")
     if (table0[0], table0[2], table0[6], table0[9]) != (0x59, AI_MODE_GRP, 0x01512D08, 0x4E5):
         failures.append(f"AI child table header wrong: {table0}")

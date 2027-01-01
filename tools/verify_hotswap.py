@@ -176,11 +176,29 @@ def main(argv: list[str] | None = None) -> int:
     cfg = json.loads(build_args.config.read_text("utf-8"))
     hooks = json.loads(build_args.hooks.read_text("utf-8"))
     container = hf.parse_container(build_args.container.read_bytes())
-    if container["abi_version"] != int(cfg["abi_version"]):
-        fail("container ABI version mismatch")
     lut_symbols = load_symbols_bytes(build_args.lut_elf.read_bytes(), build_args.lut_elf.name)
     hot_symbols = load_symbols_bytes(build_args.hotswap_elf.read_bytes(),
                                      build_args.hotswap_elf.name)
+    expected_abi = int(cfg["abi_version"])
+    compat_addr = hot_symbols.get("gfx_hotswap_compat")
+    if compat_addr is not None:
+        if compat_addr + 16 > len(image):
+            fail("gfx_hotswap_compat lies outside ffboot")
+        magic, version, abi, flags = struct.unpack_from("<4I", image, compat_addr)
+        if magic != 0x31435348 or version != 1 or flags not in (1, 3):
+            fail(f"invalid gfx_hotswap_compat magic/version/flags "
+                 f"({magic:#x}/{version}/{flags:#x})")
+        expected_key = (
+            "ai_build_abi_version" if flags & 2
+            else "ai_no_menu_abi_version"
+        )
+        if abi != int(cfg[expected_key]):
+            fail(f"controller compat ABI {abi} != configured {expected_key} "
+                 f"{cfg[expected_key]}")
+        expected_abi = abi
+    if container["abi_version"] != expected_abi:
+        fail(f"container ABI {container['abi_version']} != controller ABI "
+             f"{expected_abi}")
     check_elf_matches_image(build_args.hotswap_elf, image)
     verify_hooks(image, hooks, cfg, lut_symbols, hot_symbols, container)
 

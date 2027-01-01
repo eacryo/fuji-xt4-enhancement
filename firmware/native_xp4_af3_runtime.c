@@ -2,6 +2,23 @@
 /* 中文类说明：把190主链与AF三窗接入原厂fdet任务，分别持有搜索历史、定时器和当前帧输入。 */
 #include "native_xp4_170.h"
 #include "native_xp4_af3_live.h"
+#if defined(GFX_AI_AF_READONLY) && defined(GFX_AI_AF_FIXED_CALLS)
+#define gfx_ai_af_readonly_frame(yyuv,req,ax,ay) \
+    (((void (*)(const af3_u8 *, af3_u32, af3_i32, af3_i32))GFX_AI_AF_FIXED_FRAME)(yyuv,req,ax,ay))
+#define gfx_ai_af_readonly_init() \
+    (((void (*)(void))GFX_AI_AF_FIXED_INIT)())
+#define gfx_ai_af_xt4_inject_pool(pool,work,req) \
+    (((af3_u32 (*)(af3_u8 *, const af3_u32 *, af3_u32))GFX_AI_AF_FIXED_INJECT)(pool,work,req))
+#elif defined(GFX_AI_AF_READONLY) && !defined(GFX_AI_AF_READONLY_DISABLE)
+extern void gfx_ai_af_readonly_frame(const af3_u8 *yyuv, af3_u32 request_id,
+                                     af3_i32 anchor_x, af3_i32 anchor_y);
+extern void gfx_ai_af_readonly_init(void);
+#endif
+#if defined(GFX_AI_AF_INJECT_POOL) && !defined(GFX_AI_AF_FIXED_CALLS) && \
+    !defined(GFX_AI_AF_READONLY_DISABLE)
+extern af3_u32 gfx_ai_af_xt4_inject_pool(af3_u8 *pool, const af3_u32 *work,
+                                         af3_u32 request_id);
+#endif
 #ifdef GFX_HOTSWAP_ENABLE
 #include "hotswap_layout.h"
 #endif
@@ -105,6 +122,11 @@ typedef struct {
 __attribute__((section(".bss.af3"))) Af3Runtime gfx_af3_runtime;
 /* 中文说明：保存变换前的本次原厂图像地址，供电脑同帧验证裁切。 */
 af3_u32 gfx_af3_source_address;
+#ifdef GFX_AI_AF_TRACKER
+/* Current AF area center in 640x480 input coordinates for AI target scoring. */
+af3_i32 gfx_af3_ai_anchor_x;
+af3_i32 gfx_af3_ai_anchor_y;
+#endif
 /* 中文说明：公开读取接口观察关闭状态，下一次接受任务时再重建调度。 */
 af3_u32 gfx_af3_disabled_seen;
 /* 中文说明：BSS 位于 ffboot 之外，loader 不会自动清零；初始化入口先清整段。 */
@@ -259,6 +281,9 @@ af3_u32 gfx_af3_native_init(void) {
     for (volatile af3_u8 *p = (volatile af3_u8 *)(unsigned long)__af3_bss_start;
          p < (volatile af3_u8 *)(unsigned long)__af3_bss_end; ++p)
         *p = 0;
+#if defined(GFX_AI_AF_READONLY) && !defined(GFX_AI_AF_READONLY_DISABLE)
+    gfx_ai_af_readonly_init();
+#endif
     af3_u32 result=((af3_u32 (*)(void))0x024CB33C)();
 #ifdef GFX_AF3_AC48
     af3_u32 ac48_state = gfx_af3_apply_ac48();
@@ -353,6 +378,10 @@ void gfx_af3_native_accept(const af3_u8 *descriptor) {
         s->plan.local=0;s->pending=0;gfx_af3_disabled_seen=0;
     }
     gfx_af3_native_area(&area);
+#ifdef GFX_AI_AF_TRACKER
+    gfx_af3_ai_anchor_x=(af3_i32)area.center_x;
+    gfx_af3_ai_anchor_y=(af3_i32)area.center_y;
+#endif
     af3_u32 was_open=s->live.local_open;
 #ifdef GFX_AF3_REARM
     if(!s->live.schedule.enabled || s->live.schedule.center_x!=(af3_i32)(area.center_x<<16) ||
@@ -405,7 +434,28 @@ void gfx_af3_native_eye_result(af3_u8 *pool,const af3_u32 *work) {
 extern af3_u32 gfx_xp4_empty_rescue(af3_u8 *pool, const void *work, af3_u32 enabled);
 /* Safe FULL keeps the stock call and only adds the empty-candidate rescue. */
 void gfx_af3_native_eye_result(af3_u8 *pool,const af3_u32 *work) {
+#if defined(GFX_AI_AF_INJECT_POOL) && !defined(GFX_AI_AF_READONLY_DISABLE)
+    Af3Runtime *s=&gfx_af3_runtime;
+#endif
+#if defined(GFX_AI_AF_INJECT_POOL) && defined(GFX_AI_AF_TRACKER) && \
+    !defined(GFX_AI_AF_READONLY_DISABLE)
+    /* Tracker override must happen before stock pool_read() so stock derives
+     * descriptor geometry and internal record tail fields from the AI seed. */
+    af3_u32 ai_pool_action = gfx_ai_af_xt4_inject_pool(pool,work,s->requests);
+    if (ai_pool_action) {
+        ((void (*)(af3_u8 *,const af3_u32 *))0x024CC948)(pool,work);
+        if (ai_pool_action == 1u) {
+            af3_u32 rescued=gfx_xp4_empty_rescue(pool,work,1u);
+            if(rescued) trace(168,rescued,pool[4],pool[5],*(const af3_u32 *)(pool+8));
+        }
+        return;
+    }
+#endif
     ((void (*)(af3_u8 *,const af3_u32 *))0x024CC948)(pool,work);
+#if defined(GFX_AI_AF_INJECT_POOL) && !defined(GFX_AI_AF_TRACKER) && \
+    !defined(GFX_AI_AF_READONLY_DISABLE)
+    if (gfx_ai_af_xt4_inject_pool(pool,work,s->requests)) return;
+#endif
     af3_u32 rescued=gfx_xp4_empty_rescue(pool,work,1u);
     if(rescued) trace(168,rescued,pool[4],pool[5],*(const af3_u32 *)(pool+8));
 }
@@ -415,6 +465,14 @@ void gfx_af3_native_eye_result(af3_u8 *pool,const af3_u32 *work) {
 void gfx_af3_native_prepare(af3_u8 *request) {
     Af3Runtime *s=&gfx_af3_runtime;const af3_u8 *input=(const af3_u8 *)(*(af3_u32 *)(request+136));
     gfx_af3_source_address=(af3_u32)input;
+#if defined(GFX_AI_AF_READONLY) && !defined(GFX_AI_AF_READONLY_DISABLE)
+ #ifdef GFX_AI_AF_TRACKER
+    gfx_ai_af_readonly_frame(input,s->requests+1u,
+                             gfx_af3_ai_anchor_x,gfx_af3_ai_anchor_y);
+ #else
+    gfx_ai_af_readonly_frame(input,s->requests+1u,0,0);
+ #endif
+#endif
     s->phase_x=0;s->phase_y=0;trust.retry=0;
     u16 scalar;
     if (s->plan.local) {
@@ -543,6 +601,27 @@ void gfx_af3_native_complete(void) {
     s->feedback_busy=1;
     ((af3_u32 (*)(af3_u32,const void *,af3_u32,void *))0x024D467C)(3,viewport,1,s->public_records);
     s->feedback_busy=0;s->raw=BYTE(0x03840A6C);s->sdk=s->public_records[0];
+#ifdef GFX_AI_AF_TRACKER
+#if (GFX_AI_AF_TRACE_DIV == 1u)
+    if (s->sdk) {
+        const u16 *r=(const u16 *)(s->public_records+4);
+        trace(0xEEu,s->requests,s->public_records[0],
+              ((af3_u32)r[3]<<16)|r[4],((af3_u32)r[5]<<16)|r[6]);
+    } else {
+        trace(0xEEu,s->requests,0u,0u,0u);
+    }
+#else
+    if ((s->requests & (GFX_AI_AF_TRACE_DIV - 1u)) == 0u) {
+        if (s->sdk) {
+            const u16 *r=(const u16 *)(s->public_records+4);
+            trace(0xEEu,s->requests,s->public_records[0],
+                  ((af3_u32)r[3]<<16)|r[4],((af3_u32)r[5]<<16)|r[6]);
+        } else {
+            trace(0xEEu,s->requests,0u,0u,0u);
+        }
+    }
+#endif
+#endif
     if (s->plan.local) gfx_af3_local_feedback(&s->local_policy,s->raw,s->budget);
     else gfx_170_feedback(&s->main_policy,(const af3_u8 *)REQUEST,s->raw,s->sdk);
     gfx_af3_live_feedback(&s->live,s->raw,s->sdk,s->budget);s->pending=0;

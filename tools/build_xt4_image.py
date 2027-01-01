@@ -131,10 +131,267 @@ FILM_GVFF_RANGES = (
     (0x006AA958, 0x006AB0C8),
 )
 FILM_COLOR_RULE_PATCHES = (0x0140736D, 0x0140739D)
+FILM_ICON_DONOR_SHA256 = (
+    "9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163"
+)
+FILM_ICON_EXT_SOURCE_DIR = 0x002DA60C
+FILM_ICON_EXT_DIR_BASE = 0x0088BFF4
+FILM_ICON_EXT_OLD_CAP = 0xE8D
+FILM_ICON_EXT_NEW_CAP = 0xE96
+FILM_ICON_EXT_CAP_SITES = (
+    0x03979200, 0x0397B04C, 0x0397B38C, 0x0397B5F4, 0x0397BD54,
+    0x03D26230, 0x03D262B8, 0x03D2AD74, 0x03D2AFE8, 0x03D2B044,
+    0x03D2B0A0, 0x03D2B0FC, 0x03D2B258, 0x03D2B348,
+)
+FILM_ICON_EXT_BASE_SITES = (
+    0x03D2B004, 0x03D2B060, 0x03D2B0BC, 0x03D2B118,
+)
+FILM_ICON_STORAGE_BASE = 0x0088C100
+FILM_ICON_STORAGE_END = 0x00890000
 
 
 class BuildError(RuntimeError):
     pass
+
+
+def _film_icon_contour(vertices, cubic_edges=()):
+    """Encode one closed contour in the GVFF path command/point format."""
+    commands = [2]
+    points = [vertices[0]]
+    for index in range(len(vertices)):
+        start = vertices[index]
+        end = vertices[(index + 1) % len(vertices)]
+        if index in cubic_edges:
+            dx, dy = end[0] - start[0], end[1] - start[1]
+            commands.append(12)
+            points.extend([
+                (start[0] + dx / 3.0, start[1] + dy / 3.0),
+                (start[0] + 2.0 * dx / 3.0, start[1] + 2.0 * dy / 3.0),
+                end,
+            ])
+        else:
+            commands.append(4)
+            points.append(end)
+    return commands, points
+
+
+def _film_icon_rect(x0, y0, x1, y1, cubic_edges=(), reverse=False):
+    vertices = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    if reverse:
+        vertices.reverse()
+    return _film_icon_contour(vertices, cubic_edges)
+
+
+def _film_icon_path(q_variant=False, outline=False):
+    """Build a dedicated LUT film-frame glyph for the 36px or 80x48 icon."""
+    contours = [
+        _film_icon_rect(2.0, -32.0, 34.0, -4.0, (0, 1, 2, 3)),
+        _film_icon_rect(5.0, -29.0, 31.0, -7.0,
+                        (0, 1, 2, 3) if outline else (0, 1), reverse=True),
+    ]
+    for x0 in (7.5, 14.5, 21.5):
+        contours.append(_film_icon_rect(x0, -31.2, x0 + 2.5, -29.8,
+                                       reverse=True))
+    if q_variant:
+        contours.append(_film_icon_rect(15.0, -6.2, 19.0, -4.8, reverse=True))
+    else:
+        for x0 in (7.5, 14.5, 21.5):
+            contours.append(_film_icon_rect(x0, -6.2, x0 + 2.5, -4.8,
+                                           reverse=True))
+    if outline:
+        # Extra side film perforation used by the selected-row outline variant.
+        contours.append(_film_icon_rect(3.0, -22.0, 4.0, -17.0, reverse=True))
+    # Chamfered block letters L and T inside the film frame.
+    contours.append(_film_icon_contour(
+        [(6.0, -10.0), (7.0, -9.0), (11.0, -9.0), (12.0, -10.0),
+         (12.0, -22.0), (13.0, -23.0), (17.0, -23.0), (18.0, -24.0),
+         (18.0, -26.0), (17.0, -27.0), (7.0, -27.0), (6.0, -26.0)],
+        (0,)))
+    contours.append(_film_icon_contour(
+        [(x, -36.0 - y) for x, y in
+         [(21.0, -26.0), (22.0, -27.0), (29.0, -27.0), (30.0, -26.0),
+          (30.0, -24.0), (27.0, -24.0), (27.0, -10.0), (26.0, -9.0),
+          (25.0, -9.0), (24.0, -10.0), (24.0, -24.0), (21.0, -24.0)]],
+        (0, 2, 4, 6, 8, 10) if outline else ()))
+    commands = []
+    points = []
+    for contour_commands, contour_points in contours:
+        commands.extend(contour_commands)
+        points.extend(contour_points)
+    if q_variant:
+        # Match the native 80x48 donor path coordinates (x negative, y
+        # positive); the renderer supplies the same transform as the donor.
+        def transform(point):
+            x, y = point
+            return (
+                3.0 + (x - 2.0) * (73.0 / 32.0),
+                -46.0 + (y + 32.0) * (44.0 / 28.0),
+            )
+        points = [transform(point) for point in points]
+    return commands, points
+
+
+def _encode_film_icon_path(q_variant, outline=False):
+    commands, points = _film_icon_path(q_variant, outline)
+    if q_variant:
+        expected_commands, expected_points = 56, 70
+    elif outline:
+        expected_commands, expected_points = 71, 101
+    else:
+        expected_commands, expected_points = 66, 80
+    if len(commands) != expected_commands or len(points) != expected_points:
+        raise BuildError(
+            f"custom film icon path has {len(commands)} commands and "
+            f"{len(points)} points; expected {expected_commands}/"
+            f"{expected_points}")
+    flat = [value for point in points for value in point]
+    return bytes(commands), struct.pack(f"<{len(flat)}f", *flat)
+
+
+def _make_custom_film_icon(donor, template_source, template_length, kind):
+    q_variant = kind in ("customq", "customq_outline")
+    outline = kind in ("custom36_outline",)
+    template = bytearray(donor[template_source:
+                               template_source + template_length])
+    if template[:4] != b"GVFF":
+        raise BuildError("custom film icon template is not a GVFF resource")
+    if q_variant:
+        count_off, bytes_off = 0x174, 0x178
+        commands_off, commands_len = 0x17C, 56
+        points_off, points_len = 0x1B8, 560
+    elif outline:
+        count_off, bytes_off = 0x12C, 0x130
+        commands_off, commands_len = 0x134, 71
+        points_off, points_len = 0x17C, 808
+    else:
+        count_off, bytes_off = 0x12C, 0x130
+        commands_off, commands_len = 0x134, 66
+        points_off, points_len = 0x178, 640
+    if q_variant:
+        expected = (56, 560)
+    elif outline:
+        expected = (71, 808)
+    else:
+        expected = (66, 640)
+    if (struct.unpack_from("<I", template, count_off)[0],
+            struct.unpack_from("<I", template, bytes_off)[0]) != expected:
+        raise BuildError(
+            f"unexpected donor GVFF path layout at {template_source:#x}")
+    commands, points = _encode_film_icon_path(q_variant, outline)
+    if len(commands) != commands_len or len(points) != points_len:
+        raise BuildError("encoded custom GVFF path size mismatch")
+    template[commands_off:commands_off + commands_len] = commands
+    template[points_off:points_off + points_len] = points
+    return bytes(template)
+
+
+def install_extra_film_icons(image: bytearray, donor: bytes) -> dict:
+    """Install dedicated 36x36 and 80x48 GVFF icons E8E..E93.
+
+    The donor 2.12 base already extends the GVFF directory through E8D.  Its
+    directory requires id <= E8D in fourteen code sites, so the build extends
+    those caps uniformly to E93 and appends six entries in the donor's free
+    directory tail.  RA/NN payloads come from the original donor image (after
+    restore_stock_film_resources the old donor pointers are stock again).
+    CUSTOM is a purpose-built LUT film-frame vector derived from the NN
+    template.  Resource storage is the zero-filled 0x88C000..0x890000 hole.
+    """
+    if hashlib.sha256(donor).hexdigest() != FILM_ICON_DONOR_SHA256:
+        raise BuildError("donor ffboot does not match the supported 2.12 base")
+    if FILM_ICON_EXT_DIR_BASE + 12 < 0x0088C000:
+        raise BuildError("film icon directory must start at 0x0088C000")
+    for site in FILM_ICON_EXT_CAP_SITES:
+        word = struct.unpack_from("<I", image, site)[0]
+        if word not in (0xE3003E8D, 0xE3002E8D):
+            raise BuildError(
+                f"unexpected GVFF id-cap instruction at {site:#x}: {word:#x}")
+    for site in FILM_ICON_EXT_BASE_SITES:
+        movw = struct.unpack_from("<I", image, site)[0]
+        movt = struct.unpack_from("<I", image, site + 4)[0]
+        if movw != 0x830A160C or movt != 0x8340102D:
+            raise BuildError(
+                f"unexpected GVFF extension-directory base at {site:#x}: "
+                f"{movw:#x}/{movt:#x}")
+    icons = (
+        # id, width, height, source address, source length, kind
+        (0xE8E, 36, 36, 0x002EDA04, 0x588, "custom36"),
+        (0xE8F, 36, 36, 0x002F2DC0, 0x770, "copy"),
+        (0xE90, 36, 36, 0x002EDA04, 0x588, "copy"),
+        (0xE91, 80, 48, 0x00566634, 0x560, "customq"),
+        (0xE92, 80, 48, 0x0056821C, 0x5F8, "copy"),
+        (0xE93, 80, 48, 0x00566634, 0x560, "copy"),
+        (0xE94, 36, 36, 0x002F3530, 0x760, "copy"),
+        (0xE95, 36, 36, 0x002EDF8C, 0x574, "copy"),
+        (0xE96, 36, 36, 0x002EDA04, 0x588, "custom36"),
+    )
+    directory_end = FILM_ICON_EXT_DIR_BASE + (
+        FILM_ICON_EXT_NEW_CAP - 0xE84 + 1) * 12
+    if directory_end > FILM_ICON_STORAGE_BASE:
+        raise BuildError("film icon directory overlaps resource payload")
+    if any(image[0x0088C000:FILM_ICON_STORAGE_END]):
+        raise BuildError("film icon storage is not zero in the base image")
+    targets = []
+    cursor = FILM_ICON_STORAGE_BASE
+    for icon_id, width, height, source, length, kind in icons:
+        cursor = (cursor + 3) & ~3
+        if cursor + length > FILM_ICON_STORAGE_END:
+            raise BuildError("film icon storage layout overflow")
+        targets.append(cursor)
+        cursor += length
+    for index, (icon_id, width, height, source, length, kind) in enumerate(icons):
+        if icon_id != 0xE8E + index:
+            raise BuildError("film icon ids must be contiguous")
+        if width > 0xFFFF or height > 0xFFFF or length > 0x800:
+            raise BuildError(f"film icon {icon_id:#x} has invalid geometry")
+        if donor[source:source + 4] != b"GVFF":
+            raise BuildError(f"donor film icon source {source:#x} is not GVFF")
+    report_icons = []
+    # Preserve donor's existing E85..E8D entries while moving the directory
+    # out of 0x2DA618.. which the camera clears at runtime.
+    for icon_id in range(0xE85, 0xE8E):
+        src = FILM_ICON_EXT_SOURCE_DIR + (icon_id - 0xE84) * 12
+        dst = FILM_ICON_EXT_DIR_BASE + (icon_id - 0xE84) * 12
+        image[dst:dst + 12] = donor[src:src + 12]
+    for index, (icon_id, width, height, source, length, kind) in enumerate(icons):
+        target = targets[index]
+        if kind == "custom36":
+            payload = _make_custom_film_icon(donor, source, length, kind)
+        elif kind in ("custom36_outline", "customq"):
+            payload = _make_custom_film_icon(donor, source, length, kind)
+        else:
+            payload = bytes(donor[source:source + length])
+        if payload[:4] != b"GVFF":
+            raise BuildError(f"film icon {icon_id:#x} payload is not GVFF")
+        image[target:target + len(payload)] = payload
+        entry = FILM_ICON_EXT_DIR_BASE + (icon_id - 0xE84) * 12
+        image[entry:entry + 12] = struct.pack(
+            "<HHII", width, height, 1, target)
+        report_icons.append({
+            "id": f"{icon_id:#x}", "width": width, "height": height,
+            "target": f"{target:#x}",
+            "source": "custom" if kind != "copy" else f"{source:#x}",
+            "directory": f"{entry:#x}", "bytes": len(payload),
+        })
+    for site in FILM_ICON_EXT_CAP_SITES:
+        word = struct.unpack_from("<I", image, site)[0]
+        new_word = (0xE3003E96 if word == 0xE3003E8D else 0xE3002E96)
+        struct.pack_into("<I", image, site, new_word)
+    for site in FILM_ICON_EXT_CAP_SITES:
+        word = struct.unpack_from("<I", image, site)[0]
+        if word not in (0xE3003E96, 0xE3002E96):
+            raise BuildError(f"failed to patch GVFF id cap at {site:#x}")
+    for site in FILM_ICON_EXT_BASE_SITES:
+        struct.pack_into("<I", image, site, 0x830B1FF4)
+        struct.pack_into("<I", image, site + 4, 0x83401088)
+    return {
+        "donor_sha256": FILM_ICON_DONOR_SHA256,
+        "new_max_id": f"{FILM_ICON_EXT_NEW_CAP:#x}",
+        "cap_sites_patched": len(FILM_ICON_EXT_CAP_SITES),
+        "directory_end": f"{directory_end:#x}",
+        "directory_base": f"{FILM_ICON_EXT_DIR_BASE:#x}",
+        "storage": [f"{FILM_ICON_STORAGE_BASE:#x}..{cursor:#x}"],
+        "icons": report_icons,
+    }
 
 
 def restore_stock_film_resources(image: bytearray, stock: bytes) -> dict:
@@ -381,14 +638,14 @@ def parse_zerobss(raw: bytes | None) -> dict | None:
 
 
 def segment_is_selfzeroed(module: dict, segment: dict) -> bool:
-    meta = module.get("zerobss")
-    return (
-        meta is not None
-        and segment["filesz"] == 0
-        and segment["memsz"] > 0
-        and segment["address"] == meta["start"]
-        and segment["address"] + segment["memsz"] == meta["end"]
-    )
+    if segment["filesz"] != 0 or segment["memsz"] <= 0:
+        return False
+    for meta in (module.get("zerobss"), module.get("zerobss_extra")):
+        if (meta is not None
+                and segment["address"] == meta["start"]
+                and segment["address"] + segment["memsz"] == meta["end"]):
+            return True
+    return False
 
 
 def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[dict], list[dict]]:
@@ -436,6 +693,9 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
         modulemeta = parse_modulemeta(raw_meta) if raw_meta is not None else None
         raw_zerobss = read_section_bytes(data, ".zerobss", path.name)
         zerobss = parse_zerobss(raw_zerobss) if raw_zerobss is not None else None
+        raw_zerobss_extra = read_section_bytes(data, ".aizerobss", path.name)
+        zerobss_extra = (parse_zerobss(raw_zerobss_extra)
+                         if raw_zerobss_extra is not None else None)
         raw_features = read_section_bytes(data, ".af3features", path.name)
         features = parse_features(raw_features) if raw_features is not None else None
         eye4 = read_section_bytes(data, ".eye4", path.name)
@@ -449,6 +709,7 @@ def load_modules(items: list[tuple[str, Path]]) -> tuple[dict[str, int], list[di
             "logdeps": logdeps,
             "modulemeta": modulemeta,
             "zerobss": zerobss,
+            "zerobss_extra": zerobss_extra,
             "features": features,
             "eye4_bytes": len(eye4) if eye4 is not None else 0,
         })
@@ -668,8 +929,8 @@ def validate_manifest(manifest: dict) -> None:
         optional = hook.get("optional", False)
         if not isinstance(optional, bool):
             raise BuildError(f"{name}: optional must be true or false")
-        if optional and name != "eye_result":
-            raise BuildError(f"{name}: only the eye_result hook may be optional")
+        if optional and name not in ("eye_result", "ai_fn_mode"):
+            raise BuildError(f"{name}: only eye_result/ai_fn_mode hooks may be optional")
         if name == "eye_result":
             if hook.get("target") != "gfx_af3_native_eye_result":
                 raise BuildError(
@@ -1217,7 +1478,7 @@ def load_hotswap_config(path: Path, manifest: dict) -> dict:
     hook_targets = {hook["target"] for hook in manifest["trampoline_hooks"]}
     hook_targets |= {hook["target"] for hook in manifest["direct_bl_hooks"]
                      if not hook.get("fixed")
-                     and not hook["name"].startswith(("lut_", "raw_"))}
+                     and not hook["name"].startswith(("lut_", "raw_", "ai_"))}
     if hook_targets != set(symbols):
         raise BuildError(
             "hot-swap config dispatch_symbols must equal the non-LUT hook targets: "
@@ -1531,7 +1792,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise BuildError(
                     f"trampoline hook {hook['name']} target {hook['target']} is not dispatched")
         for hook in manifest["direct_bl_hooks"]:
-            if hook.get("fixed") or hook["name"].startswith(("lut_", "raw_")):
+            if hook.get("fixed") or hook["name"].startswith(("lut_", "raw_", "ai_")):
                 if hook["target"] in redirect:
                     raise BuildError(
                         f"fixed-address hook {hook['name']} must stay a direct call, "
@@ -1594,6 +1855,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.stock_ffboot is not None:
         film_resource_report = restore_stock_film_resources(
             image, args.stock_ffboot.read_bytes())
+    extra_film_icons = install_extra_film_icons(image, base_boot)
+    if film_resource_report is None:
+        film_resource_report = {}
+    film_resource_report["extra_film_icons"] = extra_film_icons
     if args.xm5_exif:
         if bytes(image[0xDA015C:0xDA0160]) != b"X-T4":
             raise BuildError("base EXIF model at 0xDA015C is not 'X-T4'")

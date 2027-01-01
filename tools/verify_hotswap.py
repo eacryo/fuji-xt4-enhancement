@@ -99,6 +99,9 @@ def verify_hooks(image: bytes, hooks: dict, cfg: dict, lut_symbols: dict[str, in
     for hook in hooks["direct_bl_hooks"]:
         name = hook["name"]
         site = int(str(hook["xt4_site"]), 0)
+        if (hook.get("optional") and
+                bytes(image[site:site + 4]) == bytes.fromhex(hook["stock_bytes"])):
+            continue
         word = struct.unpack_from("<I", image, site)[0]
         if (word & 0x0F000000) != 0x0B000000:
             fail(f"{name}: direct BL site {site:#x} is not a BL")
@@ -115,6 +118,9 @@ def verify_hooks(image: bytes, hooks: dict, cfg: dict, lut_symbols: dict[str, in
                 fail(f"{name}: missing fixed-controller symbol {hook['target']}")
             if target != expected:
                 fail(f"{name}: fixed hook target {target:#x} != {expected:#x}")
+        elif name.startswith("ai_"):
+            if not 0x00860000 <= target < 0x0088B000:
+                fail(f"{name}: AI fixed hook target {target:#x} is outside .ai_text")
         else:
             expected = entry_for[hook["target"]]
             if target != expected:

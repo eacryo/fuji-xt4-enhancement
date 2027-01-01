@@ -24,7 +24,7 @@ typedef struct {
     uint32_t file_count;   /* number of scanned .CUB files */
     uint32_t generation;   /* incremented on any selection/scan change */
     uint32_t scan_pending; /* controller task scans selected folder again */
-    uint32_t reserved;
+    uint32_t monitor_refresh; /* controller/LUT task asks next ISP update to rebuild monitor LUT */
     char folder_name[8];   /* "LT1" .. "LT64" */
     char file_name[48];    /* selected leaf name, no drive/folder */
 } LutMenuShared;

@@ -32,6 +32,10 @@ from build_xt4_image import (  # noqa: E402
 from patch_ffboot import parse_segments  # noqa: E402
 import hotswap_format as hf  # noqa: E402
 
+# Read-only AI AF diagnostic code/weights are fixed in the cold-boot image,
+# not part of the hot-swappable Slot A/B container.
+FIXED_AI_CODE_RANGE = (0x00860000, 0x0088B000)
+
 
 def load_elf(path: Path, label: str) -> tuple[dict, list[dict], bytes]:
     if not path.exists():
@@ -101,7 +105,7 @@ def build(args: argparse.Namespace) -> dict:
     for hook in manifest["trampoline_hooks"]:
         hook_targets.add(hook["target"])
     for hook in manifest["direct_bl_hooks"]:
-        if not hook.get("fixed") and not hook["name"].startswith(("lut_", "raw_")):
+        if not hook.get("fixed") and not hook["name"].startswith(("lut_", "raw_", "ai_")):
             hook_targets.add(hook["target"])
     if hook_targets != set(dispatch_symbols):
         missing = sorted(hook_targets - set(dispatch_symbols))
@@ -143,6 +147,13 @@ def build(args: argparse.Namespace) -> dict:
             ("eye flow", eye_segs, False),
             ("eye window36", win_segs, True)):
         chosen = nonempty_ro_segments(segs, executable_only)
+        if label == "AF":
+            chosen = [
+                seg for seg in chosen
+                if not (FIXED_AI_CODE_RANGE[0] <= seg["address"]
+                        and seg["address"] + seg["filesz"]
+                        <= FIXED_AI_CODE_RANGE[1])
+            ]
         # The eye flow ELF places its 16-byte ABI metadata in a separate
         # read-only segment at 0x89A8A0; metadata is not runtime code/data and
         # is deliberately not copied into the slot.  Code/model segments must

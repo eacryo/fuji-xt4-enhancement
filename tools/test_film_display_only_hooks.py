@@ -16,7 +16,7 @@ from pathlib import Path
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_PROT_ALL
 from unicorn.arm_const import (
     UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
-    UC_ARM_REG_R3, UC_ARM_REG_R11, UC_ARM_REG_SP,
+    UC_ARM_REG_R3, UC_ARM_REG_R11, UC_ARM_REG_SP, UC_ARM_REG_PC,
 )
 
 STACK = 0x70010000
@@ -67,11 +67,14 @@ def main() -> int:
 
     commit = s["gfx_lut_menu_commit_hook"]
     get = s["gfx_lut_menu_get_hook"]
+    gate = s["gfx_lut_menu_gate_hook"]
     ext = s["g_film_extension"]
     ext_movie = s["g_film_extension_movie"]
     mode_still = s["g_film_mode_still"]
     mode_movie = s["g_film_mode_movie"]
     active_movie = s["g_film_active_movie"]
+    force_refresh = s["g_film_force_refresh"]
+    notify = s["gfx_film_change_notify_entry"]
     scratch = SHARED + 0x40
 
     def u32(addr: int) -> int:
@@ -126,11 +129,68 @@ def main() -> int:
 
     # RA/NN capture identity must be cleared when DISPLAY ONLY is selected,
     # so donor marker code cannot override the monitor-only custom LUT id.
-    assert call(commit, FILM_STILL, 0x1E4) == 1
+    assert call(commit, FILM_STILL, 0x1E4) == 2
     assert u32(ext) == 2 and u32(mode_still) == 0 and shared_mode() == 0
     assert call(commit, MODE_GRP, 1) == 1
     assert u32(ext) == 0 and u32(mode_still) == 1 and shared_mode() == 1
     print("DISPLAY ONLY clears RA/NN capture extension before monitor LUT OK")
+
+    # After the synthetic PROVIA commit, the stock still/movie menu handler
+    # calls gate(mode=3) and then rec_setparam.  Synthetic rows must pass that
+    # gate just like legal stock film rows; BKT and RAW stay passive.
+    for mode in (2, 3):
+        for group in (FILM_STILL, 0x431):
+            for item in (0x1E3, 0x1E4, 0x1E5):
+                uc.mem_write(scratch, b"\xff" * 4)
+                assert call(gate, mode, group, item, scratch) == 1
+                assert u32(scratch) == 1
+    for group in (0x436, 0x677):
+        for mode in (2, 3):
+            uc.mem_write(scratch, b"\xff" * 4)
+            assert call(gate, mode, group, 0x1E3, scratch) == 1
+            assert u32(scratch) == 0
+    print("synthetic still/movie rows pass stock mode 2/3 rec_setparam gate OK")
+
+    # Extension changes arm one-shot refresh; identical re-commit does not.
+    uc.mem_write(force_refresh, struct.pack("<I", 0))
+    assert call(commit, FILM_STILL, 0x1E4) == 2
+    assert u32(force_refresh) == 1
+    uc.mem_write(force_refresh, struct.pack("<I", 0))
+    assert call(commit, FILM_STILL, 0x1E4) == 2
+    assert u32(force_refresh) == 0
+    assert call(commit, FILM_STILL, 0x1E5) == 2
+    assert u32(force_refresh) == 1
+    assert call(commit, FILM_STILL, 0) == 0
+    assert u32(force_refresh) == 1 and u32(ext) == 0
+    print("extension identity change arms one-shot refresh marker OK")
+
+    # The BL replacement must tail-jump to the stock comparison normally,
+    # or consume the marker with r1!=0 and enter after the equality check.
+    fake_ctx = 0x04000000
+    uc.mem_write(fake_ctx + 0x88, b"\x22\x00\x00\x00")
+
+    def notify_run(r1_value: int, until: int) -> int:
+        uc.reg_write(UC_ARM_REG_R0, fake_ctx)
+        uc.reg_write(UC_ARM_REG_R1, r1_value)
+        uc.reg_write(UC_ARM_REG_R2, 0xAAAAAAAA)
+        uc.reg_write(UC_ARM_REG_R3, 0xBBBBBBBB)
+        uc.reg_write(UC_ARM_REG_LR, SENTINEL)
+        uc.reg_write(UC_ARM_REG_SP, STACK + 0xF000)
+        uc.emu_start(notify, until, count=100000)
+        return uc.reg_read(UC_ARM_REG_PC)
+
+    uc.mem_write(force_refresh, struct.pack("<I", 1))
+    assert notify_run(1, 0x02289820) == 0x02289820
+    assert u32(force_refresh) == 0
+    assert uc.reg_read(UC_ARM_REG_R2) == 0x22
+    assert uc.reg_read(UC_ARM_REG_R0) == fake_ctx
+    uc.mem_write(force_refresh, struct.pack("<I", 1))
+    assert notify_run(0, 0x02289808) == 0x02289808
+    assert u32(force_refresh) == 1
+    assert notify_run(1, 0x02289820) == 0x02289820
+    assert u32(force_refresh) == 0
+    assert notify_run(1, 0x02289808) == 0x02289808
+    print("pending marker bypasses stock film equality guard once, preserves r1=0 OK")
     print("Display Only hook synchronization tests OK")
     return 0
 

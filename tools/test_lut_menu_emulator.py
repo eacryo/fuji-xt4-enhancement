@@ -247,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     hot = load_symbols(args.hotswap_elf)
     lut = load_symbols(args.lut_elf)
     ext_addr = hot["g_film_extension"]
+    ext_movie_addr = hot["g_film_extension_movie"]
     film_entries_addr = hot["g_film_entries"]
     film_props_addr = hot["g_film_props"]
     film_table_addr = 0x01515920
@@ -282,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         f"0x{dbg_addr:x}:0x40",
         f"0x{guard_start:x}:0x50",
         f"0x{ext_addr:x}:0x{ext_dump_size:x}",
+        f"0x{ext_movie_addr:x}:0x4",
         f"0x{film_table_addr:x}:0x20",
         f"0x{film_entries_addr:x}:0x80",
         f"0x{film_props_addr:x}:0x300",
@@ -348,10 +350,10 @@ def main(argv: list[str] | None = None) -> int:
     camera_path.write_text(json.dumps(camera, indent=1) + "\n", encoding="utf-8")
 
     cases = [
-        ("film_custom", film_select_actions(12), 28),
-        ("film_ra", film_select_actions(13), 28),
-        ("film_nn", film_select_actions(14), 28),
-        ("movie_ra", film_select_actions(13, movie=True), 24),
+        ("film_custom", film_select_actions(14), 28),
+        ("film_ra", film_select_actions(12), 28),
+        ("film_nn", film_select_actions(13), 28),
+        ("movie_ra", film_select_actions(12, movie=True), 24),
         ("display_only", lut_mode_actions(1), 28),
         ("movie_display_only", lut_mode_actions(1, movie=True), 28),
         ("mode_to_custom", lut_mode_actions(2), 28),
@@ -395,11 +397,13 @@ def main(argv: list[str] | None = None) -> int:
         dbg_raw = read_dump(dbg_addr, 0x40)
         guard_raw = read_dump(guard_start, 0x50)
         ext_raw = read_dump(ext_addr, ext_dump_size)
+        ext_movie_raw = read_dump(ext_movie_addr, 4)
         film_entries_raw = read_dump(film_entries_addr, 0x80)
         film_table_raw = read_dump(film_table_addr, 0x20)
         table = read_dump(table_addr, TABLE_BYTES)
         dest = read_dump(DEST_ADDR, 2 * VIEW_BYTES)
-        if not (shared_raw and dbg_raw and guard_raw and ext_raw and film_entries_raw
+        if not (shared_raw and dbg_raw and guard_raw and ext_raw and ext_movie_raw
+                and film_entries_raw
                 and film_table_raw and table and dest):
             continue
         state = parse_shared(shared_raw)
@@ -407,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         guard = [word(guard_raw, addr, guard_start)
                  for addr in (ready_addr, started_addr, lut_dbg_addr)]
         ext = word(ext_raw, ext_addr, ext_addr)
-        ext_movie = word(ext_raw, ext_addr + 4, ext_addr)
+        ext_movie = struct.unpack("<I", ext_movie_raw)[0]
         bkt_addr = hot["g_film_extension_bkt"]
         bkt_exts = [word(ext_raw, bkt_addr + 4 * i, ext_addr)
                     for i in range(6)]
@@ -457,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
                              for i in range(rows + 4)]
                 stock_items = [struct.unpack_from("<I", image, stock_e + i * 8)[0]
                                for i in range(rows)]
-                want_items = stock_items + [0x1E3, 0x1E4, 0x1E5, 0x7FFFFFFE]
+                want_items = stock_items + [0x1E4, 0x1E5, 0x1E3, 0x7FFFFFFE]
                 if got_items != want_items:
                     failures.append(
                         f"{name}: {label} entries {[hex(x) for x in got_items]}, "
@@ -485,23 +489,30 @@ def main(argv: list[str] | None = None) -> int:
                             src_addr:src_addr + rows * 48]:
                         failures.append(
                             f"{name}: {display} changed stock property rows")
-                    flat_icons = (0x85E, 0x85F, 0x869)
+                    flat_icons = (0xE92, 0xE93, 0xE91)
+                    layered_icons = (0xE8F, 0xE90, 0xE8E)
+                    layered_outlines = (0xE94, 0xE95, 0xE96)
                     for idx, option in enumerate(
-                            ("k_film_custom", "k_film_ra", "k_film_nn")):
+                            ("k_film_ra", "k_film_nn", "k_film_custom")):
                         w = struct.unpack_from(
                             "<12I", ext_raw, poff + (rows + idx) * 48)
                         if display.startswith("Q "):
                             style = 0x833 if display == "Q still" else 0xAE8
                             if (w[0] != style or w[1] != hot[option]
                                     or w[2] != hot[option]
-                                    or w[4] != (0xFF000000 | flat_icons[idx])):
+                                    or w[4] != (0xFF000000 | flat_icons[idx])
+                                    or w[6] != 0):
                                 failures.append(
                                     f"{name}: {display} extra {option} props are "
                                     f"{[hex(x) for x in w[:5]]}")
-                        elif (w[0] != 0 or w[1] != hot[option]
-                              or w[2] != hot[option]):
-                            failures.append(
-                                f"{name}: {display} extra {option} props are {w[:3]}")
+                        else:
+                            style = 0x2B8 if display in ("still", "Fn") else 0xAE7
+                            if (w[0] != style or w[1] != hot[option]
+                                    or w[2] != hot[option]
+                                    or w[4] != (0xFF000000 | layered_icons[idx])
+                                    or w[6] != (0xFF000000 | layered_outlines[idx])):
+                                failures.append(
+                                    f"{name}: {display} extra {option} props are {w[:5]}")
                     sentinel = struct.unpack_from(
                         "<12I", ext_raw, poff + (rows + 3) * 48)
                     if sentinel != (0xFFFFFFFF,) * 12:
@@ -512,12 +523,13 @@ def main(argv: list[str] | None = None) -> int:
                     bkt_stock:bkt_stock + 18 * 48]:
                 failures.append(f"{name}: BKT properties changed stock rows")
             for idx, option in enumerate(
-                    ("k_film_custom", "k_film_ra", "k_film_nn")):
+                    ("k_film_ra", "k_film_nn", "k_film_custom")):
                 w = struct.unpack_from(
                     "<12I", ext_raw, bkt_off + (18 + idx) * 48)
-                if w[0] != 0 or w[1] != hot[option] or w[2] != hot[option]:
+                if (w[0] != 0 or w[1] != hot[option] or w[2] != hot[option]
+                        or w[4] != 0 or w[6] != 0):
                     failures.append(
-                        f"{name}: BKT extra {option} props are {w[:3]}")
+                        f"{name}: BKT extra {option} props are {w[:5]}")
             bkt_sentinel = struct.unpack_from(
                 "<12I", ext_raw, bkt_off + 21 * 48)
             if bkt_sentinel != (0xFFFFFFFF,) * 12:
@@ -526,7 +538,7 @@ def main(argv: list[str] | None = None) -> int:
             raw_items = [struct.unpack_from("<I", ext_raw, raw_e_off + i * 8)[0]
                          for i in range(22)]
             if raw_items != [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 10, 12, 13,
-                             15, 14, 16, 17, 0x1E3, 0x1E4, 0x1E5, 0x7FFFFFFE]:
+                             15, 14, 16, 17, 0x1E4, 0x1E5, 0x1E3, 0x7FFFFFFE]:
                 failures.append(
                     f"{name}: RAW entries {[hex(x) for x in raw_items]}")
             raw_p_off = hot["g_raw_props"] - ext_addr
@@ -569,7 +581,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_entries = [
             (0x0, 0), (0x3, 0), (0x1, 0), (0xE, 0), (0xD, 0), (0xC, 0),
             (0xF, 0), (0x10, 0), (0x11, 0), (0x12, 0), (0x7, 0), (0x5, 0),
-            (0x1E3, 0), (0x1E4, 0), (0x1E5, 0), (0x7FFFFFFE, 0),
+            (0x1E4, 0), (0x1E5, 0), (0x1E3, 0), (0x7FFFFFFE, 0),
         ]
         if [entry[0] for entry in film_entries] != [entry[0] for entry in expected_entries]:
             failures.append(
@@ -681,8 +693,12 @@ def main(argv: list[str] | None = None) -> int:
                 failures.append(f"{name}: film extension {ext}, expected stock")
             if state["mode"] != 0:
                 failures.append(f"{name}: custom LUT mode {state['mode']}, expected OFF")
-            if guard[0] != 0 or lut_dbg["READY"] != 0:
-                failures.append(f"{name}: custom LUT should not be ready")
+            # The table may be speculatively preloaded while mode=OFF so that
+            # selecting CUSTOM is instantaneous.  It must never be routed in
+            # that mode: the stock views above must stay untouched and no
+            # custom lookup may occur.
+            if lut_dbg["HITS_CUSTOM"] != 0:
+                failures.append(f"{name}: preloaded LUT was routed while OFF")
             # The stock black-and-white/SEPIA path must not silently use the
             # donor NN/RA LUT data now that those simulations have their own
             # extra menu entries.

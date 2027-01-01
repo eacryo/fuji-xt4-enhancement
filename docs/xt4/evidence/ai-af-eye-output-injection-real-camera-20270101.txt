@@ -1,0 +1,79 @@
+Real X-T4 eye-output injection validation (2027-01-01)
+=====================================================
+
+Image under test (Thumb interworking fixed):
+  ffboot sha256 7f667ae1d132909ec399f5ff024f344473a9b129be3e365215c0bd41dcd383c7
+  ffinit sha256 ac9a61cf842594d4e4231abc12f6fbb724a65db9f552921a0db7a431544e5b4e
+  HOTSWAP.BIN sha256 468bc2dad8ed07c8d2fc5010efd8313bd51b56f92ee7615342e2fa90fc0a6f78
+  Flags:
+    GFX_AI_READONLY=1 GFX_AI_AF_INJECT_POOL=1 GFX_AI_AF_INJECT_EYE=1
+    GFX_AI_AF_PERIOD=4 GFX_HOTSWAP=1 GFX_AF3_FULL=1
+  The image was copied directly to the SD card after the faulty first eye
+  image was found to have dropped the Thumb interworking bit (incident doc
+  ai-af-eye-hook-thumb-incident-20270101.txt).
+
+Test:
+  - User cold-booted the repaired image, pointed at a face, and half-pressed
+    the shutter multiple times.
+  - Camera stayed online.  After the user requested the log, the server
+    uploaded it successfully.
+  - Archived log:
+      ai-af-eye-output-injection-real-camera-20270101-151915.LOG
+      580,096 bytes
+      sha256 6906a03316573a39956bfb3cc57dbe33d014d957ad7f874fea41defdbaa46cd2
+      header #AFLOG,0000000F,00000000,41464435,00000064 (AFD5, 100 Hz)
+  - No #DROP markers.
+
+Event totals:
+  A0 accept       1527
+  A1 complete     1510
+  A2 prepare      1522
+  AA eye-select    557
+  AB eye-rank      99
+  E0 AI face       383
+  E1 AI eyes       380
+  E2 pool inject   282
+  E8 eye override    74
+  E9 eye reject       1
+
+E8 eye-output override evidence:
+  - First E8 at tick 1785, request 277, AI seq 70.
+  - Last E8 at tick 6513, request 1085, AI seq 272.
+  - Tick span 1785..6513 = 47.28 s; 66 of 73 adjacent E8 pairs were <=1 s
+    apart and all occurred during half-press interaction.
+  - All 74 E8 requests satisfy req mod 4 == 1 (the configured period=4
+    sampling phase), and none repeats a request.
+  - Mapping seq = (request - 1) / 4 + 1:
+      * 74/74 E8 records matched the same-sequence E1 event exactly:
+        both eye coordinates and the face/head confidence words matched.
+      * 26 of 74 E8 requests also had an E2 pool injection.
+      * 48 of 74 had no E2 (stock pool was non-empty) but still received
+        the AI eye output override.
+      * E8 face_q range 217..245, head_q range 226..248.
+      * All E8 eye coordinates were within frame: x 266..437, y 131..210.
+  - First example (request 277, seq 70):
+      E1/E8 e0=(353,143), e1=(318,150), face_q=239, head_q=242.
+      E8 appears after the stock AA/AB eye-select events and before E2/A1.
+      E2 for the same request: scale=5, size=102, x=269, y=101.
+      This confirms the hook ran on the eye-result path and returned the
+      AI coordinates into the stock output.
+  - E9 rejection (request 1017, seq 255):
+      descriptor center (271,127), AI face center (356,212) - outside the
+      allowed center tolerance.  Output was left untouched.
+  - The camera did not freeze and continued serving requests through the end
+    of the uploaded log.
+
+Limits:
+  - E8 proves the stock eye-output buffer was overwritten with AI eyes while
+    the original state/status conditions held.  It does not by itself prove
+    that the lens motor moved to a different position or that focus accuracy
+    improved; that needs motor/PDAF feedback or a controlled optical test.
+  - Period=4 adds AI inference only on one prepare out of four, so E8 can
+    only occur on those sampled requests.  Requests 0..3 in each period still
+    rely on stock eye output.
+  - Formal ownership of the experimental RAM regions, thermal/continuous
+    stability, and other shooting modes remain unverified.
+
+Decode:
+  python3 tools/parse_ai_af_log.py \
+    docs/xt4/evidence/ai-af-eye-output-injection-real-camera-20270101-151915.LOG

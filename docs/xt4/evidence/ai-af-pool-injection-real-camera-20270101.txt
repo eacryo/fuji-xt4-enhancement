@@ -1,0 +1,95 @@
+Real X-T4 AI pool-fallback injection experiment (2027-01-01)
+=============================================================
+
+Code/image:
+  - Opt-in flags:
+      GFX_AI_READONLY=1 GFX_AI_AF_INJECT_POOL=1
+      GFX_HOTSWAP=1 GFX_AF3_FULL=1 HS_BUILD_MARKER=0x00111602u
+  - ffboot sha256 f786e199ba042f66cb6eed77d2f6b2f06f73c7a6537492eb58c20375b65b05af
+  - ffinit sha256 adb062db076a7f1cc1c6ff4570409d533e9faca40501dd37900469b34bdad401
+  - HOTSWAP.BIN sha256 15ebb44cb9b282967e7f60b7453cada754417e55facdc733b87f49e69ce0e44e
+  - AI text 0x1a0e8 bytes, AI BSS 0x2a2aa bytes, AF .text 0x4175 bytes.
+  - Default FULL+HOTSWAP build still produces the v47 ffboot:
+      649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830
+    i.e. pool injection is strictly experimental and opt-in.
+  - The image was delivered from the real-camera read-only experiment as a
+    10-page delta (ffboot 9, ffinit 1); camera returned status=0 (OK), then
+    the user cold-booted again.
+
+Safety boundary of this experiment:
+  - `gfx_af3_native_eye_result` calls the stock 0x024CC948 first, then calls
+    `gfx_ai_af_xt4_inject_pool(pool, work, gfx_af3_runtime.requests)`.
+  - The helper only acts when:
+      * request id equals the request whose YYUV frame produced the fresh AI
+        detection (inference runs on the first prepare and every 32nd call);
+      * the stock pool is EMPTY (pool[0] == 0);
+      * first AI face/head detection has face_q8 >= 96 and h in 28..406.
+  - It writes one X-T4-format candidate into the empty pool:
+      pool[0] = 1, pool+4 = scale, pool+8 = max(work[8], 240),
+      pool+12 = x*128, pool+16 = y*128.
+    It never replaces a non-empty stock pool and is one-shot.
+  - Stock eye search / PDAF and lens control continue to run normally.
+  - E2 log fields: seq, request id, (scale<<16)|size, (x<<16)|y.
+  - No AI eye-coordinate override of stock output has been enabled.
+
+Offline verification before writing the card:
+  - tools/test_ai_af_readonly_adapter.py against linked inj ELF:
+      * AI BSS clear and E0/E1 throttle OK;
+      * stale request refused;
+      * non-empty pool preserved byte-for-byte;
+      * matching empty pool -> candidate (count=1, scale=3, quality=240,
+        x=68*128, y=48*128) and E2;
+      * second call is one-shot;
+      * linked `gfx_af3_native_eye_result` wrapper called the injector with
+        gfx_af3_runtime.requests (0x124) and produced E2.
+  - build_arm.sh, verify_hotswap.py, verify_xt4_hooks.py all PASS.
+
+Real-camera observations (camera network alive, user cold-booted):
+  Log 1: AF000011-20270101-145453.LOG
+      size 83,456 bytes
+      sha256 cf00ce37b5fd10f3b35e3cc44c1aa6f1f0a9ee5ff81a2e91cf35df7e14194bab
+      E0=9, E1=9, E2=7
+      E2 requests: 33, 65, 129, 161, 193, 225, 257
+
+  Log 2: AF000011-20270101-145522.LOG (archived in this directory)
+      size 232,448 bytes
+      sha256 331e2d8839dc95fef0bfd82fe6d96ae237f5f8693e4fc4051c6cbc0218787505
+      header #AFLOG,0000000B,00000000,41464435,00000064 (AFD5, 100 Hz)
+      E0=26, E1=26, E2=22
+      E0 raw-tick range 72..4459 (43.87 s); last E2 tick 4465
+      E0 detection counts: 1 face x3, 2 faces x20, 3 faces x3
+      E2 requests:
+        33,65,129,161,193,225,257,289,321,353,385,417,449,481,
+        545,577,609,641,673,705,737,801
+      The 4 samples without E2 had face_q 52, 57, 63, 76 (all below the
+      configured 96 threshold).  All 22 samples with face_q >= 96 injected.
+      Example E2: seq=2 request=33 scale=8 size=203 x=119 y=55, matching
+      E0 face center (220,156), h=203, face_q=120.
+      Example E2: seq=5 request=129 scale=9 size=256 x=232 y=32.
+
+Observation in stock trace after injection:
+  - All 22 requests that emitted E2 also emitted A1 (complete) with the
+    low feedback byte raw=1.  This is a correlation showing the injected
+    request passed through the stock completion path; 10 other A1 events
+    also had raw=1 without our E2, so this alone does not prove that the
+    candidate caused a focus change.
+  - No A8 (empty-rescue) event occurred, consistent with our injector
+    taking the path and returning before `gfx_xp4_empty_rescue`.
+  - Camera remained network-reachable and served both log uploads.
+
+Not yet proven:
+  - Did the lens motor actually move or improve focus? No commanded motor /
+    PDAF result has been measured yet.  This experiment only proves the AI
+    candidate entered the stock candidate pool on real X-T4 and completed
+    the stock request path without immediate crash.
+  - Eye coordinate/output injection, AF-C tracking stability, frame-rate and
+    power impact, and formal ownership of the experimental RAM ranges remain
+    unverified.
+
+Rollback:
+  /tmp/xt4-inj1-to-v47.delta returns to the known-good v47 image
+  (target ffboot sha256 649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830).
+
+Decode commands:
+  python3 tools/parse_ai_af_log.py \
+    docs/xt4/evidence/ai-af-pool-injection-real-camera-20270101-145522.LOG

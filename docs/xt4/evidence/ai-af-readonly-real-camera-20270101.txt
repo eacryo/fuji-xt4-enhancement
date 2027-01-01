@@ -1,0 +1,74 @@
+Real X-T4 read-only AI AF validation (2027-01-01)
+=================================================
+
+Image under test:
+  ffboot.bin sha256 be1bc7e18565e5301538d91d90873c15d76870f473436144e2ab957acd972b46
+  ffinit.bin sha256 fafbc57d4d476c9f60676ec267dfb1c3d3f754582790f235965b835cc4b22140
+  HOTSWAP.BIN sha256 607296dd2e9cfff2d280680789c526346ec2d9766ae637f7079ac30e0858f4d3
+
+Delivery:
+  - v47 was first delivered as a 5-page delta; the user cold-booted it and
+    confirmed REALA ACE -> NOSTALGIC Neg. -> CUSTOM 3D LUT plus the LT icon.
+  - The AI read-only experiment was delivered as a 34-page delta
+    (ffboot 33, ffinit 1); camera returned DELTA status=0 (OK).
+  - User cold-booted again with Fn1 + rear dial.
+  - No experimental image was installed before explicit GFX_AI_READONLY=1
+    opt-in and no image was written during the initial offline phase.
+
+Observed on real hardware:
+  - Camera remained network-reachable and accepted two log upload requests.
+  - First upload (14:45:22, 82,944 bytes) contained E0=9, E1=8.
+  - Second upload (14:47:02, 712,704 bytes) contained E0=79, E1=78.
+    Log sha256:
+      432702fccb16c1a3eb76dbf9c5b561bcf83a1db7f02ace06f502aabc3150ec6f
+    Session header:
+      #AFLOG,0000000A,00000000,41464435,00000064
+    Format 0x41464435 is AFD5 (RTOS clock) at frequency 0x64 = 100 Hz.
+  - First E0 tick=77, last E0 tick=11441: 11,364 raw ticks = 113.64 s.
+  - E0 sequence numbers 1..79, strictly one inference per sampled prepare.
+  - Detection counts: 0 faces x1 (first startup frame), 1 face x25,
+    2 faces x44, 3 faces x9. E1 was emitted for all 78 non-empty results.
+  - Face boxes: cx 104..536, cy 152..364, h 69..278 for non-empty rows
+    (startup empty row had all zero).
+  - All 78 E1 eye pairs were inside 640x480.
+  - Raw tick difference E0->E1: 11 pairs 0 ticks, 67 pairs 1 tick.
+    At 100 Hz this bounds the EyeHead stage to 0..1 ticks (<20 ms with
+    10 ms tick quantization). FaceHeadDet duration is NOT yet isolated by
+    timestamps; this is not an end-to-end latency measurement.
+  - E0 tick deltas are mostly 134..157 ticks (1.34..1.57 s); one 243-tick
+    interval. This matches one sampled prepare in every 32 calls under
+    changing camera load, not a direct inference cost.
+
+Representative decoded events:
+  E0 seq=1  count=0 (startup; no E1)
+  E0 seq=2  count=2 cx=104 cy=208 h=69  face_q=104
+  E1 seq=2  head_q=213 face_q=206 e0=(122,209) e1=(100,207)
+  E0 seq=3  count=2 cx=360 cy=160 h=217 face_q=120
+  E1 seq=3  head_q=52  face_q=38  e0=(379,94)  e1=(325,86)
+  E0 seq=79 count=2 cx=216 cy=156 h=180 face_q=96
+  E1 seq=79 head_q=34  face_q=12  e0=(271,82)  e1=(232,76)
+
+What this establishes:
+  - The imported all-integer models executed on real X-T4 YYUV frames.
+  - The experimental fixed code region 0x00860000 and AI BSS/workspace
+    region 0x04530000..0x0455a29a survived over two minutes of operation
+    without immediate collision or camera loss.
+  - The read-only adapter and logger generated valid E0/E1 traces.
+  - The default v47 build remains separate; reverse delta to v47 is
+    /tmp/xt4-ai1-to-v47.delta.
+
+What this does NOT establish:
+  - Formal ownership of the experimental RAM ranges (absence of an
+    immediate crash is not proof of ownership).
+  - FaceDet end-to-end latency or CPU/memory-bandwidth impact under all
+    capture modes.
+  - Any improvement to stock PDAF/AF accuracy.
+  - Actual focus output injection. The mapping helper was not called by
+    firmware and no stock pool, eye descriptor, output or motor state was
+    modified.
+
+Raw log kept beside this evidence:
+  ai-af-readonly-real-camera-20270101-144702.LOG
+Decode with:
+  python3 tools/parse_ai_af_log.py \
+    docs/xt4/evidence/ai-af-readonly-real-camera-20270101-144702.LOG

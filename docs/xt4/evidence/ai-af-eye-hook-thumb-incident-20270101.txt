@@ -1,0 +1,87 @@
+X-T4 eye-output hook freeze and Thumb interworking fix (2027-01-01)
+===================================================================
+
+Faulty image:
+  ffboot 8a4e36b4474fdbad090fcc93e410852d1d535bf112a9207501ce239a94be2b3f
+  ffinit 92f98f97909c8686af48e873dd950aee7b9ed14f39f7a886993000475f97c9aa
+  (GFX_AI_READONLY=1 GFX_AI_AF_INJECT_POOL=1 GFX_AI_AF_INJECT_EYE=1
+   GFX_AI_AF_PERIOD=4 GFX_HOTSWAP=1 GFX_AF3_FULL=1)
+
+Real-camera symptom:
+  - User booted the image; it ran for about 31 s and reached request 0x241
+    (period-4 next AI sample).  After recognizing a face and using the
+    shutter, the camera froze.  The user removed the SD card; the network
+    endpoint went down.
+  - Archived card logs:
+      ai-af-eye-hook-incident-20270101-freeze-e.log
+        197,632 bytes, sha256 69516ad6830369fa2c756fdfdb2a4523d1a033885334f6d4729e11e5dbe0a969
+        session 0xE, header AFD5/100 Hz.
+        A0=577, A1=573, A2=575, E0=144, E1=129, E2=120.
+        Last full request 0x240; final event A0 at request 0x241, tick 0xC5E.
+        No E8/E9 events and no E3 diagnostics (diag is disabled in this image).
+      ai-af-eye-hook-incident-20270101-boot-d.log
+        169,472 bytes, sha256 dfef22603aa0dfea732a3663cb54fc8042c4d4bd67bb89f35b58efdcf02cd64b
+        prior diagnostic/pool image session; ended with network state B2.
+  - The new image runs AI every 4th prepare (previous experiments used 32).
+    E log shows E0=144 samples in 31 s; last sample req 0x23D before the
+    freeze.  No logger #DROP lines were present.
+
+Root cause (confirmed build defect):
+  - `gfx_ai_af_xt4_apply_eye` lives in .ai_text compiled as Thumb-2.
+    llvm-readelf shows its ELF function symbol value including bit 0:
+      0087a1bd FUNC gfx_ai_af_xt4_apply_eye
+  - build_arm.sh extracted the address with `llvm-nm`, which printed the
+    even code address 0x0087a1bc (dropping the Thumb interworking bit).
+    eye_window36 is an ARM module; its call setup embedded:
+      movw r5, #0xa1bc
+      movt r5, #0x87
+      blx  r5
+    So the ARM BLX branch target was even, entering ARM state at Thumb
+    instruction bytes when the stock eye path called the hook.  This occurs
+    on the first half-press eye-search invocation and explains the immediate
+    freeze after face recognition.  The faulty and fixed ffboot differ in
+    exactly one byte: file offset 0x898008, 0xbc -> 0xbd.
+  - Unicorn only ran `gfx_ai_af_xt4_apply_eye` directly with the ELF's Thumb
+    bit, so the earlier adapter test did not execute the ARM-module call
+    setup and did not catch the missing bit.
+
+Fix:
+  - build_arm.sh now reads the function symbol from `llvm-readelf -s`
+    (including bit 0) and rejects any even AI eye-hook address.
+  - `tools/test_ai_af_readonly_adapter.py --eye-window-elf ...` now decodes
+    the first ARM instructions of eye_window36 and verifies the MOVW/MOVT
+    pair feeding BLX has the exact odd Thumb target.
+  - Corrected disassembly now shows:
+      movw r5, #0xa1bd
+      movt r5, #0x87
+      blx  r5
+  - Rebuilt tests:
+      * AI BSS clear, E0/E1, pool E2 and linked wrapper: PASS.
+      * eye output E8/rejection/E9/single-shot: PASS.
+      * eye window ELF blx target 0x87a1bd (Thumb bit set): PASS.
+      * verify_hotswap.py: PASS.
+      * verify_xt4_hooks.py: PASS.
+
+Fixed image written directly to the mounted SD card:
+  - ffboot 7f667ae1d132909ec399f5ff024f344473a9b129be3e365215c0bd41dcd383c7
+  - ffinit ac9a61cf842594d4e4231abc12f6fbb724a65db9f552921a0db7a431544e5b4e
+  - HOTSWAP.BIN 468bc2dad8ed07c8d2fc5010efd8313bd51b56f92ee7615342e2fa90fc0a6f78
+  - Card `/Volumes/Untitled/FFBOOT.BIN` and `FFINIT.BIN` were written and
+    read back with matching SHA-256 values.
+  - `/tmp/xt4-eye1-to-eye2.delta` (2 pages) is available if the faulty card is
+    restored rather than using the direct copy.
+  - `/tmp/xt4-eye2-to-v47.delta` (36 pages) is available for rollback.
+
+Next validation:
+  - Insert the repaired card and cold-boot (Fn1 + rear dial).
+  - Without half-pressing first, confirm the camera stays alive/logs AI.
+  - Then half-press on a face for 2-3 s and check for E8 (AI eye output
+    accepted), E9 (descriptor mismatch rejected), or absence of both.
+  - The underlying eye injection correctness/effect is still unproven on
+    hardware; this incident only validates the Thumb call fix.
+
+Follow-up result:
+  - The repaired image booted and stayed online through half-press testing.
+    Its log contained 74 E8 eye-output overrides (all matching same-request
+    AI E1 eyes) and one E9 descriptor mismatch rejection, with no freeze.
+    See ai-af-eye-output-injection-real-camera-20270101.txt.

@@ -1,0 +1,57 @@
+X-T4 AI AF port PoC — pure inference layer
+===========================================
+
+Source:
+  https://github.com/joker08267/gfx100s-autonomous-ai-af
+  commit 120946f
+  license GPL-2.0-only
+
+Imported into firmware/ai_af:
+  ai_nn.c/.h, ai_smlad.S, ai_models.c/.h, ai_tracker_v4.c,
+  ai_weights_v4.h, ai_weights_pet_v4.h,
+  ai_af_poc_harness.c (X-T4 test harness)
+
+GFX100S fixed-address adaptations:
+  - pet-mode byte 0x0491FF00 -> module global g_ai_af_pet_mode (default 0)
+  - ARM dmb guarded for host-C reference build
+  - ARM workspace section attributes guarded for host-C reference build
+
+Command:
+  /tmp/xt4-venv/bin/python tools/test_ai_af_poc.py --work /tmp/xt4-ai-af-poc
+
+Compiler:
+  /opt/homebrew/opt/llvm/bin/clang 23.1.8
+  target armv7-none-eabi, mcpu=cortex-a7, soft-float
+  ai_smlad.S: ARM -O2
+  ai_nn.c/ai_models.c/ai_tracker_v4.c: Thumb-2 -O2
+  host reference: Apple clang 21, x86_64, -DAI_HOST_C -O2
+
+Linker output (standalone PoC test addresses, NOT X-T4 runtime placement):
+  .text        0x0085c000 size 0x2394  (9,108 B)
+  .bss         0x04914100 size 0x00ce  (206 B)
+  .rodata      0x04ac0000 size 0x1646c (91,244 B, human+pet weights)
+  .ws_c1       0x04ae4000 size 0x1c8e0 (116,960 B)
+  .ws_c3       0x04b0a000 size 0x0d800 (55,296 B)
+  Total RAM footprint: 272,814 B (~266.4 KiB)
+
+Input:
+  deterministic 640x480 YYUV byte stream, stride 1280,
+  614,400 bytes, LCG seed 0x4d595df4
+
+Result:
+  host C reference elapsed: 0.036 s (process-level run)
+  ARM32 Unicorn elapsed:    0.042 s
+  snapshot: 172,458 bytes (count + 8 detections + eye result + both workspaces)
+  sha256: c2880749c1e6e1593521f6f185d4b23b70a031145187226eb13799bb4de13869
+  face detections on random YYUV: 0
+  PASS: ARM32 and host-C outputs/workspaces are byte-identical
+
+Scope:
+  - Verified numeric equivalence of imported inference/eye stages and full
+    workspace bytes.  Random YYUV naturally yields no face detections; real
+    X-T4 frame validation is still required.
+  - No X-T4 firmware image was modified for this PoC.
+  - No tasks, CPU affinity, interrupt/RTOS state, camera AF pool or output
+    descriptor was touched.
+  - X-T4 input acquisition, read-only diagnostic logging, real-frame accuracy,
+    per-frame timing on hardware and injection into stock PDAF are next steps.

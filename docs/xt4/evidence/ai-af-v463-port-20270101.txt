@@ -1,0 +1,63 @@
+Upstream V4.6.3 AI safety fixes ported to X-T4 (2027-01-01)
+=========================================================
+
+Upstream source:
+  https://github.com/joker08267/gfx100s-autonomous-ai-af
+  commit 8154cd8 (V4.6.3) on top of 120946f (V4.6.1).
+
+Problem reported upstream:
+  - Touch-AF could hard-freeze the GFX100S.
+  - Root causes:
+      * moving TSK_EYES to Core 2 conflicts with stock TSK_CHASE (touch/tracking);
+      * stock can invoke the eye sink directly on Core 1 as well as Core 3,
+        so concurrent access to g_ws_c3/g_c3/g_c3_to_c1 corrupts state;
+      * TSK_FACE/TSK_EYES have only 0xC00 (3 KiB) stacks and the V4.6.1
+        inference path used ~2.67 KiB peak stack on TSK_FACE.
+  - Upstream fixes:
+      * keep TSK_EYES on its stock core (do not migrate to Core 2);
+      * Core 1 eye-sink guard: never touch g_ws_c3/g_c3 from Core 1, only copy
+        C1 handoff eyes when descriptor matches;
+      * move AiDetV4 raw[24] (480 B) and dets[8] (160 B) off stack into
+        g_ws_c1.fd, and shrink ai_conv3x3_s2_in3 patches from 16*28 to 4*28
+        (448 B -> 112 B stack, same fused SMLAD kernel and arithmetic).
+
+X-T4 port changes:
+  - firmware/ai_af/ai_models.h:
+      AiCore1Ws.fd gains raw[24] and dets[AI_MAX_DETS].
+  - firmware/ai_af/ai_models.c:
+      ai_run_faceheaddet_v4 uses g_ws_c1.fd.raw instead of stack raw[24].
+  - firmware/ai_af/ai_tracker_v4.c:
+      c1_step uses g_ws_c1.fd.dets instead of stack dets[8].
+  - firmware/ai_af/ai_nn.c:
+      patches[16*28] -> patches[4*28], block limit 16 -> 4.
+  - firmware/ai_af/ai_af_xt4_readonly.c:
+      in tracker mode, apply_eye reads MPIDR core id; when core == 1 it never
+      calls c3_step nor touches g_ws_c3/g_c3/g_c3_to_c1.  It only copies
+      g_c1_to_c3.out_eye if nonzero and logs E1/E8.  Other cores retain the
+      temp-buffer/status-checked C3 path.
+  - Removed the experimental GFX_AI_AF_EYE_CORE2 migration switch from this
+    port, because upstream V4.6.3 proved Core 2 is shared with TSK_CHASE and
+    migrating TSK_EYES there causes touch-AF freezes.
+
+Validation:
+  - tools/test_ai_af_tracker_adapter.py PASS:
+      Fn bridge human/pet/off, tracker lock/pool/eye selection, E8/E9,
+      head-only output preservation, runtime gates.
+  - tools/test_ai_af_readonly_adapter.py PASS:
+      direct mode, pool injection, linked eye wrapper, E8/E9.
+  - tools/test_ai_af_poc.py PASS:
+      ARM32 Unicorn vs host C outputs and workspaces byte-identical after the
+      workspace/stack changes.  Snapshot 173,162 bytes,
+      sha256 c597fa871559a51293c37f037bc3add46c96b4164721d27df83b88600e4a0cfa.
+  - verify_hotswap.py PASS; verify_xt4_hooks.py PASS.
+  - Default FULL+HOTSWAP build remains byte-identical to v47:
+      649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830
+
+Image tr7 (written to camera SD, delta status=0; cold boot still required
+for the real-hardware regression test):
+  ffboot 3cff7b4f4afc907ef65d8a480f1b0dea371293084b1adaddcfd55ab1bbd72bc9
+  ffinit c783bf46cbc5ad66c0311f375d90f3a0e1eb52528ee4504ba507282f14ea68c9
+  HOTSWAP.BIN 0ee959b3f30ad4c51dbccb7e290af34adbfa3afe009f98c55c6b14230bb3ea51
+
+Rollback:
+  /tmp/xt4-tr7-to-v47.delta (37 pages).

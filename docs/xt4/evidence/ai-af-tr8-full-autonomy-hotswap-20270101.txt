@@ -1,0 +1,49 @@
+X-T4 AI AF tr8: full-autonomy takeover and hot-swap AI retention
+================================================================
+
+Build flags:
+  GFX_AI_READONLY=1 GFX_AI_AF_INJECT_POOL=1 GFX_AI_AF_INJECT_EYE=1
+  GFX_AI_AF_TRACKER=1 GFX_AI_AF_PERIOD=1 GFX_AI_AF_TRACE_DIV=8
+  GFX_HOTSWAP=1 GFX_AF3_FULL=1 HS_BUILD_MARKER=0x00111602u
+
+Changes since tr7:
+  - Full-autonomy pool gate:
+      * while tracker is active and the current sampled request has no locked
+        target, the AI hook clears the stock pool and suppresses stock face
+        rescue (inject return 2);
+      * while locked, the AI record is written before stock pool_read so stock
+        derives the descriptor/tail/size fields from the AI seed;
+      * AI OFF/inactive and non-sampled requests still fall back to stock.
+  - Slot B keeps AI:
+      * Slot B runtime has no linked AI payload, but calls fixed `.ai_text`
+        addresses for frame/init/pool inject;
+      * Slot B eye module binds the same fixed `gfx_ai_af_xt4_apply_eye`;
+      * no AI BSS or AI code is placed inside the 128 KiB hot-swap slot.
+  - Trace throttling:
+      * GFX_AI_AF_TRACE_DIV=1 for unit/regression builds;
+      * GFX_AI_AF_TRACE_DIV=8 for this camera image: E0/EA/EE are sampled,
+        while Fn/F4/E8/E9/F2 events stay undiminished;
+      * AI build uses -Oz for the logging runtime to fit AF code slot 0x4200.
+  - Default FULL+HOTSWAP build remains byte-identical to v47:
+      649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830
+      (verified after changing runtime optimization to conditional -Oz only
+       for GFX_AI_READONLY=1).
+
+Offline verification:
+  - tools/test_ai_af_tracker_adapter.py PASS:
+      Fn bridge human/pet/off, key-up filter, tracker lock, pool suppression
+      during unlocked scan, non-empty pool takeover when locked, E8/E9,
+      head-only preservation, runtime gates.
+  - default/direct Fn/AI adapter tests PASS; verify_hotswap.py PASS;
+    verify_xt4_hooks.py PASS.
+
+Image hashes:
+  ffboot.bin  004e1757195559dcc17800b8eb19b8637d4dfe0f6fcfe4be4f8af44efef6e2ee
+  ffinit.bin  567cae9cad65c25a8df8b69c03f38bbd7e2ecd33a887bd8936b2a4c57c6c8d5a
+  HOTSWAP.BIN 1e5e9aa7f18a2372407f50838bc504ad533d538ceced909be9bd7a18c1e7564e
+
+Status:
+  - image was delivered through the SD delta path (status=0); user cold-boot
+    and real-device regression evidence for tr8 is still pending.
+  - Visible OSD and true X-T4 Soft Sleep remain unimplemented/blocked.
+  - Rollback: /tmp/xt4-tr8-to-v47.delta

@@ -2,7 +2,13 @@
 
 面向 **FUJIFILM X-T4 固件 2.12** 的人脸/人眼对焦增强与机内 LUT 实验固件。修改版从 SD 卡冷启动加载到 RAM，**不刷写机内闪存、不改 NOR**；关机、拔卡或普通开机都会回到原厂固件。
 
-**v32 实验分支（仅模拟器/指令级验证，未真机）**：在 v31 Display Only/BKT/RAW 基础上修复 Codex 审查确认的问题（RAW 包装器 ABI、HOTSWAP 固定段保护、电影 IQ 行数/父表、模式分侧、RA/NN 捕获清理、栈对齐和测试盲点）。静态/电影 IQ 的三行 `CUSTOM 3D LUT`/`LUT FOLDER`/`LUT FILE` 保留了 OFF/DISPLAY ONLY/STILLS+DISPLAY 与 FILM SIMULATION 双向同步。**仍仅建议实验环境；F-Log/HLG 真实录制、HDMI clean output、C1–C7、BKT 逐帧、RAW 完整输出及请求级元数据绑定未完成。**
+项目仓库：[eacryo/fuji-xt4-enhancement](https://github.com/eacryo/fuji-xt4-enhancement)
+
+本项目的 AI AF 纯整型推理、FaceHeadDet-V4/EyeHead-V4 权重、SMLAD 内核与追踪状态机移植自
+[joker08267/gfx100s-autonomous-ai-af](https://github.com/joker08267/gfx100s-autonomous-ai-af)
+（GPL-2.0-only，V4.6.3 稳定性修复 `8154cd8`）；X-T4 适配、池/眼位注入、Fn 模式和运行期门控为本仓库的移植工作。
+
+**v37 实验分支（v32 真机可用；v37 实时取景与图标修复待真机复测）**：在 v32 的 Display Only/BKT/RAW 和审查修复基础上，修复真机反馈的“选中 CUSTOM/RA/NN 后仍为 SEPIA、半按才变色”和占位图标问题：still/movie 提交恢复原厂 mode 2/3 gate 以进入 rec_setparam；扩展身份变化通过一次性 pending 标记跳过 `0x02289808` 的基础值相等检查；still/movie IQ/Fn 使用专用 36×36 `w4` 主图标和 `w6` 选中态轮廓，Q 使用 80×48 图标（E8E..E96，RA/NN 取 donor 矢量，CUSTOM 为新建的 LUT 胶卷框图标）。**仍仅建议实验环境；RAW 图标仍为原厂占位，BKT/RAW 专属图标、F-Log/HLG 真实录制、HDMI clean output、C1–C7、BKT 逐帧、RAW 完整输出及请求级元数据绑定未完成。**
 
 当前真机已验证版本仍为 **v17**：用 **Fn1 + 后拨轮**冷启动，启动日志记录 `0xBD a=0x00111601`。v16→v17 的 4 KiB 页差分远程更新已真机通过（24,728 字节、6 页、`status=0`），更新后卡文件系统 `diskutil verifyVolume` 返回 OK。
 
@@ -45,16 +51,16 @@ artifacts/xt4-2.12-hotswap-experimental/
 
 包内 `sdota-delta.bin` 是 **v16→v17** 差分包，只适用于 v16 基底；当前卡已经是 v17，不要直接拿它去更新。
 
-**v32 胶片全入口/DISPLAY ONLY/BKT/RAW/元数据实验包（仅模拟器/指令级验证，未真机）**：`artifacts/xt4-2.12-film-allslots-experimental/`，压缩包 `artifacts/xt4-2.12-film-allslots-experimental.zip`。包内含默认 X-T4 `ffboot.bin`/`ffinit.bin`、可选 X-M5 EXIF 成对 `ffboot-xm5.bin`/`ffinit-xm5.bin`、`HOTSWAP.BIN`、`LT1/BW.CUB`、`HS_NET.TXT.example`、`README.txt`、`SHA256SUMS`、默认/变体各自的 `build-report*.json` 和 `rollback*.json`。v32 修复了 Codex 审查发现的 RAW 包装器栈 ABI、HOTSWAP 固定段越界、电影 IQ 行数/父表、模式分侧、RA/NN DISPLAY ONLY 捕获清理、栈对齐和检查脚本问题：
+**v37 胶片全入口/实时取景刷新/专用图标/DISPLAY ONLY/BKT/RAW/元数据实验包（仅模拟器/指令级验证；v32 真机已用，v37 待真机复测）**：`artifacts/xt4-2.12-film-allslots-experimental/`，压缩包 `artifacts/xt4-2.12-film-allslots-experimental.zip`。包内含默认 X-T4 `ffboot.bin`/`ffinit.bin`、可选 X-M5 EXIF 成对 `ffboot-xm5.bin`/`ffinit-xm5.bin`、`HOTSWAP.BIN`、`LT1/BW.CUB`、`HS_NET.TXT.example`、`README.txt`、`SHA256SUMS`、默认/变体各自的 `build-report*.json` 和 `rollback*.json`。v37 保留 v32 的 RAW 包装器 ABI、HOTSWAP 固定段、电影 IQ 行数/父表、模式分侧、RA/NN 捕获清理等修复，并加入真机反馈修复：
 
-- 默认 `ffboot.bin` SHA-256：`16908a3aff2d0a1b85fdddd9b511807525ed9e19cea1f0eb5b6670f0dabe8854`
-- 默认 `ffinit.bin` SHA-256：`8f01996194476d6502653181ee75176a343931fc03cf53ff81c10cc1b7b5d07e`
-- X-M5 `ffboot-xm5.bin` SHA-256：`889aebac7a97eb1b0c2a95e9f218cc2d81a092885d0234e02932d72259ec379e`
-- X-M5 `ffinit-xm5.bin` SHA-256：`3e4e65983a2a3ebca7ae162eb68962e01b187def9ee0821558944931a801738f`
+- 默认 `ffboot.bin` SHA-256：`e236431e36d6ef742bf124a0947db9466aec12c299df11540f9eaf72e129c254`
+- 默认 `ffinit.bin` SHA-256：`b144349b0eb0517ed74f6e1848d12ee518e33e75f07a80ad1761866f6e7731eb`
+- X-M5 `ffboot-xm5.bin` SHA-256：`7bf4527a517dad0eced624447b47e65807ade6141559977e4170c2299e649de6`
+- X-M5 `ffinit-xm5.bin` SHA-256：`4eb55245eefe26f304a9936ec54c52c8c8aeca84219a442f61d026c38861e6dc`
 - `HOTSWAP.BIN` SHA-256：`b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd`
-- 压缩包 SHA-256：`4d6b587e6b2e30bcee1c3480c00a353540b3ebde595fc94e205fa94fe3b8304d`
+- 压缩包 SHA-256：`8aa11735c92c8c8297b8a963333606ad94776d9a41434625d16df0af3fdadd3c`
 
-默认与 X-M5 文件必须各自成对使用；拷到卡上时仍须命名为大写 `FFBOOT.BIN` / `FFINIT.BIN`。该包保留原厂 18 个可选模拟，恢复原厂 SEPIA/MONOCHROME 显示并扩展已列出的静态/视频/Fn/Q/BKT/RAW 菜单；新增静态/电影 IQ 的 CUSTOM 3D LUT 模式行，支持只作用于监看 view1 的 DISPLAY ONLY，并与 FILM SIMULATION 的 CUSTOM 项双向同步。**尚未完成 C1–C7 扩展保存/调用、BKT 逐帧显影、RAW 私有 C000/DevelopPara/完整 RAW 输出、真实 F-Log/HDMI 录制验证、新 RAW/Q 图标及商业 RAW 软件验证。** 旧 v18 包 `artifacts/xt4-2.12-film-slots-experimental/` 保留作历史对照。详见 [胶片模拟扩展槽位](docs/xt4/FILM-SIM-EXTRA-SLOTS.md)。
+默认与 X-M5 文件必须各自成对使用；拷到卡上时仍须命名为大写 `FFBOOT.BIN` / `FFINIT.BIN`。该包保留原厂 18 个可选模拟，恢复原厂 SEPIA/MONOCHROME 显示并扩展已列出的静态/视频/Fn/Q/BKT/RAW 菜单；新增静态/电影 IQ 的 CUSTOM 3D LUT 模式行，支持只作用于监看 view1 的 DISPLAY ONLY，并与 FILM SIMULATION 的 CUSTOM 项双向同步。v37 新增 still/movie IQ/Fn 专用 36×36 `w4`/`w6` 图标与 Q 80×48 专属图标（E8E..E96）、原厂 mode 2/3 gate 和扩展身份刷新 pending 钩子。**尚未完成 C1–C7 扩展保存/调用、BKT 逐帧显影、RAW 私有 C000/DevelopPara/完整 RAW 输出、真实 F-Log/HDMI 录制验证、BKT/RAW 专属图标及商业 RAW 软件验证。** 旧 v18 包 `artifacts/xt4-2.12-film-slots-experimental/` 保留作历史对照。详见 [胶片模拟扩展槽位](docs/xt4/FILM-SIM-EXTRA-SLOTS.md)。
 
 如果你拿到的是源码而不是成品包，按本文第三节自行构建。
 
@@ -309,3 +315,4 @@ ffinit 输入: openfugaku xp4_fast_sd_card 输出 (02893d17…8c454)
 - [Kailujiang/X-T4-SDboot](https://github.com/Kailujiang/X-T4-SDboot)（MIT）——X-T4 2.12 SD 启动 base（基于 xt4-212 改版）。
 - [XT4-research/xt4-212-patcher](https://github.com/XT4-research/xt4-212-patcher)（未声明许可证，仅参考）——官方 2.12 固件的额外胶片模拟/画幅/F-Log2 补丁。
 - [kevin-hoomes/GFX100S-3000LUT](https://github.com/kevin-hoomes/GFX100S-3000LUT)（GPL-2.0-only）——SD 卡 LUT 加载与菜单参考。
+- [joker08267/gfx100s-autonomous-ai-af](https://github.com/joker08267/gfx100s-autonomous-ai-af)（GPL-2.0-only）——纯整型 INT8 FaceHeadDet-V4 / EyeHead-V4 推理、SMLAD 内核、权重、追踪状态机与 X-T4 AI AF 移植来源。

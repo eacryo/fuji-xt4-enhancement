@@ -1,0 +1,76 @@
+X-T4 AI AF read-only firmware integration prototype
+=================================================
+
+Build (experimental, opt-in, NOT written to camera):
+  GFX_AI_READONLY=1 GFX_HOTSWAP=1 GFX_AF3_FULL=1 HS_BUILD_MARKER=0x00111602u \
+    OUT=/tmp/xt4-hs-build-menu-ai1 sh build_arm.sh
+
+ffboot.bin sha256:
+  be1bc7e18565e5301538d91d90873c15d76870f473436144e2ab957acd972b46
+ffinit.bin sha256:
+  fafbc57d4d476c9f60676ec267dfb1c3d3f754582790f235965b835cc4b22140
+HOTSWAP.BIN sha256:
+  607296dd2e9cfff2d280680789c526346ec2d9766ae637f7079ac30e0858f4d3
+
+New AF-log-only layout:
+  .ai_text  0x00860000 size 0x19f0a (code + human/pet weights)
+  .ai_bss   0x04530000 size 0x2a29a (tracker/results/workspaces, NOLOAD)
+  .aizerobss metadata at 0x0089af00 declares exact 0x04530000..0x0455a29a
+  .text     0x00890000 size 0x0414d (only +11 bytes over v47)
+  AF .bss   0x04340000 size 0x18f195 unchanged (Slot A/B ABI compatibility)
+  Hot-swap Slot B built with GFX_AI_AF_READONLY_DISABLE so 128 KiB bound holds.
+
+Initialization/call integration:
+  - gfx_af3_native_init() calls gfx_ai_af_readonly_init(), which clears the
+    extra AI BSS range before the first frame.
+  - gfx_af3_native_prepare(request) reads input pointer from request+136 and
+    calls gfx_ai_af_readonly_frame(input) before any output mutation.
+  - Only an explicit GFX_AI_READONLY=1 FULL+HOTSWAP build includes this call.
+  - Default af3.elf and Slot B do not reference the AI code.
+  - First valid frame + every 32nd prepare request is sampled.
+  - Log events: E0=face inference result; E1=eye result when face count > 0.
+
+Verification:
+  - build_arm.sh PASS; af3-log.elf, slot_b.elf, HOTSWAP.BIN, ffboot built.
+  - verify_hotswap.py PASS (AI fixed code excluded from hot-swap container).
+  - verify_xt4_hooks.py PASS.
+  - Emulator film_custom scenario PASS (no regression/crash in LUT/UI flow).
+  - Direct Unicorn integration test of linked af3-log.elf:
+      gfx_ai_af_readonly_init() clears 0x04530000..0x0455a29a;
+      gfx_ai_af_readonly_frame(yyuv) -> g_ro_calls=1, g_ro_seq=1;
+      g_ws_c1 contains 88,762 non-zero bytes after inference.
+  - tools/test_ai_af_readonly_adapter.py:
+      AI BSS clear range OK;
+      two calls with one inference (first frame, second throttled) OK;
+      E0 and E1 events emitted with seq=1.
+  - The current emulator UI scenario did not enter gfx_af3_native_prepare, so
+    the in-framework call site was verified by direct Unicorn invocation, not
+    by that UI run.  Real camera X-T4 frame logging is still unverified.
+
+Default-build regression:
+  GFX_HOTSWAP=1 GFX_AF3_FULL=1 HS_BUILD_MARKER=0x00111602u \
+    OUT=/tmp/xt4-hs-build-check-v47 sh build_arm.sh
+  af3-log.elf .text = 0x413c, no .ai_text payload, .ai_bss size 0.
+  Rebuilt ffboot.bin sha256 equals v47:
+    649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830
+  Thus the AI experiment no longer changes default FULL+HOTSWAP builds.
+
+Injection-format helper (offline only, not linked into firmware hooks):
+  firmware/ai_af/ai_af_xt4_map.h
+    first detection -> top-left pixel box clamped to 640x480;
+    eye pair -> four pixel coordinates gated by vis >= 24 and frame bounds;
+    all-zero output when no detection / no valid eyes.
+  tools/test_ai_af_xt4_map.py: PASS (box, edge clamp, eye validity, empty).
+  The helper is not called by the read-only adapter and does not inject.
+
+Safety/status:
+  - No focus request, face pool, descriptor, lens motor or output data changed.
+  - AI .ai_text/.ai_bss addresses are experimentally assumed free based on
+    zero-filled image/RAM and emulator behavior; real runtime ownership has
+    not been checked on hardware.
+  - No image from this prototype has been written to the user SD card yet.
+
+Follow-up (same day): after explicit opt-in and user cold-boot, this experiment
+was run on the real X-T4 and produced E0/E1 traces for 79 inferences over about
+114 seconds.  See ai-af-readonly-real-camera-20270101.txt for the hardware
+results and remaining safety limits.

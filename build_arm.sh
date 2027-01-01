@@ -131,12 +131,157 @@ fi
   "$ROOT/firmware/native_xp4_af3_geometry.c" \
   "$OUT/af3-runtime.o" $AF_EXTRA -o "$OUT/af3.elf"
 
-# Eye modules, linked at their candidate X-T4 placements. The eye_missing_retry
-# hook stub at 0x898400 is installed by tools/build_xt4_image.py.
-for src in native_eye_flow native_eye_window36; do
+# Optional SD diagnostic logger variant of the AF module. The default af3.elf
+# stays logging-free; af3-log.elf calls this logger at init and routes trace()
+# events through gfx_sd_log_emit.
+# X-T4 AF BSS base is 0x004340000 (configs/xt4-2.12.ld); it is only logged as
+# a field here. GFX_AF3_REQUEST_ID is intentionally left undefined in safe
+# builds: the X-T4 equivalent address has not been mapped, so
+# trace_request_id() logs 0.
+LOG_DEFINES="$DEFINES -DGFX_AF3_SD_LOG=1 -DGFX_AF3_LOG_EMIT=$LOGGER_EMIT -DGFX_AF3_LOG_INIT=$LOGGER_INIT -DGFX_AF3_DATA_ADDRESS=0x04340000u"
+AI_PERIOD=${GFX_AI_AF_PERIOD:-32}
+case "$AI_PERIOD" in
+  ''|*[!0-9]*)
+    echo "GFX_AI_AF_PERIOD must be a positive integer" >&2
+    exit 1
+    ;;
+esac
+if [ "$AI_PERIOD" -lt 1 ]; then
+  echo "GFX_AI_AF_PERIOD must be at least 1" >&2
+  exit 1
+fi
+LOG_DEFINES="$LOG_DEFINES -DGFX_AI_AF_PERIOD=$AI_PERIOD"
+AI_TRACE_DIV=${GFX_AI_AF_TRACE_DIV:-1}
+case "$AI_TRACE_DIV" in
+  ''|*[!0-9]*)
+    echo "GFX_AI_AF_TRACE_DIV must be a positive power of two" >&2
+    exit 1
+    ;;
+esac
+if [ "$AI_TRACE_DIV" -lt 1 ] || [ $((AI_TRACE_DIV & (AI_TRACE_DIV - 1))) -ne 0 ]; then
+  echo "GFX_AI_AF_TRACE_DIV must be a positive power of two" >&2
+  exit 1
+fi
+LOG_DEFINES="$LOG_DEFINES -DGFX_AI_AF_TRACE_DIV=$AI_TRACE_DIV"
+AI_READONLY=0
+if [ "$HOTSWAP" = 1 ]; then
+  HOTSWAP_ABI=$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))['abi_version'])" \
+    "$ROOT/configs/xt4-2.12-hotswap.json")
+  LOG_DEFINES="$LOG_DEFINES -DGFX_HOTSWAP_ENABLE=1 -DGFX_HOTSWAP_ABI_VERSION=$HOTSWAP_ABI"
+fi
+if [ "${GFX_AI_READONLY:-0}" = 1 ]; then
+  if [ "$HOTSWAP" != 1 ] || [ "$FULL" != 1 ]; then
+    echo "GFX_AI_READONLY=1 requires GFX_HOTSWAP=1 and GFX_AF3_FULL=1" >&2
+    exit 1
+  fi
+  AI_READONLY=1
+  LOG_DEFINES="$LOG_DEFINES -DGFX_AI_AF_READONLY=1"
+fi
+if [ "${GFX_AI_AF_INJECT_POOL:-0}" = 1 ]; then
+  if [ "$AI_READONLY" != 1 ]; then
+    echo "GFX_AI_AF_INJECT_POOL=1 requires GFX_AI_READONLY=1" >&2
+    exit 1
+  fi
+  LOG_DEFINES="$LOG_DEFINES -DGFX_AI_AF_INJECT_POOL=1"
+fi
+if [ "${GFX_AI_AF_EYE_DIAG:-0}" = 1 ]; then
+  if [ "$AI_READONLY" != 1 ]; then
+    echo "GFX_AI_AF_EYE_DIAG=1 requires GFX_AI_READONLY=1" >&2
+    exit 1
+  fi
+fi
+if [ "${GFX_AI_AF_INJECT_EYE:-0}" = 1 ]; then
+  if [ "$AI_READONLY" != 1 ]; then
+    echo "GFX_AI_AF_INJECT_EYE=1 requires GFX_AI_READONLY=1" >&2
+    exit 1
+  fi
+  LOG_DEFINES="$LOG_DEFINES -DGFX_AI_AF_INJECT_EYE=1"
+fi
+if [ "${GFX_AI_AF_TRACKER:-0}" = 1 ]; then
+  if [ "$AI_READONLY" != 1 ]; then
+    echo "GFX_AI_AF_TRACKER=1 requires GFX_AI_READONLY=1" >&2
+    exit 1
+  fi
+  LOG_DEFINES="$LOG_DEFINES -DGFX_AI_AF_TRACKER=1"
+fi
+
+# Experimental read-only AI AF layer.  This is strictly opt-in via
+# GFX_AI_READONLY=1; only the logging AF image includes it, while the normal
+# af3.elf and all default builds remain free of the AI code and workspaces.
+AI_AF_DIR="$ROOT/firmware/ai_af"
+AI_AF_OBJS=""
+if [ "$AI_READONLY" = 1 ]; then
+  AI_AF_OBJS="$OUT/ai_smlad.o $OUT/ai_nn.o $OUT/ai_models.o $OUT/ai_tracker_v4.o $OUT/ai_af_xt4_readonly.o $OUT/ai_fn_bridge.o"
   # shellcheck disable=SC2086
-  "$CLANG" $COMMON $DEFINES -O2 -c "$ROOT/firmware/$src.c" -o "$OUT/$src.o"
-done
+  "$CLANG" $COMMON $LOG_DEFINES -O2 -marm -c "$AI_AF_DIR/ai_smlad.S" -o "$OUT/ai_smlad.o"
+  for src in ai_nn ai_models ai_tracker_v4 ai_af_xt4_readonly; do
+    # shellcheck disable=SC2086
+    "$CLANG" $COMMON $LOG_DEFINES -O2 -mthumb -c "$AI_AF_DIR/$src.c" -o "$OUT/$src.o"
+  done
+  "$CLANG" $COMMON $LOG_DEFINES -O2 -marm -c "$AI_AF_DIR/ai_fn_bridge.S" -o "$OUT/ai_fn_bridge.o"
+fi
+RUNTIME_OPT=-Os
+if [ "$AI_READONLY" = 1 ]; then
+  RUNTIME_OPT=-Oz
+fi
+# shellcheck disable=SC2086
+"$CLANG" $COMMON $LOG_DEFINES $RUNTIME_OPT -c \
+  "$ROOT/firmware/native_xp4_af3_runtime.c" -o "$OUT/af3-runtime-log.o"
+# shellcheck disable=SC2086
+"$CLANG" $COMMON $LOG_DEFINES -O2 -nostdlib -fuse-ld=lld \
+  -Wl,-T,"$AF_LD" -Wl,-e,gfx_af3_native_init \
+  "$ROOT/strategies/native_xp4_af3.c" \
+  "$ROOT/strategies/native_xp4_170.c" \
+  "$ROOT/strategies/native_xp4_af3_live.c" \
+  "$ROOT/firmware/native_xp4_af3_geometry.c" \
+  "$OUT/af3-runtime-log.o" $AI_AF_OBJS $AF_EXTRA -o "$OUT/af3-log.elf"
+
+# Eye module build happens after af3-log so an optional eye-output
+# injector address is derived from the exact linked AI ELF, never hard-coded.
+EYE_EXTRA=""
+if [ "${GFX_AI_AF_EYE_DIAG:-0}" = 1 ]; then
+  EYE_EXTRA="-DGFX_AI_AF_EYE_DIAG=1 -DGFX_AI_AF_LOG_EMIT=$LOGGER_EMIT"
+fi
+NATIVE_EYE_DEFINES="$DEFINES"
+AI_FIXED_DEFINES=""
+if [ "$AI_READONLY" = 1 ]; then
+  AI_FIXED_FRAME=$(llvm-readelf -s "$OUT/af3-log.elf" | \
+    awk '$8=="gfx_ai_af_readonly_frame" && $4=="FUNC"{print "0x"$2; exit}')
+  AI_FIXED_INIT=$(llvm-readelf -s "$OUT/af3-log.elf" | \
+    awk '$8=="gfx_ai_af_readonly_init" && $4=="FUNC"{print "0x"$2; exit}')
+  AI_FIXED_INJECT=$(llvm-readelf -s "$OUT/af3-log.elf" | \
+    awk '$8=="gfx_ai_af_xt4_inject_pool" && $4=="FUNC"{print "0x"$2; exit}')
+  for sym in AI_FIXED_FRAME AI_FIXED_INIT AI_FIXED_INJECT; do
+    eval val=\$$sym
+    if [ -z "$val" ]; then
+      echo "fixed AI symbol lookup failed: $sym" >&2
+      exit 1
+    fi
+  done
+  AI_FIXED_DEFINES="-DGFX_AI_AF_FIXED_CALLS=1 -DGFX_AI_AF_FIXED_FRAME=$AI_FIXED_FRAME -DGFX_AI_AF_FIXED_INIT=$AI_FIXED_INIT -DGFX_AI_AF_FIXED_INJECT=$AI_FIXED_INJECT"
+fi
+if [ "${GFX_AI_AF_INJECT_EYE:-0}" = 1 ]; then
+  # llvm-nm prints Thumb function addresses without the low interworking bit.
+  # Keep the ELF symbol value verbatim: the ARM eye module calls this function
+  # with blx, which must see bit 0 set to enter Thumb state.
+  AI_EYE_HOOK=$(llvm-readelf -s "$OUT/af3-log.elf" | \
+    awk '$8=="gfx_ai_af_xt4_apply_eye" && $4=="FUNC"{print "0x"$2; exit}')
+  if [ -z "$AI_EYE_HOOK" ]; then
+    echo "AI eye hook symbol lookup failed" >&2
+    exit 1
+  fi
+  if [ $((AI_EYE_HOOK & 1)) -ne 1 ]; then
+    echo "AI eye hook address lacks the Thumb interworking bit: $AI_EYE_HOOK" >&2
+    exit 1
+  fi
+  NATIVE_EYE_DEFINES="$DEFINES -DGFX_AI_AF_EYE_HOOK=$AI_EYE_HOOK"
+fi
+# shellcheck disable=SC2086
+"$CLANG" $COMMON $DEFINES -O2 -c "$ROOT/firmware/native_eye_flow.c" \
+  -o "$OUT/native_eye_flow.o"
+# shellcheck disable=SC2086
+"$CLANG" $COMMON $NATIVE_EYE_DEFINES $EYE_EXTRA -O2 -c \
+  "$ROOT/firmware/native_eye_window36.c" -o "$OUT/native_eye_window36.o"
 "$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-eye-window36.ld" \
   -Wl,-e,gfx_native_eye_missing_retry \
   "$OUT/native_eye_window36.o" -o "$OUT/eye_window36.elf"
@@ -157,31 +302,6 @@ else
   "$PY" "$ROOT/tools/build_eye_model.py" --clang "$CLANG" --logger-elf "$OUT/logger.elf" \
     --output "$OUT/eye_flow_model_log.elf"
 fi
-
-# Optional SD diagnostic logger variant of the AF module. The default af3.elf
-# stays logging-free; af3-log.elf calls this logger at init and routes trace()
-# events through gfx_sd_log_emit.
-# X-T4 AF BSS base is 0x004340000 (configs/xt4-2.12.ld); it is only logged as
-# a field here. GFX_AF3_REQUEST_ID is intentionally left undefined in safe
-# builds: the X-T4 equivalent address has not been mapped, so
-# trace_request_id() logs 0.
-LOG_DEFINES="$DEFINES -DGFX_AF3_SD_LOG=1 -DGFX_AF3_LOG_EMIT=$LOGGER_EMIT -DGFX_AF3_LOG_INIT=$LOGGER_INIT -DGFX_AF3_DATA_ADDRESS=0x04340000u"
-if [ "$HOTSWAP" = 1 ]; then
-  HOTSWAP_ABI=$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))['abi_version'])" \
-    "$ROOT/configs/xt4-2.12-hotswap.json")
-  LOG_DEFINES="$LOG_DEFINES -DGFX_HOTSWAP_ENABLE=1 -DGFX_HOTSWAP_ABI_VERSION=$HOTSWAP_ABI"
-fi
-# shellcheck disable=SC2086
-"$CLANG" $COMMON $LOG_DEFINES -Os -c \
-  "$ROOT/firmware/native_xp4_af3_runtime.c" -o "$OUT/af3-runtime-log.o"
-# shellcheck disable=SC2086
-"$CLANG" $COMMON $LOG_DEFINES -O2 -nostdlib -fuse-ld=lld \
-  -Wl,-T,"$AF_LD" -Wl,-e,gfx_af3_native_init \
-  "$ROOT/strategies/native_xp4_af3.c" \
-  "$ROOT/strategies/native_xp4_170.c" \
-  "$ROOT/strategies/native_xp4_af3_live.c" \
-  "$ROOT/firmware/native_xp4_af3_geometry.c" \
-  "$OUT/af3-runtime-log.o" $AF_EXTRA -o "$OUT/af3-log.elf"
 
 if [ "$HOTSWAP" = 1 ]; then
   # Fixed SD-triggered A/B hot-swap controller (never part of a swap slot).
@@ -211,6 +331,12 @@ if [ "$HOTSWAP" = 1 ]; then
   # shellcheck disable=SC2086
   "$CLANG" $COMMON $LOG_DEFINES -O2 -c "$ROOT/firmware/native_xp4_af3_geometry.c" \
     -o "$HOT_OBJ/native_xp4_af3_geometry.o"
+  # Slot B calls the fixed cold-boot AI code by absolute address, so AI stays
+  # active across A/B swaps without linking the AI payload into the 128 KiB slot.
+  # shellcheck disable=SC2086
+  "$CLANG" $COMMON $LOG_DEFINES $AI_FIXED_DEFINES $RUNTIME_OPT -c \
+    "$ROOT/firmware/native_xp4_af3_runtime.c" \
+    -o "$HOT_OBJ/native_xp4_af3_runtime_log.o"
   # shellcheck disable=SC2086
   "$CLANG" $COMMON $DEFINES -Os \
     -DGFX_EYE_LOG_INIT=$LOGGER_INIT -DGFX_EYE_LOG_EMIT=$LOGGER_EMIT \
@@ -218,13 +344,14 @@ if [ "$HOTSWAP" = 1 ]; then
   # shellcheck disable=SC2086
   "$CLANG" $COMMON -c "$ROOT/firmware/hotswap_probe.S" \
     -o "$HOT_OBJ/hotswap_probe.o"
+  SLOT_B_WINDOW36="$OUT/native_eye_window36.o"
   "$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-slotb.ld" \
     -Wl,-e,gfx_af3_native_init \
     "$HOT_OBJ/native_xp4_af3.o" "$HOT_OBJ/native_xp4_170.o" \
     "$HOT_OBJ/native_xp4_af3_live.o" "$HOT_OBJ/native_xp4_af3_geometry.o" \
-    "$OUT/empty-rescue.o" "$OUT/native_eye_window36.o" \
+    "$OUT/empty-rescue.o" "$SLOT_B_WINDOW36" \
     "$HOT_OBJ/eye_flow_model_log.o" "$HOT_OBJ/hotswap_probe.o" \
-    "$OUT/af3-runtime-log.o" \
+    "$HOT_OBJ/native_xp4_af3_runtime_log.o" \
     -o "$OUT/slot_b.elf"
 
   "$PY" "$ROOT/tools/build_hotswap.py" \

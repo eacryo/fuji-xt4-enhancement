@@ -118,6 +118,15 @@
       "optional": false
     },
     {
+      "name": "ai_fn_mode",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x01FD85E8",
+      "target": "gfx_ai_af_fn_bridge",
+      "stock_bytes": "f25cffeb",
+      "optional": true,
+      "note": "X-T4 AWB-lock Fn handler event call -> fixed AI ARM bridge (cycles human/pet/off; optional in non-AI builds)."
+    },
+    {
       "name": "timer_create",
       "gfx_site": "0x025B4C88",
       "xt4_site": "0x024D57E8",
@@ -247,6 +256,24 @@
       "stock_bytes": "db5ffdeb",
       "fixed": true,
       "note": "RAW conversion engine BL site 2: same depth bracket around the second 0x021A27C8 call."
+    },
+    {
+      "name": "film_change_notify",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x0228AC98",
+      "target": "gfx_film_change_notify_entry",
+      "stock_bytes": "dafaffeb",
+      "fixed": true,
+      "note": "Film parameter update BL site: normally tail-jumps the stock equality-compare path at 0x02289808; consumes one pending extension-change marker to enter 0x02289820 after the equality check."
+    },
+    {
+      "name": "lut_monitor_refresh",
+      "gfx_site": "0x00000000",
+      "xt4_site": "0x0227B924",
+      "target": "gfx_lut_monitor_refresh",
+      "stock_bytes": "6912f8eb",
+      "fixed": true,
+      "note": "Incremental ISP update path: regenerate monitor LUT and set 0x400 ISP update mask when a film extension or LUT readiness refresh is pending."
     }
   ],
   "fixed_patches": [

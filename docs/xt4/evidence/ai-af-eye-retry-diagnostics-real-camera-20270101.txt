@@ -1,0 +1,113 @@
+Real X-T4 half-press and eye-retry diagnostics (2027-01-01)
+==========================================================
+
+Image under test (pool injection + read-only eye-retry diagnostics):
+  ffboot sha256 dd9df48d01b4dc2ebb32033de4b042a7ae93cb1f2719c0b175d5574daf56f925
+  ffinit sha256 0076fc615027fdf4af2646993be3695f0d84ee6141c015d7c04de445eab290c1
+  Build flags: GFX_AI_READONLY=1 GFX_AI_AF_INJECT_POOL=1
+               GFX_AI_AF_EYE_DIAG=1 GFX_HOTSWAP=1 GFX_AF3_FULL=1
+  Eye diagnostics only emit E3-E7 and do not modify output.
+
+Real camera actions:
+  - User cold-booted the image, then half-pressed/released the shutter
+    several times while pointing at a face.
+  - Camera remained online and uploaded two logs.  The second log after
+    half-press is archived beside this file:
+      ai-af-eye-retry-diagnostics-real-camera-20270101-150450.LOG
+      1,112,576 bytes
+      sha256 8a0585945aefa9689b9f7170397f298ffb19947b42534b205fa704b8eda44f1b
+      #AFLOG,0000000C,00000000,41464435,00000064 (AFD5, 100 Hz)
+
+Event totals over E0 tick 73..21371 (212.98 s):
+  E0 AI face inference       119
+  E1 AI eye inference        116
+  E2 pool injection           92
+  E3 eye retry hook entry     80
+  E4 descriptor words 0..12   80
+  E5 descriptor words 16..28  79
+  E6 descriptor words a8..b0  80
+  E7 post-retry output         4
+  AA stock eye-select       162
+  AB stock eye-select change  7
+
+AI detection statistics:
+  E0 face counts: 0x3, 1x7, 2x103, 3x6.
+  AI found at least one face in 116 of 119 sampled frames.
+  Nonzero face_q min/median/max: 9 / 115 / 253; 97 samples had face_q >= 96.
+  E2 fired on 92 samples (all high-quality matching requests where the stock
+  pool was empty); E1 face_q >= 114 occurred in only 15 samples.
+
+Eye-retry observations:
+  - E3 was reached only during half-press sessions (4 groups: lengths 2, 67,
+    8, 3).  All 80 calls had width=640,height=480; 79 had original_status=1.
+  - At E3 entry, 76 frames already had both eye pairs, 4 had one missing pair,
+    and none had both missing.  The 4 missing cases triggered stock retry:
+    E7 appeared 4 times, all 4 ended with both eye pairs populated.
+  - The 4 missing-eye requests were 2907, 2999, 3016, 3159 with req mod 32 =
+    27, 23, 8, 23.  None fell on the current AI sampled request (req mod 32=1),
+    so the current 32-frame sampling cannot rescue those missing-eye cases.
+  - Only 3 of 80 E3 calls coincided with a fresh AI sample:
+      request 2849 seq90: stock eyes (357,133),(323,147)
+                          AI eyes    (347,160),(303,155)
+      request 2913 seq92: stock eyes (374,171),(346,173)
+                          AI eyes    (381,185),(333,185)
+      request 3361 seq106: stock eyes (388,184),(326,209)
+                          AI eyes    (403,204),(349,212)
+    Absolute-coordinate differences: median 13.5 px, mean 14.33 px, max 27 px.
+
+Descriptor format learned from E4/E5:
+  - u16[3] at offset 6 is face center x, u16[4] at offset 8 is face center y.
+    Example E4 words at tick 15865: [[5,0x123],[0x75,0x156],[0xa8,0x15],
+    [0x65,0x65]] -> center (0x156,0xa8) = (342,168).
+    The matching AI E0 at the same request had center (340,172), h=139.
+    u16[6],u16[7] were (101,101) in that sample.
+  - E6 read offsets 0xa8,0xac,0xb0; values were mostly (1,1,constant) or
+    small integers, but their semantic role was not needed for this step.
+
+Performance measured from event tick deltas (all quantized to 10 ms):
+  - Normal stock request A0->A1: median 4 ticks (40 ms), n=3652.
+  - AI-sampled request A0->A1: median 7 ticks (70 ms), n=119.
+  - A0->E0 median 2 ticks; E0->E1 median 1 tick (with the 32-frame period).
+  - Thus an AI-sampled prepare adds about 3 ticks (~30 ms) relative to the
+    median normal request in this scene.  This motivates an intermediate
+    period (4 requests) for the first eye-output experiment.
+
+Offline eye-output injection prototype (not yet on camera):
+  - New opt-in GFX_AI_AF_INJECT_EYE=1, requires GFX_AI_READONLY=1.
+    GFX_AI_AF_PERIOD=N overrides the default 32; N=1 means every prepare.
+  - `gfx_ai_af_xt4_apply_eye()` is called at the entry of the verified
+    `gfx_native_eye_missing_retry` hook (the same 640x480 output path).
+  - It only overrides when:
+      * original_status != 0, width=640, height=480;
+      * current prepare request equals the request that produced the AI eyes;
+      * AI face_q >= 114, both eye vis >= 88, both eyes in bounds, and
+        face/eye geometry is plausible;
+      * descriptor center u16[3],u16[4] is within max(32,h/4) pixels of the
+        AI face center.
+  - On success it writes all four output u16 with AI e0/e1 coordinates, logs
+    E8, and consumes the sample (one-shot).  Otherwise stock output/retry is
+    left untouched; descriptor mismatch logs E9.
+  - Unicorn linked-ELF test PASS:
+      * E8 after matching fresh eyes;
+      * original_status=0 refused;
+      * stale/successive request refused;
+      * descriptor mismatch refused and logged E9;
+      * one-shot enforced;
+      * linked pool injection wrapper still passes.
+  - Build flags for the first eye-output image (see incident file below):
+      GFX_AI_READONLY=1 GFX_AI_AF_INJECT_POOL=1 GFX_AI_AF_INJECT_EYE=1
+      GFX_AI_AF_PERIOD=4 GFX_HOTSWAP=1 GFX_AF3_FULL=1
+  - The first built image had a missing Thumb interworking bit in the eye
+    module's absolute call (faulty ffboot 8a4e36b4...); see
+    ai-af-eye-hook-thumb-incident-20270101.txt.  The corrected image hashes:
+      ffboot 7f667ae1d132909ec399f5ff024f344473a9b129be3e365215c0bd41dcd383c7
+      ffinit ac9a61cf842594d4e4231abc12f6fbb724a65db9f552921a0db7a431544e5b4e
+      HOTSWAP.BIN 468bc2dad8ed07c8d2fc5010efd8313bd51b56f92ee7615342e2fa90fc0a6f78
+  - Default FULL+HOTSWAP still rebuilds v47 ffboot exactly:
+      649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830
+
+Delivery/repair:
+  - Faulty first eye-output image was delivered as a 6-page delta.
+  - After the freeze, the corrected image was copied directly to the mounted
+    SD card.  /tmp/xt4-eye1-to-eye2.delta (2 pages) exists for delta recovery;
+    /tmp/xt4-eye2-to-v47.delta (36 pages) is the v47 rollback.

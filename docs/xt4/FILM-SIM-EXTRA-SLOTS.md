@@ -1,6 +1,6 @@
 # X-T4 胶片模拟全入口扩展与 MakerNote 元数据（实验版）
 
-> 状态（2026-12-31，构建 v32）：**FujiMod X-T4 2.12 模拟器 + Unicorn 指令级验证；未在真机验证。**
+> 状态（2027-01-01，构建 v37）：**FujiMod X-T4 2.12 模拟器 + Unicorn 指令级验证；v32 已在真机进入扩展槽，v37 的实时取景刷新和专用图标修复待真机复测。**
 > 仅用于 SD 冷启动实验，不要放进日常拍摄卡。模拟器/指令级测试不能替代真机拍摄、
 > RAW/JPEG 样本及 Lightroom/Capture One 实测。
 
@@ -36,8 +36,9 @@
      `is_liveview != 0` / `view != 0` 的监看路径应用自定义 LUT，因此仍为 F-Log/HLG
      或原厂胶片的捕获路径不受影响；MakerNote/FilmMode 也不因监看 LUT 改变。
 7. **BKT 六槽与 RAW 转换选择已接入**：
-   - `g_film_extension_bkt[6]` 对应 SETP `0x436..0x43B`，BKT 菜单提交/读取与占位属性
-     已接入；BKT 提交不会改动普通拍摄状态或共享 LUT mode；
+   - `g_film_extension_bkt[6]` 对应 SETP `0x436..0x43B`，BKT 菜单提交/读取与
+     英文标签回退属性已接入；BKT 保持 passive，不改普通拍摄状态或共享 LUT mode，
+     v33 之后也不再向 BKT 的 w4 写错误占位图标（沿用原厂 w4=0）；
    - `g_film_extension_raw` 对应 RAW group `0x677`，`0x020375D4` 入口捕获扩展项并
      把原厂 RAW 参数块退回合法 PROVIA 基础（item 0），原厂项目则清扩展状态；
    - 在 RAW 转换引擎两个 `bl 0x021A27C8` 调用点（`0x02249790`、`0x0224A854`）
@@ -78,7 +79,8 @@ LUT FILE        selected .CUB
 `0,1,2,3,4,5,6,7,8,9,11,10,12,13,15,14,16,17`，并保持 RAW 属性布局
 `w[0]=0,w[1]=名称ID,w[3]=图标ID`；RAW 三个扩展项的属性暂用有效原厂 RAW 名称/图标
 ID（`0xA2/0xA3`, `0xA4/0xA5`, `0xA6/0xA7`）占位，**不是完整的新名称/图标**。
-BKT 属性沿用原厂 18 行并追加普通英文标签回退。
+BKT 属性沿用原厂 18 行并追加普通英文标签回退，扩展行 `w4=0`；其 150×42 `w1`
+专属图标尚未安装。普通 IQ/Fn 使用 E8E..E90，Q 使用 E91..E93。
 
 ### 状态
 
@@ -120,30 +122,30 @@ Q 菜单每个选项使用不同的 48 B 属性布局：`w[0]` 为样式（静�
 
 ```sh
 GFX_HOTSWAP=1 GFX_AF3_FULL=1 HS_BUILD_MARKER=0x00111602u \
-  OUT=/tmp/xt4-hs-build-menu-v32 sh build_arm.sh
+  OUT=/tmp/xt4-hs-build-menu-v37 sh build_arm.sh
 
 python3 tools/build_xt4_image.py \
   --ffboot /tmp/xt4-sdboot/normal/ffboot.bin \
   --ffinit /tmp/xt4-fast-xt212-v18/ffinit.bin \
   --stock-ffboot /tmp/xt4-openfugaku-base/ffboot.bin \
-  --elf /tmp/xt4-hs-build-menu-v32/af3-log.elf \
-  --logger-elf /tmp/xt4-hs-build-menu-v32/logger.elf \
-  --eye-flow-elf /tmp/xt4-hs-build-menu-v32/eye_flow_model_log.elf \
-  --eye-window36-elf /tmp/xt4-hs-build-menu-v32/eye_window36.elf \
-  --lut-elf /tmp/xt4-hs-build-menu-v32/lut.elf \
-  --hotswap-elf /tmp/xt4-hs-build-menu-v32/hotswap.elf \
-  --hotswap-container /tmp/xt4-hs-build-menu-v32/HOTSWAP.BIN \
-  --output /tmp/xt4-hs-image-menu-v32
+  --elf /tmp/xt4-hs-build-menu-v37/af3-log.elf \
+  --logger-elf /tmp/xt4-hs-build-menu-v37/logger.elf \
+  --eye-flow-elf /tmp/xt4-hs-build-menu-v37/eye_flow_model_log.elf \
+  --eye-window36-elf /tmp/xt4-hs-build-menu-v37/eye_window36.elf \
+  --lut-elf /tmp/xt4-hs-build-menu-v37/lut.elf \
+  --hotswap-elf /tmp/xt4-hs-build-menu-v37/hotswap.elf \
+  --hotswap-container /tmp/xt4-hs-build-menu-v37/HOTSWAP.BIN \
+  --output /tmp/xt4-hs-image-menu-v37
 ```
 
-可选兼容变体在命令末尾加 `--xm5-exif`。v32 布局：
+可选兼容变体在命令末尾加 `--xm5-exif`。v37 布局：
 
 ```text
-.text.lutmenu       0x0A6E  (cap 0x0B80)
-.text.lutmenu_task  0x0898  (cap 0x0A60)
-.text.lutmenu_hooks 0x07B0  (cap 0x07D0)
-.text.film_extra    0x0916  (cap 0x0A00，固定空洞 0x894200..0x894C00)
-.text               0x3FBB  (cap 0x3FF8)
+.text.lutmenu       0x0AAE  (cap 0x0B80)
+.text.lutmenu_task  0x0994  (cap 0x0A60)
+.text.lutmenu_hooks 0x07A8  (cap 0x07D0)
+.text.film_extra    0x09EA  (cap 0x0A00，固定空洞 0x894200..0x894C00)
+.text               0x3FD3  (cap 0x3FF8)
 .bss                0x8F88  (cap 0x9000)
 ```
 
@@ -153,8 +155,8 @@ AF Slot A 可写上界已收紧至 `0x894200`，eye flow/model code 上界收紧
 `0x8995A0`，防止后续热更容器覆盖固定控制器/任务段。
 
 8 个 entry hooks（4 个菜单 hook、`film_virtual_branch`、`film_raw_commit`、两个
-MakerNote hook）、18 个 direct BL hooks（9 个 AF/眼入口 + 7 个 LUT 固定入口 +
-`raw_engine_first`/`raw_engine_second`）、
+MakerNote hook）、19 个 direct BL hooks（9 个 AF/眼入口 + 7 个 LUT 固定入口 +
+`raw_engine_first`/`raw_engine_second`/`film_change_notify`）、
 30 个 symbol patches（静态 IQ 2 + 电影 IQ 2 + 胶片表 18 + BKT 6 + RAW 2）全部安装，
 `skipped_hooks=[]`。
 BSS 上限提高到 `0x9000`；模拟器运行后 `0x044E8200..0x044E8FFF` 为全零，之前
@@ -174,8 +176,34 @@ BSS 上限提高到 `0x9000`；模拟器运行后 `0x044E8200..0x044E8FFF` 为�
 
 ```json
 {"overlay_records_disabled":385,"gvff_pointers_restored":10,
- "gvff_ranges_restored":10,"color_rule_bytes_restored":2}
+ "gvff_ranges_restored":10,"color_rule_bytes_restored":2,
+ "extra_film_icons":{...}}
 ```
+
+### 4.1 v33–v37 的专用图标和实时取景刷新
+
+`install_extra_film_icons()` 在恢复原厂资源后执行：
+
+- 从尚未恢复覆盖的 donor 原始镜像复制 NN/RA 矢量资源，并从 donor 的 36×36 NN
+  模板派生 36×36 CUSTOM；从 80×48 NN 模板派生 Q CUSTOM。CUSTOM 图标是新建的
+  胶卷框 + `LUT` 字形路径（66 指令/80 点，Q 为 56 指令/70 点），不是原厂胶片占位；
+- donor 扩展目录上限从 `0xE8D` 扩到 `0xE96`，14 个上限立即数逐址校验后同步修改；
+  新增目录项位于 `0x002DA684..0x002DA6EF`，九个资源分别放在零填充区
+  `0x0088C000..0x00890000`（8 项）与 `0x0088B800`（1 项，每项预留 0x800 字节）；
+- E8E/E8F/E90 为 CUSTOM/RA/NN 的 36×36 普通菜单、IQ、Fn 图标；E91/E92/E93 为
+  对应 80×48 Q 图标；E94/E95/E96 为 RA/NN/CUSTOM 的 36×36 `w6` 选中态轮廓
+  （E96 与 E8E 使用相同的 LUT 胶卷框设计，71 指令/101 点）。BKT 保持 w4=0，
+  不再写错误占位；BKT 的 150×42 w1 专属图标与 RAW 的独立名称/图标编号仍未制作。
+
+实时取景不刷新来自菜单提交后的原厂门控和 ISP 参数相等判断：
+
+- `gfx_lut_menu_gate_hook()` 对 still/movie 的 synthetic 项在 mode 2/3 返回 1；
+  commit wrapper 继续提交合法 PROVIA(0)，使原厂 handler 进入 `rec_setparam`。
+  BKT/RAW 保持 passive，BKT 不再因 return 2 写入 PROVIA 基础值；
+- `commit` 发现扩展身份或模式改变时置位 `g_film_force_refresh`；
+  `0x0228AC98` 的固定 BL 钩子 `gfx_film_change_notify_entry` 正常尾跳
+  `0x02289808`，仅在待处理标记非零且 `r1!=0` 时消费标记并跳入 `0x02289820`，
+  跳过基础值相等返回。`r1=0` 的无通知参数同步保持原厂行为。
 
 ## 5. MakerNote / EXIF
 
@@ -200,10 +228,10 @@ Fuji MakerNote 编码函数：
 
 ```sh
 /tmp/xt4-venv/bin/python tools/test_lut_menu_emulator.py \
-  --ffboot /tmp/xt4-hs-image-menu-v32/ffboot.bin \
-  --hotswap-elf /tmp/xt4-hs-build-menu-v32/hotswap.elf \
-  --lut-elf /tmp/xt4-hs-build-menu-v32/lut.elf \
-  --work /tmp/xt4-lut-menu-v32-all --wall-seconds 700
+  --ffboot /tmp/xt4-hs-image-menu-v37/ffboot.bin \
+  --hotswap-elf /tmp/xt4-hs-build-menu-v37/hotswap.elf \
+  --lut-elf /tmp/xt4-hs-build-menu-v37/lut.elf \
+  --work /tmp/xt4-lut-menu-v37-all --wall-seconds 700
 ```
 
 同一时刻只能运行一个模拟器进程。测试现包括九场景（原有六场景 + 静态 DISPLAY ONLY、
@@ -217,17 +245,17 @@ Fuji MakerNote 编码函数：
 
 ```sh
 /tmp/xt4-venv/bin/python tools/test_film_metadata_hooks.py \
-  --ffboot /tmp/xt4-hs-image-menu-v32/ffboot.bin \
-  --hotswap-elf /tmp/xt4-hs-build-menu-v32/hotswap.elf
+  --ffboot /tmp/xt4-hs-image-menu-v37/ffboot.bin \
+  --hotswap-elf /tmp/xt4-hs-build-menu-v37/hotswap.elf
 /tmp/xt4-venv/bin/python tools/test_film_bkt_hooks.py \
-  --ffboot /tmp/xt4-hs-image-menu-v32/ffboot.bin \
-  --hotswap-elf /tmp/xt4-hs-build-menu-v32/hotswap.elf
+  --ffboot /tmp/xt4-hs-image-menu-v37/ffboot.bin \
+  --hotswap-elf /tmp/xt4-hs-build-menu-v37/hotswap.elf
 /tmp/xt4-venv/bin/python tools/test_film_raw_hooks.py \
-  --ffboot /tmp/xt4-hs-image-menu-v32/ffboot.bin \
-  --hotswap-elf /tmp/xt4-hs-build-menu-v32/hotswap.elf
+  --ffboot /tmp/xt4-hs-image-menu-v37/ffboot.bin \
+  --hotswap-elf /tmp/xt4-hs-build-menu-v37/hotswap.elf
 /tmp/xt4-venv/bin/python tools/test_film_display_only_hooks.py \
-  --ffboot /tmp/xt4-hs-image-menu-v32/ffboot.bin \
-  --hotswap-elf /tmp/xt4-hs-build-menu-v32/hotswap.elf
+  --ffboot /tmp/xt4-hs-image-menu-v37/ffboot.bin \
+  --hotswap-elf /tmp/xt4-hs-build-menu-v37/hotswap.elf
 ```
 
 四个脚本分别验证 MakerNote（静态/视频/RAW 输出与 STOCK 重放）、BKT 六槽提交/get/
@@ -249,8 +277,8 @@ pred 与共享 mode 隔离、RAW 提交/get/pred 和 RAW class/marker 路由，�
      的文件级识别尚未闭环；RAW CUSTOM 的卡上 `.CUB` 显式装载/共享 mode 也未在
      RAW 转换中验证。
 4. **Q 菜单视觉/点击未做 UI 级验证**：FujiMod 控制无法模拟后拨轮中心，Q 只验证了
-   表头、内存数组与属性布局；Q 新图标为占位、标签为硬编码英文。新项没有完整
-   35 种语言本地化。
+   表头、内存数组与属性布局；v37 已安装 E91..E93 专用 80×48 图标并做离线矢量
+   预览，但标签仍为硬编码英文，未做 Q 实际点击/视觉与完整 35 语言本地化。
 5. **未扩展原厂内部胶片枚举**：`MODE_FSIM`、转换表、设置读写、PTP/X 协议仍保留
    原厂合法值域，避免持久设置、旧 RAW 和卸载兼容风险；外部协议不会出现新枚举。
 6. **MakerNote 未真机采样**：只做了指令级 hook 验证，没有生成真实 RAF/JPEG 检查
@@ -259,8 +287,8 @@ pred 与共享 mode 隔离、RAW 提交/get/pred 和 RAW class/marker 路由，�
    本版写入 `0x0000` 彩色回退，尚未实现 sidecar/自定义 profile。
 7. **静态/视频请求快照仍是控制器 RAM 当前状态**：按 class producer 的请求类型区分
    模式，但后台并行显影与连拍时切换设置仍可能有竞态；BKT/RAW 多请求并发同理。
-8. **代码仍使用固定空洞**：`.text` 余 `0x3D`、`.text.film_extra` 余 `0xEA`、
-   hooks 余 `0x20`；新模式行代码放在 AF 与 logger 之间的固定空洞
+8. **代码仍使用固定空洞**：`.text` 余 `0x25`、`.text.film_extra` 余 `0x16`、
+   hooks 余 `0x28`；新模式行代码放在 AF 与 logger 之间的固定空洞
    `0x894200..0x894C00`，该地址范围仍须真机确认不与原厂运行数据冲突。
 9. **35 语言显示未全量视觉检查**：资源恢复只做字节级/结构级检查，模拟器主菜单英文
    场景已验证原厂路径；其他语言、画幅、F-Log2、视频输出和长时间运行仍需真机验证。
@@ -284,7 +312,7 @@ pred 与共享 mode 隔离、RAW 提交/get/pred 和 RAW class/marker 路由，�
 ## 8. 相关文件
 
 - `firmware/native_lut_menu.c`：表副本、Q/BKT/RAW 属性、菜单/类别/RAW/MakerNote hooks；
-- `configs/xt4-2.12-hooks.json`：8 个 entry hooks、18 个 direct BL hooks、30 个 symbol patches；
+- `configs/xt4-2.12-hooks.json`：8 个 entry hooks、19 个 direct BL hooks、30 个 symbol patches；
 - `configs/xt4-2.12-hotswap.ld`：BSS 上限 `0x9000`，`fixed` direct BL 钩子保持固定地址；
 - `tools/build_xt4_image.py`：资源恢复、X-M5 变体、fixed direct BL 支持、构建报告；
 - `tools/build_hotswap.py` / `tools/verify_hotswap.py`：fixed direct BL 跳过 dispatch 并校验；
@@ -292,5 +320,5 @@ pred 与共享 mode 隔离、RAW 提交/get/pred 和 RAW class/marker 路由，�
 - `tools/test_film_metadata_hooks.py`：MakerNote 指令测试；
 - `tools/test_film_bkt_hooks.py`：BKT 六槽/共享 mode 指令测试；
 - `tools/test_film_raw_hooks.py`：RAW 选择/class 路由指令测试；
-- 旧 v18 包 `artifacts/xt4-2.12-film-slots-experimental/` 保留原样；当前 v32 实验包为
+- 旧 v18 包 `artifacts/xt4-2.12-film-slots-experimental/` 保留原样；当前 v37 实验包为
   `artifacts/xt4-2.12-film-allslots-experimental/`。

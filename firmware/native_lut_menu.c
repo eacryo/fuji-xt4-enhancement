@@ -81,6 +81,7 @@
 #define XT4_FS_MOUNTED        ((uint32_t (*)(uint32_t))0x01279528u)
 #define XT4_FS_FIND_FIRST     ((void (*)(uint32_t, void (*)(int32_t), void *, const char *, const char *))0x0127A384u)
 #define XT4_FS_FIND_NEXT      ((void (*)(uint32_t, void (*)(int32_t), void *))0x0127A3E0u)
+#define XT4_SD_LOG_EMIT_ADDR  0x00895A58u
 
 typedef struct { uint32_t item_val; uint32_t sub_tbl; } MenuEntry;
 typedef struct { uint32_t w[12]; } MenuProps;
@@ -133,6 +134,7 @@ volatile uint32_t g_film_extension_bkt[XT4_FILM_BKT_SLOTS];
 volatile uint32_t g_film_extension_raw;
 volatile uint32_t g_raw_engine_depth;
 volatile uint32_t g_film_active_extension;
+volatile uint32_t g_film_force_refresh;
 
 static const char __attribute__((section(".rodata.lutmenu"))) k_row_folder[] = "LUT FOLDER";
 static const char __attribute__((section(".rodata.lutmenu"))) k_row_file[] = "LUT FILE";
@@ -167,9 +169,17 @@ static LM void dcache_clean_inv_range(void *addr, uint32_t len) {
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
+LM_HOOK static __attribute__((noinline)) void film_diag(
+    uint32_t event, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    void (*emit)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) =
+        (void (*)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))
+        (uintptr_t)XT4_SD_LOG_EMIT_ADDR;
+    emit(event, a, b, c, d);
+}
+
 /* Keep the single LUT-loader mode field in sync with the shooting mode that
- * the film producer is currently preparing.  Called from the naked class
- * wrapper only when the active still/movie side changes. */
+ * the film producer is currently preparing.  The diagnostic build also uses
+ * this fixed hook as evidence that a producer request was actually issued. */
 LE void gfx_film_sync_mode(uint32_t is_movie) {
     volatile LutMenuShared *ms = menu_state();
     uint32_t movie = is_movie ? 1u : 0u;
@@ -253,10 +263,6 @@ static LM_TASK void init_film_rows(MenuEntry *dst_e, MenuProps *dst_p,
         for (uint32_t w = 0u; w < 12u; ++w) dst_p[i].w[w] = src_p[i].w[w];
     }
     uint32_t n = rows;
-    dst_e[n].item_val = XT4_FILM_CUSTOM_ITEM;
-    dst_e[n].sub_tbl = 0u;
-    set_option_props(&dst_p[n], k_film_custom);
-    n++;
     dst_e[n].item_val = XT4_FILM_RA_ITEM;
     dst_e[n].sub_tbl = 0u;
     set_option_props(&dst_p[n], k_film_ra);
@@ -265,9 +271,28 @@ static LM_TASK void init_film_rows(MenuEntry *dst_e, MenuProps *dst_p,
     dst_e[n].sub_tbl = 0u;
     set_option_props(&dst_p[n], k_film_nn);
     n++;
+    dst_e[n].item_val = XT4_FILM_CUSTOM_ITEM;
+    dst_e[n].sub_tbl = 0u;
+    set_option_props(&dst_p[n], k_film_custom);
+    n++;
     dst_e[n].item_val = 0x7FFFFFFEu;
     dst_e[n].sub_tbl = 0u;
     set_sentinel_props(&dst_p[n]);
+}
+
+/* Menu row icons live in w[4] (0xFF000000 | resource id) and the row style
+ * in w[0].  The builder installs dedicated GVFF ids E8E..E90 (36x36) for
+ * CUSTOM 3D LUT, REALA ACE and NOSTALGIC Neg. */
+static LM_TASK __attribute__((noinline)) void set_layered_film_extras(
+    MenuProps *p, uint32_t style, uint32_t first) {
+    static const uint32_t icons[3] = { 0xE8Fu, 0xE90u, 0xE8Eu };
+    static const uint32_t outlines[3] = { 0xE94u, 0xE95u, 0xE96u };
+    const char *labels[3] = { k_film_ra, k_film_nn, k_film_custom };
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        set_flat_option_props(&p[first + i], style,
+                              icons[i], labels[i]);
+        p[first + i].w[6] = 0xFF000000u | outlines[i];
+    }
 }
 
 static LM __attribute__((noinline)) void init_raw_table(void) {
@@ -315,6 +340,10 @@ static void init_film_tables(void) {
                    XT4_FILM_REAL_ROWS);
     init_film_rows(g_film_movie_fn_entries, g_film_movie_fn_props,
                    movie_fn_e, movie_fn_p, XT4_FILM_REAL_ROWS);
+    set_layered_film_extras(g_film_props, 0x2B8u, XT4_FILM_REAL_ROWS);
+    set_layered_film_extras(g_film_movie_props, 0xAE7u, XT4_FILM_REAL_ROWS);
+    set_layered_film_extras(g_film_fn_props, 0x2B8u, XT4_FILM_REAL_ROWS);
+    set_layered_film_extras(g_film_movie_fn_props, 0xAE7u, XT4_FILM_REAL_ROWS);
     init_film_rows(g_film_flat_entries, g_film_flat_still_props, flat_e,
                    flat_still_p, XT4_FILM_FLAT_ROWS);
     init_film_rows(g_film_flat_entries, g_film_flat_movie_props, flat_e,
@@ -322,12 +351,9 @@ static void init_film_tables(void) {
     init_film_rows(g_film_flat_entries, g_film_bkt_props, flat_e, bkt_p,
                    XT4_FILM_FLAT_ROWS);
     init_raw_table();
-    /* The flat table has no per-item text/icon indirection of its own.  Use
-     * valid stock Q icon resources (PROVIA, Velvia and Classic Chrome) so the
-     * three rows render as selectable Q tiles; the full names remain in
-     * w[1]/w[2] and in the ordinary/Fn menus. */
-    const uint32_t flat_icons[3] = { 0x85Eu, 0x85Fu, 0x869u };
-    const char *flat_labels[3] = { k_film_custom, k_film_ra, k_film_nn };
+    /* Q tiles use the 80x48 variants installed by the builder as E91..E93. */
+    const uint32_t flat_icons[3] = { 0xE92u, 0xE93u, 0xE91u };
+    const char *flat_labels[3] = { k_film_ra, k_film_nn, k_film_custom };
     for (uint32_t i = 0u; i < 3u; ++i) {
         set_flat_option_props(&g_film_flat_still_props[XT4_FILM_FLAT_ROWS + i],
                               0x833u, flat_icons[i], flat_labels[i]);
@@ -655,14 +681,60 @@ LM_HOOK uint32_t gfx_lut_menu_get_hook(uint32_t group, uint32_t *out) {
     return 0u;
 }
 
+LE static __attribute__((noinline)) uint32_t film_extra_gate(
+    uint32_t mode, uint32_t group, uint32_t item, uint32_t *out) {
+    uint32_t shooting = group == XT4_FILM_STILL_GRP ||
+                        group == XT4_FILM_MOVIE_GRP;
+    uint32_t allowed = (mode == 1u ||
+                        (shooting && (mode == 2u || mode == 3u))) ? 1u : 0u;
+    if (out) *out = allowed;
+    return 1u;
+}
+
+/* Called at the stock BL 0x0228AC98 -> 0x02289808.  That function compares
+ * the request film byte at [r0+0x88] with its cached value and returns early
+ * when they match.  Extension-only changes keep the same PROVIA backing, so
+ * consume one pending marker and enter the original update at 0x02289820
+ * (after the equality check) for the next allowed (r1 != 0) update. */
+LM_TASK __attribute__((naked, used, noinline)) void gfx_film_change_notify_entry(void) {
+    __asm__ volatile(
+        "cmp r1, #0\n"
+        "beq 1f\n"
+        "ldr r2, =g_film_force_refresh\n"
+        "ldr r2, [r2]\n"
+        "cmp r2, #0\n"
+        "beq 1f\n"
+        "ldr r3, =g_film_force_refresh\n"
+        "mov r2, #0\n"
+        "str r2, [r3]\n"
+        "push {r0, r1, r2, lr}\n"
+        "sub sp, sp, #8\n"
+        "mov r2, #1\n"
+        "str r2, [sp]\n"
+        "mov r0, #0xC5\n"
+        "ldr r1, [sp, #12]\n"
+        "ldr r2, [sp, #8]\n"
+        "ldrb r3, [r2, #0x88]\n"
+        "movw r12, #0x5a58\n"
+        "movt r12, #0x89\n"
+        "blx r12\n"
+        "add sp, sp, #8\n"
+        "pop {r0, r1, r2, lr}\n"
+        "ldrb r2, [r0, #0x88]\n"
+        "ldr pc, [pc, #-4]\n"
+        ".word 0x02289820\n"
+        "1:\n"
+        "ldr pc, [pc, #-4]\n"
+        ".word 0x02289808\n"
+    );
+}
+
 LM_HOOK uint32_t gfx_lut_menu_gate_hook(uint32_t mode, uint32_t group, uint32_t item, uint32_t *out) {
     g_lut_menu_dbg[5]++;
     if (is_film_group(group)) {
         g_lut_menu_dbg[12]++;
-        if (is_film_extra(item)) {
-            if (out) *out = (mode == 1u) ? 1u : 0u;
-            return 1u;
-        }
+        if (is_film_extra(item))
+            return film_extra_gate(mode, group, item, out);
         return 0u;
     }
     if (group == XT4_IQ_GROUP && is_custom_row(item)) {
@@ -694,6 +766,7 @@ LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
                        group <= XT4_FILM_BKT_LAST;
         uint32_t passive = bkt || group == XT4_RAW_GROUP;
         volatile uint32_t *extp = film_extension_ptr(group);
+        uint32_t old_ext = *extp;
         if (is_film_extra(item)) {
             uint32_t ext = XT4_FILM_EXT_STOCK;
             if (item == XT4_FILM_CUSTOM_ITEM) ext = XT4_FILM_EXT_CUSTOM;
@@ -712,13 +785,25 @@ LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
                 g_film_mode_still = mode;
                 g_film_active_movie = 0u;
             }
-            if (!passive && ms->mode != mode) {
+            if (!passive && (old_ext != ext || ms->mode != mode)) {
                 ms->mode = mode;
+                ms->monitor_refresh = 1u;
+                g_film_force_refresh = 1u;
                 dcache_clean_inv_range((void *)ms, sizeof(*ms));
             }
-            return 1u;
+            /* Let the original commit continue with legal item 0 (PROVIA).
+             * BKT/RAW stay passive; still/movie later pass the stock gate
+             * (mode 2/3) and reach the setting propagation needed by live
+             * view.  The extension state above still routes the next render
+             * request to CUSTOM/RA/NN. */
+            return passive ? 1u : 2u;
         }
         *extp = XT4_FILM_EXT_STOCK;
+        if (!passive && old_ext != XT4_FILM_EXT_STOCK) {
+            g_film_force_refresh = 1u;
+            ms->monitor_refresh = 1u;
+            dcache_clean_inv_range((void *)ms, sizeof(*ms));
+        }
         uint32_t target_mode = movie ? g_film_mode_movie : g_film_mode_still;
         uint32_t idle_mode = target_mode == XT4_LUT_MODE_DISPLAY_ONLY ?
             XT4_LUT_MODE_DISPLAY_ONLY : XT4_LUT_MODE_OFF;
@@ -733,6 +818,7 @@ LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
         }
         if (!passive && ms->mode != idle_mode) {
             ms->mode = idle_mode;
+            ms->monitor_refresh = 1u;
             dcache_clean_inv_range((void *)ms, sizeof(*ms));
         }
         return 0u;
@@ -764,6 +850,8 @@ LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
         uint32_t movie = group == XT4_LUT_MODE_MOVIE_GRP ? 1u : 0u;
         volatile uint32_t *extp = movie ? &g_film_extension_movie :
                                           &g_film_extension;
+        uint32_t old_ext = *extp;
+        uint32_t old_mode = movie ? g_film_mode_movie : g_film_mode_still;
         uint32_t mode = item;
         if (item == 2u) {
             *extp = XT4_FILM_EXT_CUSTOM;
@@ -777,8 +865,10 @@ LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
             g_film_mode_still = mode;
             g_film_active_movie = 0u;
         }
-        if (ms->mode != mode) {
+        if (old_ext != *extp || old_mode != mode || ms->mode != mode) {
             ms->mode = mode;
+            ms->monitor_refresh = 1u;
+            g_film_force_refresh = 1u;
             dcache_clean_inv_range((void *)ms, sizeof(*ms));
         }
         g_lut_menu_dbg[8]++;
@@ -1113,7 +1203,7 @@ void gfx_film_virtual_branch_entry(void) {
  * independent commit function at 0x020375D4.  For the three synthetic items,
  * store the requested extension and commit legal PROVIA base parameters
  * (item 0) through the original function.  Original items replay unchanged. */
-LE __attribute__((naked, used, noinline))
+LM __attribute__((naked, used, noinline))
 void gfx_film_raw_commit_entry(void) {
     __asm__ volatile(
         "movw r12, #0x677\n"
@@ -1175,7 +1265,7 @@ uint32_t gfx_film_raw_engine_wrap(void) {
  * NN/RA use Fuji's standard 0x0A00/0x0B00 codes.  CUSTOM has no standard
  * profile, so it is tagged as the legal color PROVIA base (0x0000) instead
  * of leaving a donor/B&W code.  All stock simulations run the original. */
-LE __attribute__((naked, used, noinline))
+LM __attribute__((naked, used, noinline))
 void gfx_film_metadata_filmmode_entry(void) {
     __asm__ volatile(
         "ldr r2, =g_film_active_extension\n"

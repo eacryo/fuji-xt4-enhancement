@@ -288,3 +288,58 @@ BSS 目标区间零值检查：
   - MakerNote 两个编码函数仍读取最近全局 g_film_active_extension，缺少请求快照。
   - F-Log/HLG 真实录制/HDMI 输出、文件级 RAF C000+CC、C1-C7、BKT 逐帧、
     RAW 完整输出仍未完成。
+
+======================================================================
+九、v37：真机实时取景/专用图标修复
+======================================================================
+构建（2027-01-01）：
+  ffboot.bin sha256=e236431e36d6ef742bf124a0947db9466aec12c299df11540f9eaf72e129c254
+  ffinit.bin sha256=b144349b0eb0517ed74f6e1848d12ee518e33e75f07a80ad1761866f6e7731eb
+  ffboot-xm5.bin sha256=7bf4527a517dad0eced624447b47e65807ade6141559977e4170c2299e649de6
+  ffinit-xm5.bin sha256=4eb55245eefe26f304a9936ec54c52c8c8aeca84219a442f61d026c38861e6dc
+HOTSWAP.BIN sha256=b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd
+布局：
+  .text.lutmenu 0x0AAE / 0x0B80
+  .text.lutmenu_task 0x0994 / 0x0A60
+  .text.lutmenu_hooks 0x07A8 / 0x07D0
+  .text.film_extra 0x09EA / 0x0A00
+  .text 0x3FD3 / 0x3FF8
+  .bss 0x8F88 / 0x9000
+  entry_hooks=8, direct_bl_hooks=19, symbol_patches=30, skipped_hooks=[]
+实时取景/刷新修复：
+  - synthetic still/movie 提交继续提交原厂 item 0(PROVIA)，BKT/RAW 保持 passive。
+  - gate(mode=2/3) 对 still/movie 扩展项返回 1，原厂后续 rec_setparam 路径可达；
+    BKT/RAW 扩展项这些 mode 返回 0。
+  - 扩展身份变化置 g_film_force_refresh；固定 BL 钩子 0x0228AC98 正常尾跳
+    0x02289808，pending 且 r1!=0 时消费标记后跳入 0x02289820；r1=0 不消费。
+  - Unicorn 测试验证 pending 一次性消费、r2=[r0+0x88]、r1/r0 保留及 gate 返回值。
+专用图标：
+  - donor GVFF ID 上限 0xE8D -> 0xE96，14 个 MOVW 上限逐址校验并修改，构建后复读。
+  - 扩展目录追加 9 项 E8E..E96：
+      E8E CUSTOM 36x36(w4)  E8F RA 36x36(w4)   E90 NN 36x36(w4)
+      E91 CUSTOM Q 80x48     E92 RA Q 80x48      E93 NN Q 80x48
+      E94 RA outline(w6)     E95 NN outline(w6)  E96 CUSTOM outline(w6)
+  - RA/NN 主图标/轮廓/Q 图标从 donor 原始资源逐字节复制；CUSTOM 根据 donor NN
+    模板写入新建 LUT 胶卷框矢量（主 66 指令/80 点、轮廓 71/101、Q 56/70）。
+  - 新资源放 0x88C000..0x890000(8 项) + 0x88B800(1 项)，每项 0x800 预留；
+    构建前检查零填充。
+指令级/静态测试：
+  test_film_display_only_hooks.py、test_film_raw_hooks.py、test_film_bkt_hooks.py、
+  test_film_metadata_hooks.py、verify_xt4_hooks.py、verify_hotswap.py 全部 PASS。
+模拟器：
+  日志 /tmp/xt4-lut-menu-v37-all.log
+  证据目录 /tmp/xt4-lut-menu-v37-all/run-16186-1798773863302
+  最终九场景退出码 0：film_custom、film_ra、film_nn、movie_ra、display_only、
+  movie_display_only、mode_to_custom、stock_sepia、stock_mono。
+  film_custom 输出 mode=2、ext=1/0、views=[0,1]；
+  film_ra 输出 mode=0、ext=2/0、views=[]；
+  film_nn 输出 mode=0、ext=3/0、views=[]；
+  movie_ra、display_only、movie_display_only、mode_to_custom 均通过。
+  菜单内存确认新增行 w4/w6 与 E8E..E96 对应值正确。
+  注：模拟器截图对 synthetic 行的选中图标区未绘制（v33 占位图标当时亦如此），
+  所以图标最终视觉和实时取景颜色仍以真机复测为准。
+仍未闭环：
+  - 新图标数据位于 0x88C000..0x890000/0x88B800 的零填充区，真机 RAM 所有权
+    仍沿用实验空洞假设，需要真机复测确认稳定。
+  - BKT 的 150x42 w1 图标、RAW 名称/图标 ID 仍为原厂占位/未专属化。
+  - 其余 F-Log/HLG、C1-C7、BKT 逐帧、RAW 完整输出、MakerNote 请求快照未变。

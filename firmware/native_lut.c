@@ -75,6 +75,14 @@
 #define XT4_LUT_GET_COUNT   ((uint32_t (*)(void))0x0119E1ACu)
 #define XT4_LUT_GET_PTR     ((uint32_t (*)(void **, uint32_t))0x0119E168u)
 #define XT4_LUT_HELPER      ((int32_t (*)(const void *))0x0208A9A4u)
+#define XT4_ISP_CONTEXT     0x02D1ACA0u
+#define XT4_ISP_OUTPUT      0x02D1AFB4u
+#define XT4_MONITOR_ENABLED ((uint32_t (*)(const void *))0x02097FCCu)
+#define XT4_MONITOR_PARAMS  ((void (*)(const void *, void *))0x02097FDCu)
+#define XT4_MONITOR_LOOKUP  ((void (*)(const void *, void *))0x02097FECu)
+#define XT4_ISP_DISPATCH    ((void (*)(void *, uint32_t, uint32_t))0x020802D0u)
+#define XT4_SD_LOG_EMIT     0x00895A58u
+#define XT4_SD_LOG_FLUSH    0x00895B98u
 #define XT4_LUT_DRIVE_SLOTS ((volatile uint32_t *)0x018EAA2Cu) /* drive-'A' -> slot */
 #define XT4_LUT_DRIVERS     ((volatile uint32_t *)0x018EACD8u) /* slot -> driver vtable */
 
@@ -812,9 +820,7 @@ static void lut_task(uint32_t unused) {
         uint32_t mode = ms->mode;
         uint32_t folder = ms->folder;
         uint32_t count = ms->file_count;
-        if (magic != XT4_LUT_MENU_MAGIC ||
-            (mode != XT4_LUT_MODE_DISPLAY_ONLY &&
-             mode != XT4_LUT_MODE_STILLS_DISPLAY)) {
+        if (magic != XT4_LUT_MENU_MAGIC || mode > XT4_LUT_MODE_STILLS_DISPLAY) {
             __atomic_store_n(&g_lut_ready, 0u, __ATOMIC_RELEASE);
             __atomic_store_n(&g_lut_dbg[DBG_READY], 0u, __ATOMIC_RELAXED);
             __atomic_store_n(&g_lut_active_mode, 0u, __ATOMIC_RELEASE);
@@ -876,11 +882,14 @@ static void lut_task(uint32_t unused) {
             if (ms->magic == XT4_LUT_MENU_MAGIC &&
                 ms->generation == generation &&
                 ms->folder == folder && ms->file_count != 0u &&
-                (current_mode == XT4_LUT_MODE_DISPLAY_ONLY ||
-                 current_mode == XT4_LUT_MODE_STILLS_DISPLAY)) {
+                current_mode <= XT4_LUT_MODE_STILLS_DISPLAY) {
                 __atomic_store_n(&g_lut_active_mode, current_mode, __ATOMIC_RELEASE);
                 __atomic_store_n(&g_lut_dbg[DBG_READY], 1u, __ATOMIC_RELAXED);
                 __atomic_store_n(&g_lut_ready, 1u, __ATOMIC_RELEASE);
+                if (current_mode != XT4_LUT_MODE_OFF) {
+                    ms->monitor_refresh = 1u;
+                    dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+                }
             } else {
                 loaded = 0;  /* selection changed during the load: redo it */
             }
@@ -938,14 +947,64 @@ LX uint32_t gfx_lut_get_count(void) {
         __atomic_fetch_add(&g_lut_dbg[DBG_HITS_COUNT], 1u, __ATOMIC_RELAXED);
     /* Before the table is published the stock count (and therefore stock's
      * out-of-range id clamp) is kept unchanged. */
-    return __atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE) ? n + 1u : n;
+    volatile LutMenuShared *ms =
+        (volatile LutMenuShared *)(uintptr_t)XT4_LUT_MENU_SHARED_ADDR;
+    dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+    return (__atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE) &&
+            ms->mode != XT4_LUT_MODE_OFF) ? n + 1u : n;
+}
+
+/* The stock incremental ISP update at 0x0227B924 rebuilds class and LUT
+ * enable but does not regenerate the monitor LUT lookup/output.  This fixed
+ * BL wrapper runs in that path's ISP context.  When the controller or the
+ * LUT task has requested a film/mode refresh, regenerate the monitor LUT
+ * and force the original 0x400 ISP update bit before delegating. */
+LX void gfx_lut_monitor_refresh(void *out, uint32_t mask, uint32_t bank) {
+    volatile LutMenuShared *ms =
+        (volatile LutMenuShared *)(uintptr_t)XT4_LUT_MENU_SHARED_ADDR;
+    if (out == (void *)(uintptr_t)XT4_ISP_OUTPUT && bank == 0u) {
+        dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+        if (ms->monitor_refresh != 0u) {
+            uint32_t mode = ms->mode;
+            uint32_t ready = __atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE);
+            if (!((mode == XT4_LUT_MODE_DISPLAY_ONLY ||
+                   mode == XT4_LUT_MODE_STILLS_DISPLAY) && ready == 0u)) {
+                ms->monitor_refresh = 0u;
+                dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+                const void *ctx = (const void *)(uintptr_t)XT4_ISP_CONTEXT;
+                uint8_t *lut = (uint8_t *)out + 0x384;
+                uint32_t old_mask = mask;
+                uint32_t enabled = XT4_MONITOR_ENABLED(ctx);
+                uint32_t lut_ptr = 0u;
+                if (enabled != 0u) {
+                    XT4_MONITOR_PARAMS(ctx, lut);
+                    XT4_MONITOR_LOOKUP(ctx, lut);
+                    lut_ptr = *(volatile uint32_t *)(lut + 0x24);
+                    if (lut_ptr != 0u) {
+                        mask |= 0x400u;
+                        *(volatile uint32_t *)((uint8_t *)ctx + 0x78) |= 0x400u;
+                    }
+                }
+                void (*emit)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) =
+                    (void (*)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))
+                    (uintptr_t)XT4_SD_LOG_EMIT;
+                emit(0xD0u, old_mask, enabled, lut_ptr, mask);
+                ((void (*)(void))(uintptr_t)XT4_SD_LOG_FLUSH)();
+            }
+        }
+    }
+    XT4_ISP_DISPATCH(out, mask, bank);
 }
 
 LX uint32_t gfx_lut_get_ptr(void **out, uint32_t id) {
     uint32_t n = XT4_LUT_GET_COUNT();
     if (out && lut_ensure_started()) {
         __atomic_fetch_add(&g_lut_dbg[DBG_HITS_PTR], 1u, __ATOMIC_RELAXED);
-        if (__atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE) && id == n) {
+        volatile LutMenuShared *ms =
+            (volatile LutMenuShared *)(uintptr_t)XT4_LUT_MENU_SHARED_ADDR;
+        dcache_clean_inv_range((void *)ms, sizeof(LutMenuShared));
+        if (__atomic_load_n(&g_lut_ready, __ATOMIC_ACQUIRE) &&
+            ms->mode != XT4_LUT_MODE_OFF && id == n) {
             *out = (void *)g_lut_table;
             __atomic_fetch_add(&g_lut_dbg[DBG_HITS_CUSTOM], 1u, __ATOMIC_RELAXED);
             return 1u;

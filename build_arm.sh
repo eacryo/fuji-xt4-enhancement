@@ -204,6 +204,10 @@ if [ "${GFX_AI_AF_TRACKER:-0}" = 1 ]; then
   fi
   LOG_DEFINES="$LOG_DEFINES -DGFX_AI_AF_TRACKER=1"
 fi
+if [ "${GFX_AI_AF_MENU:-0}" = 1 ] && [ "$AI_READONLY" != 1 ]; then
+  echo "GFX_AI_AF_MENU=1 requires GFX_AI_READONLY=1" >&2
+  exit 1
+fi
 
 # Experimental read-only AI AF layer.  This is strictly opt-in via
 # GFX_AI_READONLY=1; only the logging AF image includes it, while the normal
@@ -260,6 +264,29 @@ if [ "$AI_READONLY" = 1 ]; then
   done
   AI_FIXED_DEFINES="-DGFX_AI_AF_FIXED_CALLS=1 -DGFX_AI_AF_FIXED_FRAME=$AI_FIXED_FRAME -DGFX_AI_AF_FIXED_INIT=$AI_FIXED_INIT -DGFX_AI_AF_FIXED_INJECT=$AI_FIXED_INJECT"
 fi
+LUT_MENU_AI_DEFINES=""
+if [ "${GFX_AI_AF_MENU:-0}" = 1 ]; then
+  AI_MENU_GET=$(llvm-readelf -s "$OUT/af3-log.elf" | \
+    awk '$8=="gfx_ai_af_get_mode" && $4=="FUNC"{print "0x"$2; exit}')
+  AI_MENU_SET=$(llvm-readelf -s "$OUT/af3-log.elf" | \
+    awk '$8=="gfx_ai_af_set_mode" && $4=="FUNC"{print "0x"$2; exit}')
+  AI_MENU_INSTALL=$(llvm-readelf -s "$OUT/af3-log.elf" | \
+    awk '$8=="gfx_ai_af_menu_install" && $4=="FUNC"{print "0x"$2; exit}')
+  AI_MENU_GET_HOOK=$(llvm-readelf -s "$OUT/af3-log.elf" | \
+    awk '$8=="gfx_ai_af_menu_get_hook" && $4=="FUNC"{print "0x"$2; exit}')
+  for sym in AI_MENU_GET AI_MENU_SET AI_MENU_INSTALL AI_MENU_GET_HOOK; do
+    eval val=\$$sym
+    if [ -z "$val" ]; then
+      echo "fixed AI menu symbol lookup failed: $sym" >&2
+      exit 1
+    fi
+    if [ $((val & 1)) -ne 1 ]; then
+      echo "AI menu function address lacks Thumb interworking bit: $sym=$val" >&2
+      exit 1
+    fi
+  done
+  LUT_MENU_AI_DEFINES="-DGFX_AI_AF_MENU=1 -DGFX_AI_AF_FIXED_GET_MODE=$AI_MENU_GET -DGFX_AI_AF_FIXED_SET_MODE=$AI_MENU_SET -DGFX_AI_AF_FIXED_MENU_INSTALL=$AI_MENU_INSTALL -DGFX_AI_AF_FIXED_MENU_GET_HOOK=$AI_MENU_GET_HOOK"
+fi
 if [ "${GFX_AI_AF_INJECT_EYE:-0}" = 1 ]; then
   # llvm-nm prints Thumb function addresses without the low interworking bit.
   # Keep the ELF symbol value verbatim: the ARM eye module calls this function
@@ -312,7 +339,9 @@ if [ "$HOTSWAP" = 1 ]; then
     -DGFX_HOTSWAP_LOG_PATH_ADDR="$LOGGER_PATH" \
     -DGFX_HOTSWAP_LOG_INDEX_ADDR="$LOGGER_INDEX" \
     -Os -c "$ROOT/firmware/native_hotswap.c" -o "$OUT/native_hotswap.o"
-  "$CLANG" $COMMON $DEFINES -Os -c "$ROOT/firmware/native_lut_menu.c" \
+  # shellcheck disable=SC2086
+  "$CLANG" $COMMON $DEFINES $LUT_MENU_AI_DEFINES -Os -c \
+    "$ROOT/firmware/native_lut_menu.c" \
     -o "$OUT/native_lut_menu.o"
   "$CLANG" $LINK_COMMON -Wl,-T,"$ROOT/configs/xt4-2.12-hotswap.ld" \
     -Wl,-e,gfx_hotswap_init "$OUT/native_hotswap.o" "$OUT/native_lut_menu.o" \

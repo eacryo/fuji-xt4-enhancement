@@ -70,6 +70,9 @@ LUT FOLDER      LT1 .. LT64
 LUT FILE        selected .CUB
 ```
 
+> 启用 AI 菜单的构建（`GFX_AI_AF_MENU=1`）会在这三行之后再追加
+> `AI AF MODE`（`HUMAN` / `CAT & DOG` / `OFF`）；非 AI 构建仍严格保持三行。
+
 `DISPLAY ONLY` 只影响监看 view1；捕获 view0、静帧 JPEG、F-Log/HLG 录制和 RAW/BKT
 捕获请求不会因子项选择而启用自定义 LUT。进入 `STILLS + DISPLAY` 才会把当前
 静态/视频侧的胶片身份设为 CUSTOM，并让 view0/view1 都使用所选 LUT。

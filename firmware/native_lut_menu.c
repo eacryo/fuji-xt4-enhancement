@@ -12,12 +12,34 @@
 #include <stddef.h>
 #include "card_lock.h"
 #include "lut_menu_shared.h"
+#ifdef GFX_AI_AF_MENU
+#include "ai_af/ai_af_menu.h"
+#ifndef GFX_AI_AF_FIXED_GET_MODE
+#error "GFX_AI_AF_MENU requires GFX_AI_AF_FIXED_GET_MODE"
+#endif
+#ifndef GFX_AI_AF_FIXED_SET_MODE
+#error "GFX_AI_AF_MENU requires GFX_AI_AF_FIXED_SET_MODE"
+#endif
+#ifndef GFX_AI_AF_FIXED_MENU_INSTALL
+#error "GFX_AI_AF_MENU requires GFX_AI_AF_FIXED_MENU_INSTALL"
+#endif
+#ifndef GFX_AI_AF_FIXED_MENU_GET_HOOK
+#error "GFX_AI_AF_MENU requires GFX_AI_AF_FIXED_MENU_GET_HOOK"
+#endif
+#endif
 
 #define LM __attribute__((section(".text.lutmenu")))
 #define LM_TASK __attribute__((section(".text.lutmenu_task")))
 #define LM_HOOK __attribute__((section(".text.lutmenu_hooks")))
 #define LE __attribute__((section(".text.film_extra")))
 #define LE_RODATA __attribute__((section(".rodata.film_extra")))
+#ifdef GFX_AI_AF_MENU
+/* The extra AI get/commit branch uses the last few bytes of the hooks gap;
+ * move this unrelated RAW helper into the film-extra gap for headroom. */
+#define LM_RAW_HELPER LE
+#else
+#define LM_RAW_HELPER LM_HOOK
+#endif
 
 #define XT4_IQ_TABLE          0x01516FA0u
 #define XT4_IQ_ENTRIES        0x01516A60u
@@ -29,7 +51,11 @@
 #define XT4_IQ_MOVIE_REAL_ROWS 11u
 #define XT4_IQ_GROUP          9u
 #define XT4_IQ_HEADER_MSG     0x356u
+#ifdef GFX_AI_AF_MENU
+#define XT4_IQ_INSERT_ROWS    4u
+#else
 #define XT4_IQ_INSERT_ROWS    3u
+#endif
 
 #define XT4_LUT_ROW_BASE      0x1E0u
 #define XT4_LUT_ROW_MODE      XT4_LUT_ROW_BASE
@@ -120,7 +146,13 @@ static MenuEntry g_file_entries[65];
 static MenuProps g_file_props[65];
 static MenuEntry g_lut_mode_entries[4];
 static MenuProps g_lut_mode_props[4];
+#ifdef GFX_AI_AF_MENU
+/* "LT1".."LT64" need at most five bytes including NUL.  The AI build frees
+ * 64 bytes here so the extra IQ row fits inside the existing 0x9000 cap. */
+static char g_folder_labels[XT4_LUT_MAX_FOLDERS][5];
+#else
 static char g_folder_labels[XT4_LUT_MAX_FOLDERS][6];
+#endif
 static char g_file_labels[XT4_LUT_MAX_FILES][XT4_LUT_NAME_BYTES];
 static uint8_t g_find_entry[192] __attribute__((aligned(64)));
 static volatile uint32_t g_find_done, g_find_status;
@@ -239,7 +271,7 @@ static LM void set_flat_option_props(MenuProps *p, uint32_t style,
 /* RAW conversion uses a name-id/icon-id property layout, not direct string
  * pointers.  Use valid stock RAW resource ids as safe placeholders until the
  * RAW name table has dedicated extension entries. */
-static LM_HOOK __attribute__((noinline)) void set_raw_option_props(
+static LM_RAW_HELPER __attribute__((noinline)) void set_raw_option_props(
     MenuProps *p, uint32_t label_id, uint32_t icon_id) {
     /* The generic extension row already has w[0]=0 and all other words
      * zeroed; only replace the label pointer pair with RAW resource ids. */
@@ -535,6 +567,11 @@ LM void gfx_lut_menu_init(void) {
     init_film_tables();
     init_iq_and_mode_rows();
     init_movie_iq_rows();
+#ifdef GFX_AI_AF_MENU
+    ((void (*)(void *, void *, void *, void *))(uintptr_t)
+     GFX_AI_AF_FIXED_MENU_INSTALL)(g_iq_entries, g_iq_props,
+                                  g_iq_movie_entries, g_iq_movie_props);
+#endif
 
     volatile LutMenuShared *ms = menu_state();
     g_film_extension = XT4_FILM_EXT_STOCK;
@@ -585,7 +622,11 @@ LM void gfx_lut_menu_init(void) {
 }
 
 static LM uint32_t is_custom_row(uint32_t item) {
+#ifdef GFX_AI_AF_MENU
+    return item >= XT4_LUT_ROW_BASE && item <= XT4_AI_ROW_MODE;
+#else
     return item >= XT4_LUT_ROW_BASE && item <= XT4_LUT_ROW_BASE + 2u;
+#endif
 }
 
 static LM uint32_t is_film_extra(uint32_t item) {
@@ -615,6 +656,12 @@ static LM uint32_t is_custom_group(uint32_t group, uint32_t *count) {
         *count = 3u;
         return 1u;
     }
+#ifdef GFX_AI_AF_MENU
+    if (group == XT4_AI_MODE_GRP || group == XT4_AI_MODE_MOVIE_GRP) {
+        *count = 3u;
+        return 1u;
+    }
+#endif
     return 0u;
 }
 
@@ -660,6 +707,13 @@ LM_HOOK uint32_t gfx_lut_menu_get_hook(uint32_t group, uint32_t *out) {
         }
         return 0u;
     }
+#ifdef GFX_AI_AF_MENU
+    {
+        uint32_t handled = ((uint32_t (*)(uint32_t, uint32_t *))(uintptr_t)
+                            GFX_AI_AF_FIXED_MENU_GET_HOOK)(group, out);
+        if (handled) return handled;
+    }
+#endif
     if (group == XT4_LUT_MODE_GRP || group == XT4_LUT_MODE_MOVIE_GRP) {
         sync_shared();
         if (out) *out = group == XT4_LUT_MODE_MOVIE_GRP ?
@@ -823,6 +877,15 @@ LE uint32_t gfx_lut_menu_commit_hook(uint32_t group, uint32_t item) {
         }
         return 0u;
     }
+#ifdef GFX_AI_AF_MENU
+    if ((group == XT4_AI_MODE_GRP || group == XT4_AI_MODE_MOVIE_GRP) &&
+        item < 3u) {
+        (void)((uint32_t (*)(uint32_t))(uintptr_t)
+               GFX_AI_AF_FIXED_SET_MODE)(item);
+        g_lut_menu_dbg[8]++;
+        return 1u;
+    }
+#endif
     if (group == XT4_FILM_STILL_SUB_A || group == XT4_FILM_STILL_SUB_B) {
         uint32_t idle_mode = g_film_mode_still == XT4_LUT_MODE_DISPLAY_ONLY ?
             XT4_LUT_MODE_DISPLAY_ONLY : XT4_LUT_MODE_OFF;

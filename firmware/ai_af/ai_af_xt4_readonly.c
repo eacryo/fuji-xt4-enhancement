@@ -7,6 +7,7 @@
  * It does not modify the request, face pool, descriptors or lens state.
  */
 #include "ai_models.h"
+#include "ai_af_menu.h"
 
 #ifndef GFX_AF3_LOG_EMIT
 #error "read-only AI AF adapter requires the logging AF build"
@@ -42,10 +43,15 @@ static i16 g_ai_logged_anchor_x, g_ai_logged_anchor_y;
 static u8 g_ai_mode_seen;
 extern volatile u8 g_ai_af_mode;
 
-u32 gfx_ai_af_toggle_mode(void) {
+u32 gfx_ai_af_get_mode(void) {
+    return g_ai_af_mode;
+}
+
+u32 gfx_ai_af_set_mode(u32 next) {
+    if (next > 2u) return g_ai_af_mode;
     u8 old = g_ai_af_mode;
-    u8 next = (u8)(old == 0u ? 1u : old == 1u ? 2u : 0u);
-    g_ai_af_mode = next;
+    if (old == (u8)next) return g_ai_af_mode;
+    g_ai_af_mode = (u8)next;
     g_ai_mode_seen = old; /* force the next prepare to invalidate samples */
 #ifdef GFX_AI_AF_INJECT_POOL
     g_ai_valid = 0u;
@@ -54,7 +60,96 @@ u32 gfx_ai_af_toggle_mode(void) {
     g_ai_eye_valid = 0u;
 #endif
     AI_LOG_EMIT(0xF3u, next, old, 0u, 0u);
-    return next;
+    return g_ai_af_mode;
+}
+
+u32 gfx_ai_af_toggle_mode(void) {
+    u8 old = g_ai_af_mode;
+    u8 next = (u8)(old == 0u ? 1u : old == 1u ? 2u : 0u);
+    return gfx_ai_af_set_mode(next);
+}
+
+u32 gfx_ai_af_menu_get_hook(u32 group, u32 *out) {
+    if ((u32)(group - XT4_AI_MODE_GRP) > 1u) return 0u;
+    if (out) *out = g_ai_af_mode;
+    return 1u;
+}
+
+static const char k_ai_menu_row[] = "AI AF MODE";
+static const char k_ai_menu_human[] = "HUMAN";
+static const char k_ai_menu_cat[] = "CAT & DOG";
+static const char k_ai_menu_off[] = "OFF";
+
+static void ai_menu_zero(void *dst, u32 len) {
+    volatile u8 *p = (volatile u8 *)dst;
+    while (len-- != 0u) *p++ = 0u;
+}
+
+static void ai_menu_build_table(AiMenuTable *t, u16 root, u32 parent, u16 group,
+                                u32 tid, AiMenuEntry *e, AiMenuProps *p) {
+    const char *labels[3] = { k_ai_menu_human, k_ai_menu_cat, k_ai_menu_off };
+    ai_menu_zero(t, sizeof(*t));
+    t->root_tbl_id = root;
+    t->menu_type = 0u;
+    t->disp_grp = group;
+    t->items_per_page = 8u;
+    t->flags = 0u;
+    t->parent = parent;
+    t->entries = (u32)(uintptr_t)e;
+    t->props48 = (u32)(uintptr_t)p;
+    t->tbl_id = tid;
+    for (u32 i = 0u; i < 3u; ++i) {
+        e[i].item_val = i;
+        e[i].sub_tbl = 0u;
+        ai_menu_zero(&p[i], sizeof(p[i]));
+        p[i].w[1] = (u32)(uintptr_t)labels[i];
+        p[i].w[2] = (u32)(uintptr_t)labels[i];
+    }
+    e[3].item_val = 0x7FFFFFFEu;
+    e[3].sub_tbl = 0u;
+    for (u32 w = 0u; w < 12u; ++w) p[3].w[w] = 0xFFFFFFFFu;
+}
+
+static void ai_menu_insert_row(AiMenuEntry *e, AiMenuProps *p, u32 count,
+                               u32 sub_tbl) {
+    for (u32 i = count - 1u; i > XT4_AI_ROW_INDEX; --i) {
+        e[i].item_val = e[i - 1u].item_val;
+        e[i].sub_tbl = e[i - 1u].sub_tbl;
+        for (u32 w = 0u; w < 12u; ++w) p[i].w[w] = p[i - 1u].w[w];
+    }
+    e[XT4_AI_ROW_INDEX].item_val = XT4_AI_ROW_MODE;
+    e[XT4_AI_ROW_INDEX].sub_tbl = sub_tbl;
+    ai_menu_zero(&p[XT4_AI_ROW_INDEX], sizeof(p[XT4_AI_ROW_INDEX]));
+    p[XT4_AI_ROW_INDEX].w[0] = 0x356u;
+    p[XT4_AI_ROW_INDEX].w[1] = (u32)(uintptr_t)k_ai_menu_row;
+}
+
+static void ai_menu_dcache_clean(void *addr, u32 len) {
+    uintptr_t line = (uintptr_t)addr & ~(uintptr_t)63u;
+    uintptr_t last = (uintptr_t)addr + (uintptr_t)(len - 1u);
+    __asm__ volatile("dsb sy" ::: "memory");
+    for (; line <= last; line += 64u)
+        __asm__ volatile("mcr p15, 0, %0, c7, c10, 1" :: "r"((u32)line) : "memory");
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+void gfx_ai_af_menu_install(void *still_entries, void *still_props,
+                            void *movie_entries, void *movie_props) {
+    AiMenuBlock *blk = (AiMenuBlock *)(uintptr_t)XT4_AI_MENU_BLOCK_ADDR;
+    ai_menu_zero(blk, sizeof(*blk));
+    ai_menu_build_table(&blk->table[0], 0x58u, 0x01516FA0u,
+                        XT4_AI_MODE_GRP, XT4_AI_MODE_TID,
+                        blk->entries, blk->props);
+    ai_menu_build_table(&blk->table[1], 0x5Fu, 0x014F3C70u,
+                        XT4_AI_MODE_MOVIE_GRP, XT4_AI_MODE_MOVIE_TID,
+                        blk->entries, blk->props);
+    ai_menu_insert_row((AiMenuEntry *)still_entries, (AiMenuProps *)still_props,
+                       XT4_AI_STILL_ENTRY_COUNT,
+                       (u32)(uintptr_t)&blk->table[0]);
+    ai_menu_insert_row((AiMenuEntry *)movie_entries, (AiMenuProps *)movie_props,
+                       XT4_AI_MOVIE_ENTRY_COUNT,
+                       (u32)(uintptr_t)&blk->table[1]);
+    ai_menu_dcache_clean(blk, sizeof(*blk));
 }
 
 #ifdef GFX_AI_AF_TRACKER

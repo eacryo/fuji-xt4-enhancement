@@ -1,0 +1,82 @@
+X-T4 AI AF MODE menu (tr9, 2027-01-01)
+=====================================
+
+Feature
+-------
+When built with GFX_AI_AF_MENU=1 (and GFX_AI_READONLY=1), the still and movie
+IMAGE QUALITY menus gain one row after LUT FILE:
+
+  AI AF MODE    HUMAN / CAT & DOG / OFF
+
+  HUMAN      = g_ai_af_mode 0 (human face/eye AI; cold-boot default)
+  CAT & DOG  = g_ai_af_mode 1 (pet model)
+  OFF        = g_ai_af_mode 2 (AI disabled, stock AF remains active)
+
+The existing Fn "AWB LOCK ONLY" shortcut still cycles the same three states.
+Menu commit and Fn toggle both go through gfx_ai_af_set_mode(); selecting the
+same value is a no-op and does not write another F3 event.  The state is
+volatile and resets to HUMAN on every cold boot.
+
+Menu layout
+-----------
+  parent row item      0x1E6 (IQ group 9)
+  still child group    0x7DE, tbl_id 0x4E5, root 0x58, parent 0x01516FA0
+  movie child group    0x7DF, tbl_id 0x4E6, root 0x5F, parent 0x014F3C70
+  child block          0x045DF000..0x045DF120 (288 bytes, reserved AI BSS tail)
+
+The child block is initialized by the fixed AI function
+gfx_ai_af_menu_install(), called from gfx_lut_menu_init(), and is outside
+__ai_bss_start..__ai_bss_end so the runtime AI BSS clear never wipes it.
+configs/xt4-2.12-full.ld now asserts AI BSS <= 0x045DF000.
+
+Controller capacity after the AI menu build:
+  .text.lutmenu        0x0B6E / 0x0B80
+  .text.lutmenu_task   0x0988 / 0x0A60
+  .text.lutmenu_hooks  0x07C8 / 0x07D0
+  .text.film_extra     0x09EE / 0x0A00
+  .text                0x3FDB / 0x3FF8
+  .bss                 0x8FC8 / 0x9000
+  AI .ai_bss           0x04530000..0x0455A4B8
+  AI menu block        0x045DF000..0x045DF120
+
+Final tr9 image (TRACE_DIV=8 and the AI menu enabled)
+-----------------------------------------------------
+  ffboot.bin  sha256 59bec48f9438d96e54c5ec82b6386fbee87dee8c551189c7b569a07440a487a5
+  ffinit.bin  sha256 aaa654471bff6c10052a1e69ee1751912241ec12264c4e2144ef0c0d6ff20d3f
+  HOTSWAP.BIN sha256 54e343e247f6a8fbae5cb44b13bf2d1db86f741fafbd36f8f6aaafcd649bd980
+
+  upgrade  tr8 -> tr9: 127,628 bytes, 31 pages (ffboot 30, ffinit 1)
+           /tmp/xt4-tr8-to-tr9.delta
+  rollback tr9 -> v47: 242,876 bytes, 59 pages (ffboot 58, ffinit 1)
+           /tmp/xt4-tr9-to-v47.delta
+
+  The tr8 -> tr9 delta was delivered to the camera SD card with status=0
+  (30 records).  Cold boot with Fn1 + rear dial and real-camera visual
+  confirmation are still required.
+
+Validation
+----------
+Passed:
+  - tools/test_ai_af_menu_hooks.py
+      child labels = HUMAN / CAT & DOG / OFF
+      still and movie IQ row = 0x1E6 at index 7, after LUT rows
+      pred/gate, get/commit, F3 events and duplicate-selection no-op
+  - tools/test_ai_af_menu_emulator.py (FujiMod X-T4 2.12 application start)
+      real menu navigation IMAGE QUALITY -> AI AF MODE -> OFF
+      final state g_ai_af_mode = 2, menu_dbg commit counters incremented
+      child tables installed at 0x045DF000 with groups 0x7DE/0x7DF
+  - tools/test_ai_af_tracker_adapter.py (TRACE_DIV=1 test build)
+  - tools/verify_hotswap.py
+  - tools/verify_xt4_hooks.py
+  - default FULL+HOTSWAP non-AI build remains byte-identical to v47:
+      649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830
+
+The emulator run produced screenshots of the new parent row and the
+HUMAN / CAT & DOG / OFF submenu; those are test artifacts under
+/tmp/xt4-ai-menu-emu-tr9-final/ and are not required at runtime.
+
+Remaining
+---------
+  - physical camera cold boot and visual confirmation of the new menu row;
+  - menu selection is not persisted across power cycles;
+  - no viewfinder OSD banner was added (the menu row itself shows the value).

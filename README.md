@@ -106,6 +106,7 @@ artifacts/xt4-2.12-hotswap-experimental/
 3. 保持电池供电。标准 `ffinit` 冷启动约 65 秒；当前 fast `ffinit` 的启动时间尚未精确测量。黑屏/绿灯期间不要拔卡、不要关机。
 4. 成功后进入修改版界面。可按以下方式辨认：
    - `IMAGE QUALITY` 菜单在 `FILM SIMULATION` 后有新增的 `CUSTOM 3D LUT` / `LUT FOLDER` / `LUT FILE` 三行；
+   - 启用 AI AF 的镜像还会在 `LUT FILE` 后显示 `AI AF MODE`，默认 `HUMAN`；
    - 当前 v17 的 base 保留 `REALA ACE` / `NOSTALGIC Neg.`（替换原黑白 / SEPIA 槽位）；
    - 关机取卡后根目录有 `AF000001.LOG`、`AF000002.LOG` 等 AF 日志。
 5. 如果 3 分钟后仍黑屏或绿灯异常：关闭电源，拔电池，拔 SD 卡，不插卡正常开机即可回到原厂；检查卡文件系统后再重试。
@@ -114,7 +115,7 @@ artifacts/xt4-2.12-hotswap-experimental/
 
 ### 4. 使用
 
-- **AF/眼增强**：启动修改版后自动生效；不需要额外菜单操作。`AF`/`M` 对焦模式、拍摄和回放仍使用原厂界面。
+- **AF/眼增强 / AI AF MODE**：启动修改版后默认使用 `HUMAN` 自动生效。`IMAGE QUALITY → AI AF MODE` 可选 `HUMAN`（人类 AI）/ `CAT & DOG`（猫狗 AI）/ `OFF`（关闭 AI，回退原厂 AF）。也可以把一个 Fn 键设为原厂 **「仅白平衡锁定 / AWB LOCK ONLY」**，短按循环同一组三态。菜单和 Fn 共用同一状态；冷启动恢复默认 `HUMAN`，目前不持久化。`AF`/`M` 对焦模式、拍摄和回放仍使用原厂界面。
 - **机内 LUT**：`IMAGE QUALITY → CUSTOM 3D LUT`：
   - `OFF`：保持原厂 Look（默认，不覆盖胶片模拟）；
   - `DISPLAY ONLY`：只改变取景/显示，静帧照片仍用原厂；

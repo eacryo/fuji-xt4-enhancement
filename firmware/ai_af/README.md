@@ -14,8 +14,9 @@
 已移除的 GFX100S 固定地址：
 
 - 猫狗模式标志原为 `*(u8*)0x0491FF00`，现改为模块内
-  `g_ai_af_mode`：0=人类、1=猫狗、2=关闭。X-T4 的 Fn「仅白平衡锁定」
-  handler 通过固定 ARM bridge 运行期循环这三个状态，并按 `KEY_DOWN` 锁存。
+  `g_ai_af_mode`：0=人类、1=猫狗、2=关闭。X-T4 的 `IMAGE QUALITY → AI AF MODE`
+  菜单可直接选择三态；Fn「仅白平衡锁定」handler 仍可通过固定 ARM bridge
+  运行期循环这三个状态，并按 `KEY_DOWN` 锁存。菜单与 Fn 共用同一状态。
 - 追踪器中的 `dmb ish` 仅在 ARM 编译启用；主机参考实现编译为空操作。
 - 主机编译时取消 `.ws_c1/.ws_c3` 的 ARM section 属性。
 
@@ -23,6 +24,8 @@
 
 - `.ai_text` 放在镜像未使用区 `0x00860000`，包含代码和人类+猫狗权重；
 - `.ai_bss/.ws_c1/.ws_c3` 放在 `0x04530000..0x0455a4b8`，初始化时清零；
+  AI 菜单三选项子表固定在 `0x045df000..0x045df120`，初始化时由
+  `gfx_lut_menu_init()` 调用 `gfx_ai_af_menu_install()` 填写，不随 `.ai_bss` 清零。
 - `gfx_af3_native_prepare(request)` 在 `request+136` 读取输入地址后调用只读
   adapter，不修改任何请求、脸池、眼描述符或镜头状态；
 - `GFX_AI_AF_PERIOD` 控制推理周期（默认 32；当前真机实验用 1），
@@ -35,8 +38,14 @@ AI 入口，A/B 热切换后 AI 仍保持工作。该实验镜像已经在真机
 受控测试，读取真实 X-T4 YYUV 帧并产生 E0/E1 日志（2027-01-01）：约
 114 秒内 79 次推理，检测到 0–3 张脸，78 次眼部结果全部在帧内。真实相机
 上的正式内存所有权、完整耗时和不同模式影响仍待验证。`ai_hooks_v4.c`、
-LiveCrop、SoftSleep 等 GFX100S 专用胶水仍未导入；Fn 模式循环和 V4.6.3
-稳定性修复已移植，可见 OSD 状态提示仍未接入。
+LiveCrop、SoftSleep 等 GFX100S 专用胶水仍未导入；Fn 模式循环、AI AF MODE
+菜单和 V4.6.3 稳定性修复已移植，可见 OSD 状态提示仍未接入。
+
+AI 菜单必须在构建时显式加 `GFX_AI_AF_MENU=1`（同时要求
+`GFX_AI_READONLY=1`）。菜单控制器只通过构建期从 `af3-log.elf` 解析出的固定
+Thumb 地址调用 `gfx_ai_af_get_mode` / `gfx_ai_af_set_mode` /
+`gfx_ai_af_menu_install` / `gfx_ai_af_menu_get_hook`；非 AI 构建不引用这些
+地址，仍与 v47 固件字节级一致。
 
 另有 `ai_af_xt4_map.h` 纯转换函数，将首个 AI 检测和双眼结果转换为
 X-T4 的 640×480 像素框和四像素眼位（置信度/边界为暂定门限）。该函数

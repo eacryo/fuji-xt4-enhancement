@@ -147,13 +147,13 @@ def main() -> int:
     # 0x044D0000 and continue at the original ffinit_load address.
     timing_uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     timing_uc.mem_map(FFINIT_BASE, 0x10000, UC_PROT_ALL)
-    timing_uc.mem_map(0x045F0000, 0x1000, UC_PROT_ALL)
+    timing_uc.mem_map(0x0455B000, 0x1000, UC_PROT_ALL)
     timing_uc.mem_map(0x70000000, 0x20000, UC_PROT_ALL)
     timing_uc.mem_write(FFINIT_BASE, ffinit)
     timing_uc.reg_write(UC_ARM_REG_SP, STACK)
     timing_uc.reg_write(UC_ARM_REG_R0, 0x11111111)
     timing_uc.emu_start(STAGE_RUNTIME, FFINIT_BASE + 0x4198, count=10000)
-    timing = timing_uc.mem_read(0x045F0000, 36)
+    timing = timing_uc.mem_read(0x0455B000, 36)
     if struct.unpack_from("<I", timing, 0)[0] != 0x42544D31:
         raise SystemExit("timing entry did not publish its record")
     if timing_uc.reg_read(UC_ARM_REG_R0) != 0x11111111:

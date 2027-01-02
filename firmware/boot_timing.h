@@ -7,7 +7,7 @@
 #define XT4_BOOT_TIMING_H
 #include <stdint.h>
 
-#define XT4_BOOT_TIMING_ADDR 0x045F0000u
+#define XT4_BOOT_TIMING_ADDR 0x0455B000u
 #define XT4_BOOT_TIMING_MAGIC 0x42544D31u /* '1MTB' little-endian */
 
 /* u32 layout at XT4_BOOT_TIMING_ADDR:

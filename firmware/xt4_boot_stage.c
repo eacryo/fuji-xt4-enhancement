@@ -183,7 +183,7 @@ void xt4_boot_timing_entry(void) {
     __asm__ volatile(
         "push {r0-r3, r12, lr}\n"
         "mrc p15, 0, r0, c14, c0, 0\n"
-        "ldr r1, =0x045f0000\n"
+        "ldr r1, =0x0455b000\n"
         "str r0, [r1, #4]\n"
         "mov r2, #0\n"
         "mov r3, #0\n"

@@ -1,0 +1,31 @@
+q26 boot-timing handoff fix after q25 FC result
+===============================================
+
+q25 real-camera observation: booted in about 16 seconds (improved from q24
+24 s), and AF session log AF000033-20270102-203039.LOG (session 0x21) was
+retrieved.  It contains no event 0xFC.  The timing record at 0x045F0000 was
+overwritten between ffinit and the AI first frame.
+
+q26 changes:
+- Move XT4_BOOT_TIMING_ADDR to 0x0455B000, just above the AI BSS end
+  (0x0455A4C2) inside the reserved AI region, not in the general DRAM hole.
+- Keep FC event fields unchanged: a=CNTFRQ, b=read+CRC ticks,
+  c=decode+zero+clear ticks, d=post-load-to-first-frame ticks.
+- Add fallback event 0xFD if record magic is missing but nonzero data exists:
+  a=timing address, b=observed first word, c=second word, d=third word.
+- Stage timing entry/decompressor compile with -mno-unaligned-access and
+  explicit aligned word operations; logger fixed symbols remain at
+  0x00895010/0x00895A58.
+
+q26 build:
+  raw ffboot.bin sha256 3663f3fd9b58178438bd4f7183fcf7a86276109ab6e88410ddcf346c2219937c
+  compact ffboot.bin 16,143,148 B sha256
+    d0e588b916649c3fda4478a60ba4d87de7e578a3232333b6a027faac2f6d2a46
+  ffinit.bin 43,112 B sha256
+    739e7aa5da93c93b857d6bcdcb2a6de0577aeb73908685da40fc765045871269
+  HOTSWAP.BIN 44,219 B sha256
+    e2ce87f05d8e38de833194d5952715d04b3b784efe78496cfbe8e78decee1566
+  stage 1,888 B; timing entry handoff, full LZ4 image reconstruction and
+  corrupt-header fail-closed tests PASS.
+
+q26 still needs to be written to the mounted SD card and cold-boot tested.

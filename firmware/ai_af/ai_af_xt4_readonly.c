@@ -71,7 +71,11 @@ static void ai_log_boot_timing_once(void) {
     if (g_ai_boot_timing_logged) return;
     g_ai_boot_timing_logged = 1u;
     volatile u32 *bt = (volatile u32 *)(uintptr_t)XT4_BOOT_TIMING_ADDR;
-    if (bt[0] != XT4_BOOT_TIMING_MAGIC) return;
+    if (bt[0] != XT4_BOOT_TIMING_MAGIC) {
+        if (bt[0] || bt[1])
+            AI_LOG_EMIT(0xFDu, XT4_BOOT_TIMING_ADDR, bt[0], bt[1], bt[2]);
+        return;
+    }
     u32 freq = bt[1];
     u64 start = ((u64)bt[3] << 32) | bt[2];
     u64 stage = ((u64)bt[5] << 32) | bt[4];

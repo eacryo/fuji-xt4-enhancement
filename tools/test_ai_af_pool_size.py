@@ -83,7 +83,9 @@ def main() -> int:
     # Old smaller class (k=2): replace so the face box grows to 64 px.
     stale = bytearray(64)
     stale[0] = 1
-    struct.pack_into("<I", stale, 4, 2)
+    # Only the low byte at offset 4 is the stock scale; leave non-zero upper
+    # bytes to prove the comparison ignores stock bookkeeping.
+    struct.pack_into("<I", stale, 4, 0x12345602)
     stale[8:] = bytes(range(8, 64))
     set_ai_valid(1)
     uc.mem_write(pool, bytes(stale))

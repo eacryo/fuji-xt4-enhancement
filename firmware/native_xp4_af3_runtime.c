@@ -451,11 +451,19 @@ void gfx_af3_native_eye_result(af3_u8 *pool,const af3_u32 *work) {
         return;
     }
 #endif
-    ((void (*)(af3_u8 *,const af3_u32 *))0x024CC948)(pool,work);
 #if defined(GFX_AI_AF_INJECT_POOL) && !defined(GFX_AI_AF_TRACKER) && \
     !defined(GFX_AI_AF_READONLY_DISABLE)
-    if (gfx_ai_af_xt4_inject_pool(pool,work,s->requests)) return;
+    /* Face-only builds must seed the pool BEFORE stock pool_read() as well:
+     * stock derives the descriptor geometry and output box size from the
+     * seed it sees in pool_read().  The old order (stock pool_read first,
+     * AI overwrite afterwards) meant the published box kept the stock/old
+     * size even while E2 showed a new AI size class. */
+    if (gfx_ai_af_xt4_inject_pool(pool,work,s->requests)) {
+        ((void (*)(af3_u8 *,const af3_u32 *))0x024CC948)(pool,work);
+        return;
+    }
 #endif
+    ((void (*)(af3_u8 *,const af3_u32 *))0x024CC948)(pool,work);
     af3_u32 rescued=gfx_xp4_empty_rescue(pool,work,1u);
     if(rescued) trace(168,rescued,pool[4],pool[5],*(const af3_u32 *)(pool+8));
 }
@@ -601,8 +609,20 @@ void gfx_af3_native_complete(void) {
     s->feedback_busy=1;
     ((af3_u32 (*)(af3_u32,const void *,af3_u32,void *))0x024D467C)(3,viewport,1,s->public_records);
     s->feedback_busy=0;s->raw=BYTE(0x03840A6C);s->sdk=s->public_records[0];
-#ifdef GFX_AI_AF_TRACKER
+#if defined(GFX_AI_AF_TRACKER) || \
+    (defined(GFX_AI_AF_INJECT_POOL) && !defined(GFX_AI_AF_READONLY_DISABLE))
 #if (GFX_AI_AF_TRACE_DIV == 1u)
+    if (s->sdk) {
+        const u16 *r=(const u16 *)(s->public_records+4);
+        trace(0xEEu,s->requests,s->public_records[0],
+              ((af3_u32)r[3]<<16)|r[4],((af3_u32)r[5]<<16)|r[6]);
+    } else {
+        trace(0xEEu,s->requests,0u,0u,0u);
+    }
+#else
+#ifndef GFX_AI_AF_TRACKER
+    /* Face-only diagnostics: log every published output box (EE) so the
+     * visible box geometry can be compared with E0/E2 on real camera logs. */
     if (s->sdk) {
         const u16 *r=(const u16 *)(s->public_records+4);
         trace(0xEEu,s->requests,s->public_records[0],
@@ -620,6 +640,7 @@ void gfx_af3_native_complete(void) {
             trace(0xEEu,s->requests,0u,0u,0u);
         }
     }
+#endif
 #endif
 #endif
     if (s->plan.local) gfx_af3_local_feedback(&s->local_policy,s->raw,s->budget);

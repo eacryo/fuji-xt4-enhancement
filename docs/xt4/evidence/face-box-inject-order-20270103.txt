@@ -1,0 +1,131 @@
+Face-box size still not following proportion — firmware check, log review, and pool_read ordering fix (2027-01-03)
+================================================================================================================
+
+1. Is the camera running the latest firmware?
+---------------------------------------------
+Yes.  After the remote 8-page delta (session 0x28 -> cold boot), the newly
+uploaded log is:
+
+  artifacts/xt4-wifi-logs/AF000041-20270102-235821.LOG
+  header #AFLOG,00000029,00000000,41464435,00000064  (session 0x29)
+  86,016 B, 904 events, 158 requests in ~10.37 s
+
+  E0 events: 158 total, 139 with count>0, 131 valid (face_q8>=96, h 28..406)
+  E2 injections: 128
+  valid detections without E2: 3 (one target class larger than the last
+    injection; the other two were same-class or low-confidence frames)
+
+Compare with the previous session 0x28 (AF000040-20270102-232608.LOG):
+  5,460 valid detections, 4,843 E2, 617 without E2, 167 of those with a
+  larger target class.  Session changed 0x28 -> 0x29 and the missed
+  injections dropped from 11% to 2%, so the camera did cold-boot into the
+  pool-size override image (FFBOOT 5cebd0c0..., FFINIT 1d4ea822...).
+
+2. What the 0x29 log shows about AI height and size classes
+------------------------------------------------------------
+In session 0x29 the AI face height h ranged 149..336 px and E2 followed it:
+  requests 1-36   h 149..203 -> k 6..8 (128/161/203 px)
+  requests 64-101 h 231..278 -> k 9 (256 px); h=295 -> k 10 (323 px)
+  requests 102-158 h 231..336 -> k 9/10
+For all 4,843 injected E2 events in 0x28 the E2 class equalled the
+monotonic mapping of the same-request E0 h, and this still holds in 0x29.
+The log also shows:
+  * h=231..278 px all collapse to the single 256 px class (k=9), and
+    h=149..180 to the 161 px class (k=7): the box changes only at the 12
+    class boundaries, not continuously with face proportion;
+  * requests 37-41, 47, 60-63 had low face confidence (q 22..86 < 96) and
+    produced NO-E2, so the box kept its previous size while the face was
+    moving/transitioning;
+  * one request (seq 158, h=295, q=226) needed k=10 but was skipped as a
+    same-class stock pool — at most 1/131 in this session.
+
+3. Key ordering difference found in face-only builds
+----------------------------------------------------
+The earlier tracker build injected the AI candidate BEFORE calling stock
+pool_read():
+
+  firmware/native_xp4_af3_runtime.c (tracker branch):
+      inject_pool(pool, work, requests);
+      stock_pool_read(pool, work);   // derives descriptor/tail/size fields
+      return;
+
+The face-only (non-tracker) branch used the opposite order:
+
+      stock_pool_read(pool, work);
+      inject_pool(pool, work, requests);   // overwrites pool AFTER read
+      return;
+
+Stock pool_read() derives the descriptor geometry and output box size
+fields from the pool seed it sees, and rewrites them into the pool record
+(pool[4] scale byte, record tail fields at 0x1a0..0x1b4).  Injecting after
+that call means the published output geometry for the request can keep the
+stock/old geometry while E2 already reports the new AI size class — which
+matches the user's "sometimes the box does not grow with face proportion".
+The face-only build was also not emitting the EE (published output box)
+trace, so earlier logs could not directly show the public box size.
+
+4. Changes
+----------
+a) firmware/native_xp4_af3_runtime.c
+   - Non-tracker INJECT_POOL builds now seed the pool BEFORE stock
+     pool_read(): if inject_pool() returns 1 (injected/replaced), call
+     0x024CC948(pool, work) and return (same early-return semantics as
+     before, i.e. empty_rescue is still skipped for an injected request).
+   - If inject_pool() returns 0 (same size class stock candidate kept, or
+     no valid AI detection), the stock call + empty rescue run unchanged.
+   - Emit EE for face-only inject builds on every completed request so the
+     next real-camera log shows public_records[0] count and first output
+     box center/size alongside E0/E2.
+b) firmware/ai_af/ai_af_xt4_readonly.c
+   - Non-tracker same-class test now compares only pool[4] (the stock scale
+     byte) instead of the whole 32-bit word, because before pool_read the
+     upper bytes of that word are stock bookkeeping.
+c) tools/test_ai_af_pool_order.py (new)
+   - Unicorn test of gfx_af3_native_eye_result(): order must be
+     inject -> pool_read, and pool_read must receive the AI candidate
+     (count=1, scale=3, quality=240, x=68*128, y=48*128) plus one E2.
+d) tools/test_ai_af_pool_size.py
+   - Different-class stale pool now uses 0x12345602 in the scale word to
+     prove upper-byte bookkeeping no longer blocks replacement.
+
+5. Offline verification
+-----------------------
+  tools/test_ai_af_pool_size.py  -> PASS (same-class preserve,
+                                    different-class replace, empty fill)
+  tools/test_ai_af_pool_order.py -> PASS (inject -> pool_read, AI seed seen)
+  tools/test_ai_af_menu_hooks.py -> AI AF menu hook tests OK
+  tools/verify_hotswap.py        -> PASS
+  tools/test_xt4_sparse_stage.py -> ALL XTS1 SPARSE STAGE TESTS PASSED
+Build profile ai-menu-face (AI face detection + pool injection + default
+STILLS+DISPLAY LUT, no eye/tracker output injection).
+
+6. Remote delivery
+------------------
+  delta: /tmp/xt4-order-from-poolfix.delta (37,076 bytes, 9 pages:
+         ffboot 8, ffinit 1)
+  sha256 5cf4afb304df75a14558d34c91cdcff5fd83436df16cafa31a5c83a1756c8ddd
+  camera returned:
+    DELTA from 192.168.0.101: sending 37076 bytes, 9 pages,
+      ffboot 35217408 crc=0x58a08724, ffinit 43112 crc=0x7de19d79
+    DELTA finished: status=0 (OK); power-cycle and SD cold-boot
+  Target image:
+    FFBOOT.BIN   35,217,408 B sha256 a88adc84d1aa81281fb3e3ffd9195a1c789169b94ce1a8c23978d70f9830feb4
+    FFINIT.BIN   43,112 B     sha256 cc09c7ac73b0c3fbd47362a5303b87f968c2a41a0ae6f0aaf232931b0412ab3a
+    HOTSWAP.BIN  44,155 B     sha256 7c75ffc006409db43becc01832879328828c612779658725e75f73a38cb4e656
+  The camera is still running the previous RAM image (session 0x29) until
+  it is power-cycled and cold-booted with Fn1 + rear dial.  The remote
+  server is now serving the new HOTSWAP.BIN container; the card has
+  HS_NET.TXT pointing at the Mac server so the new base fetches it.
+
+7. Not yet proven / next step
+-----------------------------
+Real-camera visual confirmation after cold boot is still required.  Upload
+the new log (send log from camera) and inspect EE vs E2/E0:
+  - EE box center/size should now change together with E2 scale k and the
+    AI face height h;
+  - if EE still plateaus while k changes (especially at k>=9), the next
+    suspect is the stock scale table used inside pool_read (row-dependent
+    15-entry table at 0x026A4248; the high indices may saturate), or the
+    12-class quantization itself.  That requires EE data first.
+  - the box remains quantized to the 12 seed sizes; a face growing from
+    h=231 to 278 px stays in the same 256 px class by design.

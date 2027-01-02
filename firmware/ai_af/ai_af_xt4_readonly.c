@@ -865,7 +865,9 @@ u32 gfx_ai_af_xt4_inject_pool(u8 *pool, const u32 *work, u32 request_id) {
      * an old 102-px seed while the AI face grew into the 128-px class (and
      * similarly at every class boundary).  Override only when the target
      * size class actually changes; same-class stock candidates are kept. */
-    if (pool[0] != 0u && ((volatile u32 *)pool)[1] == (u32)k)
+    /* pool[4] is the stock scale byte; the upper bytes of that word are
+     * stock bookkeeping before pool_read() rewrites them. */
+    if (pool[0] != 0u && ((volatile u8 *)pool)[4] == (u8)k)
         return 0u;
 #endif
     int sz = sizes[k];

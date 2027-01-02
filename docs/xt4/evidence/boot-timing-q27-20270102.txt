@@ -56,11 +56,12 @@ The AI adapter emits:
 
 Host conversion (no assumed CPU frequency):
 
-  seconds = phase_cycles * FE.b / (6400 * FE.a)
+  seconds = phase_cycles * FE.b / (100 * FE.a)
 
-because FE.a counts /64 CPU cycles and FE.b counts 1/100 s ticks.  FE.c must
-show PMCR=15 (E=1, D=1) for the calibration to be valid; otherwise the app
-may have reconfigured the PMU.
+because FE.a and phase_cycles are both PMCCNTR counts (the counter increments
+once per 64 CPU cycles when D=1), while FE.b counts 1/100 s ticks.  The CPU
+clock is FE.a * 6400 / FE.b Hz.  FE.c must show PMCR with E=1 and D=1 for the
+calibration to be valid; otherwise the app may have reconfigured the PMU.
 
 q27 build and remote write
 --------------------------

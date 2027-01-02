@@ -50,7 +50,9 @@ Interpretation once q28 boots:
   at decompression end; if both are non-zero and consistent, the post phase
   can be cross-checked in 10 ms tick units.
 - If FC.b/c/d and FE.a are non-zero, seconds = phase_cycles * FE.b /
-  (6400 * FE.a), with FE.c confirming E=1,D=1.
+  (100 * FE.a), with FE.c confirming E=1,D=1.  Both phase_cycles and FE.a are
+  PMCCNTR counts (one count per 64 CPU cycles when D=1); CPU clock is
+  FE.a * 6400 / FE.b Hz.
 
 q28 build artifacts (canonical)
 -------------------------------
@@ -160,3 +162,55 @@ the camera in "无线TETHER拍摄固定", and upload the new AF log to inspect
 FA/FB/FC/FE.  If q28 also hangs, restore a known-good q26/q25 image via the
 reader before further PMU experiments (q27's PMU writes would then be the
 first suspect).
+
+q28 real-camera result (AF000036-20270102-213126.LOG, session 0x24)
+--------------------------------------------------------------------
+The camera cold-booted the directly written q28 image successfully; the
+operator's observed total was about 20 s.  Relevant events:
+
+  FA seq 3: time 0x63
+    a=0x41072009  PMCR after timing-entry setup (E=1, D=1: setup stuck)
+    b=0x41072000  PMCR at decompression entry (E=0, D=0: fast-read path
+                  cleared the PMU before the stage)
+    c=0x41072009  PMCR at decompression end (q28 re-enable worked)
+    d=0x41072000  PMCR at first AI frame (application startup disabled PMU
+                  before the adapter could read the counter)
+  FB seq 4: time 0x63
+    a=0x00000000  stock RTOS tick variable at stage end (not running yet)
+    b=0x00000063  99 ticks (0.99 s) at the first AI frame
+    c=0x04D75DA0  stage-end PMCCNTR count
+    d=0x00000000  AI PMCCNTR read while PMU was disabled
+  FC seq 5: time 0x63
+    a=0x504D5531  PMU marker
+    b=0xFFFFFFFF  invalid: stage-entry counter 0 - boot counter 1 (PMU was
+                  reset during the read phase; read time not measured)
+    c=0x04D75DA0  valid decompression+zero+clear delta
+    d=0xFB28A260  invalid: first-frame counter 0 - stage_end count (PMU was
+                  disabled before the first AI frame)
+  FE seq 0x39: time 0x97
+    a=0x003ACDBC  PMCCNTR delta during calibration
+    b=0x00000034  52 RTOS ticks (0.52 s at 100 Hz)
+    c=0x41072009  PMCR at calibration (E=1, D=1)
+    d=0x003ACDBC  current PMCCNTR
+
+Only the decompression phase is directly valid.  With FE calibration:
+  counter rate = 3,853,756 * 100 / 52 = 7,411,069.23 counts/s
+  CPU clock    = 7,411,069.23 * 64 = 474,308,431 Hz (~474.3 MHz)
+  decode time  = 81,223,072 * 52 / (100 * 3,853,756) = 10.9597 s
+
+Thus the LZ4 decompression + zero-fill + compressed-buffer clear alone took
+about 10.96 s, roughly 55% of the operator's ~20 s observation.  The remaining
+~9 s (boot ROM/DDR, SD read, application startup) was not split by q28:
+the fast-read/FileX path resets the PMU after timing entry, and application
+startup disables it before the AI adapter runs.  The stock RTOS tick is not
+running at decompression end (FB.a=0), so it cannot supply the post phase.
+
+Interpretation relative to q21: raw fast-read was observed at about 12 s
+total previously.  A single ~11 s decompression stage is therefore likely
+larger than the SD-read savings from XT4Z, but the 12 s and 20 s observations
+are operator stopwatch estimates on different builds/card states.  The next
+comparison should be a controlled same-card A/B of the same content built as
+raw fast-read vs XT4Z, before choosing further boot work.  The stale q28
+delta armed from the earlier attempt was also sent when the camera came
+online after the direct write; it reported status=9 (base page CRC mismatch)
+on record 0 because the card was already q28, so no page was written.

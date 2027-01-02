@@ -52,7 +52,10 @@ def main() -> int:
             uc.mem_write(addr, data)
     ensure(0x895000, 0x1000)              # logger emit hook page
     ensure(0x06000000, 0x200000)          # stack + YYUV input
-    ensure(0x045F0000, 0x1000)            # boot timing handoff (zero in test)
+    ensure(0x0455B000, 0x1000)            # boot timing handoff (zero in test)
+    ensure(0x01AF2C13, 4)                 # AF face-detection enabled flag
+    ensure(0x01AF2C16, 4)                 # eye mode flag
+    ensure(0x0127EC30, 4)                 # stock RTOS tick reader
 
     events: list[tuple[int, int, int, int, int]] = []
     fake_face = [False]
@@ -83,6 +86,9 @@ def main() -> int:
     uc.hook_add(UC_HOOK_CODE, hook)
     input_addr, stop = 0x06000000, 0x0601FFF0
     uc.mem_write(input_addr, b"\x80" * (640 * 480 * 2))
+    uc.mem_write(0x01AF2C13, bytes((1,)))
+    uc.mem_write(0x01AF2C16, bytes((1,)))
+    uc.mem_write(0x0127EC30, struct.pack("<I", 0xE12FFF1E))  # bx lr
     uc.reg_write(UC_ARM_REG_SP, 0x0601F000)
     uc.reg_write(UC_ARM_REG_LR, stop)
     uc.emu_start(syms["gfx_ai_af_readonly_init"], stop, count=20_000_000)

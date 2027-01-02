@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * Early boot timing handoff from the q24+ ffinit decompression stage to the
- * SD logger.  The record lives at the start of the logger BSS, outside the
- * raw RAM image, and is read before gfx_sd_log_init clears that BSS.
+ * Early boot timing handoff from the ffinit timing entry/decompression stage
+ * to the AI adapter.  The record lives in the reserved AI region just above
+ * the AI BSS, so application startup does not overwrite it.
  */
 #ifndef XT4_BOOT_TIMING_H
 #define XT4_BOOT_TIMING_H
@@ -12,13 +12,24 @@
 
 /* u32 layout at XT4_BOOT_TIMING_ADDR:
  *   0 magic
- *   1 CNTFRQ (generic counter frequency, 0 if unavailable)
- *   2..3 t_boot_entry (generic counter, 64-bit)
- *   4..5 t_stage_entry
- *   6..7 t_stage_end
- *   8 stage version (currently 2)
+ *   1 PMU marker (XT4_BOOT_TIMING_PMU_MARKER)
+ *   2 t_boot_entry (PMCCNTR, 64-cycle units while PMCR.D=1)
+ *   3 t_stage_entry
+ *   4 t_stage_end
+ *   5 stage version (currently 3)
+ *   6 PMCR observed at stage entry
+ *   7 PMCR observed at stage end
+ *
+ * CNTFRQ/CNTPCT (CP15 c14) read as zero on the X-T4, so the q27 probe uses
+ * the Cortex-A7 PMU cycle counter with the /64 clock divider.  Stock ffinit
+ * contains PMU setup/read helpers (0xFFF14350/0xFFF14364); real-camera
+ * confirmation of this PMU path is pending.  All recorded values have the same divisor; the
+ * adapter emits a second FE event carrying (cycle_delta, RTOS_tick_delta)
+ * so the host can convert cycles to seconds without assuming CPU frequency.
  */
-#define XT4_BOOT_TIMING_VERSION 2u
+#define XT4_BOOT_TIMING_VERSION 3u
+#define XT4_BOOT_TIMING_PMU_MARKER 0x504D5531u /* 'PMU1' little-endian */
 #define XT4_LOG_BOOT_TIMING 0xFCu
+#define XT4_LOG_BOOT_TIMING_CAL 0xFEu
 
 #endif

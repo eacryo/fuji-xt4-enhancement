@@ -1,0 +1,101 @@
+X-T4 q26 real log analysis and q27 PMU boot-timing probe (2027-01-02)
+=====================================================================
+
+q26 real-camera log
+-------------------
+After the successful remote q25->q26 page delta, the camera cold-booted and
+uploaded:
+
+  artifacts/xt4-wifi-logs/AF000034-20270102-204518.LOG
+  session 0x22, 1,000,448 bytes, CRC32 0xb90516be
+
+The q26 handoff works: the first AI timing event is present at sequence 3:
+
+  00000003,000000FC,00000045,00000000,
+  00000000,00000000,00000000,00000000
+
+meaning a=CNTFRQ=0 and b/c/d=0.  Because q26 only emits FC when the record
+magic at 0x0455B000 matches, this confirms the reserved-AI-region handoff
+survived application startup.  The X-T4 returns zero for the ARM generic
+counter CP15 c14 reads (CNTFRQ and CNTPCT), so that clock cannot measure boot
+phases.  This is consistent with the project logger build using
+GFX_SD_LOG_RTOS_CLOCK (AFD5 header, frequency 0x64=100 Hz) rather than c14.
+
+q27 clock source: Cortex-A7 PMU
+-------------------------------
+Disassembly of the stock fast-read ffinit found its own PMU helpers at
+runtime addresses:
+
+  0xFFF14350: PMCR=7 (E|P|C), PMCNTENSET bit31 (enable cycle counter)
+  0xFFF14364: MRC p15,0,r0,c9,c13,0 (read PMCCNTR)
+  0xFFF1436C: PMCNTENSET bit31 clear, PMCR=6 (disable/reset)
+
+q27 uses the same PMU cycle counter but sets PMCR=15 (E|P|C|D): D=1 divides
+the counter by 64, extending the 32-bit wrap period to roughly 495 s at
+555.44 MHz so no boot phase wraps.  This is the planned clock source; whether
+the application or boot code reconfigures/stops the PMU after ffinit must be
+confirmed from the first real q27 FC/FE samples.  The 0x0455B000 record
+(version 3) is:
+
+  0 magic 0x42544D31
+  1 PMU marker 0x504D5531 ('PMU1')
+  2 PMCCNTR at ffinit timing entry
+  3 PMCCNTR at decompression stage entry
+  4 PMCCNTR at decompression stage end
+  5 version 3
+  6 PMCR observed at stage entry
+  7 PMCR observed at stage end
+
+The AI adapter emits:
+
+  FC: a=PMU marker, b=read+CRC delta, c=decompress+zero+clear delta,
+      d=stage_end-to-first-AI-frame delta (all in PMCCNTR /64 units)
+  FE: once at a later frame after >=50 RTOS ticks:
+      a=PMCCNTR delta, b=RTOS 100 Hz tick delta, c=PMCR observed,
+      d=current PMCCNTR
+
+Host conversion (no assumed CPU frequency):
+
+  seconds = phase_cycles * FE.b / (6400 * FE.a)
+
+because FE.a counts /64 CPU cycles and FE.b counts 1/100 s ticks.  FE.c must
+show PMCR=15 (E=1, D=1) for the calibration to be valid; otherwise the app
+may have reconfigured the PMU.
+
+q27 build and remote write
+--------------------------
+  raw ffboot.bin sha256
+    aca448cfbb43f66853a002898690f9d55a6517734a6516ab78f590e89090359e
+  canonical compact ffboot.bin (16,143,265 B) sha256
+    7c712a27327e6146d7d4ddae486ebe2a78f26271516eafe03a24cc244adc36a4
+  repacked on-card ffboot.compact.bin (16,143,152 B) sha256
+    f0d3d6d3505a56dd08b78568253429e7e572e53bcc293d89af1ae1b20a8dc9ff
+  matching repacked ffinit.bin (43,112 B) sha256
+    cc9ad4cd16e6ef5372188bb27e0467eb5669c315dc8590c81dfcf992f3a63361
+  stage 1,896 B; timing entry / LZ4 stage / corrupt-header fail-closed tests
+  pass in Unicorn.  The q27 FC/FE event-flow test passes with stubbed RTOS
+  ticks.  AI menu hooks and verify_hotswap pass.  logger symbols remain at
+  gfx_sd_log_init=0x00895010 and gfx_sd_log_emit=0x00895A58.
+
+The q27 raw LZ4 runs 4/5 were re-encoded to make the total payload length
+exactly equal to q26's repacked container:
+  run4 split 28+2 pages, acceleration 2: 115416 B
+  run5 split 9+11 pages, acceleration 2: 51706 B
+Combined target payload = 16,139,056 B.
+
+Remote update q26->q27:
+  delta 193,484 bytes, 47 pages (ffboot 45, ffinit 2)
+  DELTA from 192.168.0.101: sending 193484 bytes, 47 pages,
+    ffboot 16143152 crc=0x93bcc821, ffinit 43112 crc=0x64fadadc
+  DELTA finished: status=0 (OK); power-cycle and SD cold-boot
+
+Status: q27 is on the SD card.  Next hardware step: power-cycle and cold-boot
+with Fn1 + rear dial, then upload AF log and inspect event 0xFC and later 0xFE.
+
+Test notes
+----------
+The older test_ai_af_readonly_adapter.py and test_ai_af_tracker_adapter.py
+fail on both q26 and q27 full-menu builds due to stale expectations/symbols
+(e.g. g_ro_dets is optimized into g_ws_c1); their q27 mapping updates were
+kept, but they are not claimed as passing.  The new independent timing test is
+tools/test_ai_af_boot_timing.py.

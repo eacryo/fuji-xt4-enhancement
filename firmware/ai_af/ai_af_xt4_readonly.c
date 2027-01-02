@@ -59,14 +59,34 @@ static AiDetV4 g_ro_dets[AI_MAX_DETS];
 static AiEyeHeadRes g_ro_eye;
 static u32 g_ro_calls;
 static u8 g_ai_boot_timing_logged;
+static u8 g_ai_boot_pmu_cal_pending;
+static u8 g_ai_boot_pmu_cal_logged;
+static u32 g_ai_boot_pmu_first_cycle;
+static u32 g_ai_boot_pmu_first_tick;
 
-static u32 ai_timing_ticks32(u64 value) {
-    return value > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)value;
+static u32 ai_timing_pmu_cycles(void) {
+    u32 value;
+    __asm__ volatile("mrc p15, 0, %0, c9, c13, 0" : "=r"(value));
+    return value;
 }
 
-/* The ffinit decompression stage leaves its generic-counter timing record at
- * a reserved DRAM address.  Emit it once with the first AF request, after the
- * logger task is active, without shifting any fixed logger symbol address. */
+static u32 ai_timing_pmu_control(void) {
+    u32 value;
+    __asm__ volatile("mrc p15, 0, %0, c9, c12, 0" : "=r"(value));
+    return value;
+}
+
+static u32 ai_timing_rtos_tick(void) {
+    u32 tick = 0;
+    ((void (*)(u32 *, u32 *))0x0127EC30u)(&tick, 0);
+    return tick;
+}
+
+/* The ffinit timing entry/decompression stage leaves its PMU-cycle timing
+ * record in the reserved AI region.  Emit it once with the first AF request,
+ * after the logger task is active, without shifting any fixed logger symbol
+ * address.  The FC payload is marker/read/decode/post in PMCCNTR units (/64);
+ * a later FE event provides (cycle_delta, RTOS_tick_delta) for calibration. */
 static void ai_log_boot_timing_once(void) {
     if (g_ai_boot_timing_logged) return;
     g_ai_boot_timing_logged = 1u;
@@ -76,17 +96,33 @@ static void ai_log_boot_timing_once(void) {
             AI_LOG_EMIT(0xFDu, XT4_BOOT_TIMING_ADDR, bt[0], bt[1], bt[2]);
         return;
     }
-    u32 freq = bt[1];
-    u64 start = ((u64)bt[3] << 32) | bt[2];
-    u64 stage = ((u64)bt[5] << 32) | bt[4];
-    u64 end = ((u64)bt[7] << 32) | bt[6];
-    u32 lo, hi;
-    __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi));
-    u64 now = ((u64)hi << 32) | lo;
-    AI_LOG_EMIT(XT4_LOG_BOOT_TIMING, freq,
-                ai_timing_ticks32(stage - start),
-                ai_timing_ticks32(end - stage),
-                ai_timing_ticks32(now - end));
+    if (bt[1] != XT4_BOOT_TIMING_PMU_MARKER ||
+        bt[5] < XT4_BOOT_TIMING_VERSION) {
+        AI_LOG_EMIT(0xFBu, XT4_BOOT_TIMING_ADDR, bt[1], bt[5], bt[6]);
+        return;
+    }
+    u32 start = bt[2];
+    u32 stage = bt[3];
+    u32 end = bt[4];
+    u32 now = ai_timing_pmu_cycles();
+    u32 tick = ai_timing_rtos_tick();
+    g_ai_boot_pmu_first_cycle = now;
+    g_ai_boot_pmu_first_tick = tick;
+    g_ai_boot_pmu_cal_pending = 1u;
+    AI_LOG_EMIT(XT4_LOG_BOOT_TIMING, XT4_BOOT_TIMING_PMU_MARKER,
+                stage - start, end - stage, now - end);
+}
+
+static void ai_log_boot_timing_calibrate(void) {
+    if (!g_ai_boot_pmu_cal_pending || g_ai_boot_pmu_cal_logged) return;
+    u32 tick = ai_timing_rtos_tick();
+    u32 tick_delta = tick - g_ai_boot_pmu_first_tick;
+    if (tick_delta < 50u) return;
+    u32 cycles = ai_timing_pmu_cycles();
+    u32 cycle_delta = cycles - g_ai_boot_pmu_first_cycle;
+    g_ai_boot_pmu_cal_logged = 1u;
+    AI_LOG_EMIT(XT4_LOG_BOOT_TIMING_CAL, cycle_delta, tick_delta,
+                ai_timing_pmu_control(), cycles);
 }
 
 static u32 g_ro_seq;
@@ -647,6 +683,7 @@ void gfx_ai_af_set_suspended(u32 suspended) {
 void gfx_ai_af_readonly_frame(const u8 *yyuv, u32 request_id,
                               i32 anchor_x, i32 anchor_y) {
     ai_log_boot_timing_once();
+    ai_log_boot_timing_calibrate();
 #if !defined(GFX_AI_AF_INJECT_POOL) && !defined(GFX_AI_AF_INJECT_EYE) && \
     !defined(GFX_AI_AF_TRACKER)
     (void)request_id;

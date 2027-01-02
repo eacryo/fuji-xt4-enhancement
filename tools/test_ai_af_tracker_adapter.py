@@ -59,7 +59,7 @@ def main() -> int:
             uc.mem_write(addr, data)
     for addr, size in ((0x895000, 0x1000), (0x06000000, 0x200000),
                        (0x01AF2C13, 4), (0x0127EC30, 4), (0x0007A55C, 4),
-                       (0x045F0000, 0x1000)):
+                       (0x0455B000, 0x1000)):
         ensure(addr, size)
 
     events: list[tuple[int, int, int, int, int]] = []

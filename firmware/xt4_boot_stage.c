@@ -30,16 +30,16 @@ static inline uint32_t load32(uint32_t address) {
     return *(const volatile uint32_t *)(uintptr_t)address;
 }
 
-static inline uint32_t counter_frequency(void) {
+static inline uint32_t pmu_read_cycles(void) {
     uint32_t value;
-    __asm__ volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(value));
+    __asm__ volatile("mrc p15, 0, %0, c9, c13, 0" : "=r"(value));
     return value;
 }
 
-static inline uint64_t counter_read(void) {
-    uint32_t lo, hi;
-    __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi));
-    return ((uint64_t)hi << 32) | lo;
+static inline uint32_t pmu_read_control(void) {
+    uint32_t value;
+    __asm__ volatile("mrc p15, 0, %0, c9, c12, 0" : "=r"(value));
+    return value;
 }
 
 static inline uint32_t load32_aligned(const void *p) {
@@ -182,16 +182,19 @@ __attribute__((naked, section(".text.timing"), used, noinline))
 void xt4_boot_timing_entry(void) {
     __asm__ volatile(
         "push {r0-r3, r12, lr}\n"
-        "mrc p15, 0, r0, c14, c0, 0\n"
+        "mov r0, #15\n"                       /* PMCR: E|P|C|D (/64) */
+        "mcr p15, 0, r0, c9, c12, 0\n"
+        "mov r0, #0x80000000\n"               /* enable cycle counter */
+        "mcr p15, 0, r0, c9, c12, 1\n"
+        "mrc p15, 0, r0, c9, c13, 0\n"        /* PMCCNTR at entry */
         "ldr r1, =0x0455b000\n"
-        "str r0, [r1, #4]\n"
-        "mov r2, #0\n"
-        "mov r3, #0\n"
-        "mrrc p15, 0, r2, r3, c14\n"
-        "str r2, [r1, #8]\n"
-        "str r3, [r1, #12]\n"
+        "str r0, [r1, #8]\n"                  /* timing[2] = boot cycles */
+        "ldr r0, =0x504d5531\n"
+        "str r0, [r1, #4]\n"                  /* timing[1] = PMU marker */
         "ldr r0, =0x42544d31\n"
-        "str r0, [r1, #0]\n"
+        "dsb sy\n"
+        "str r0, [r1, #0]\n"                  /* publish magic last */
+        "dsb sy\n"
         "pop {r0-r3, r12, lr}\n"
         "ldr pc, 9990f\n"
         ".ltorg\n"
@@ -203,9 +206,9 @@ __attribute__((section(".text.decomp"), used, noinline))
 void xt4_boot_decompress_stage(void) {
     volatile uint32_t *timing =
         (volatile uint32_t *)(uintptr_t)XT4_BOOT_TIMING_ADDR;
-    uint64_t t_enter = counter_read();
-    timing[4] = (uint32_t)t_enter;
-    timing[5] = (uint32_t)(t_enter >> 32);
+    uint32_t t_enter = pmu_read_cycles();
+    timing[3] = t_enter;
+    timing[6] = pmu_read_control();
 
     uint32_t magic = load32(COMPRESSED_BASE + 0u);
     uint32_t version = load32(COMPRESSED_BASE + 4u);
@@ -252,9 +255,9 @@ void xt4_boot_decompress_stage(void) {
     }
     zero_words(cursor_page * PAGE_SIZE, image_bytes);
     zero_words(COMPRESSED_BASE, COMPRESSED_BASE + file_bytes);
-    uint64_t t_end = counter_read();
-    timing[6] = (uint32_t)t_end;
-    timing[7] = (uint32_t)(t_end >> 32);
-    timing[8] = XT4_BOOT_TIMING_VERSION;
+    uint32_t t_end = pmu_read_cycles();
+    timing[4] = t_end;
+    timing[7] = pmu_read_control();
+    timing[5] = XT4_BOOT_TIMING_VERSION;
     __asm__ volatile("dsb sy" ::: "memory");
 }

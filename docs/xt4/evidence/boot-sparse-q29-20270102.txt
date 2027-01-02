@@ -1,0 +1,118 @@
+X-T4 runtime freeze finding and clean XTS1 sparse build (2027-01-02)
+===================================================================
+
+1. Runtime freeze evidence
+--------------------------
+The camera froze while running the q27/q28 raw fast-read images.  The uploaded
+AF000038 snapshot only covered 24.54 s; the final SD-card log is the same
+session 0x26 continued to a later point:
+
+  /tmp/AF000026-card.LOG (copied to
+  artifacts/xt4-wifi-logs/AF000026-card-20270102.LOG, 1,123,328 B,
+  sha256 3583da1dada2670d7a221aa45226b41c3618c8e44775ab11861e6cc4a9db1679)
+  header #AFLOG,00000026,...
+  12,083 events, last tick 245.45 s, last sequence 0x2F32
+  last event: A0 request 0xDF5, time 0x5FE1
+    a=0x00000DF5 b=0x00000300 c=0 d=0x01E00280
+  no following A2/A1; no error/panic/watchdog/#DROP event
+
+Other card logs (read during the audit):
+  session 0x22 (q26): 22,758 events, 868.29 s, ended after a completed request
+    (last event B2) -> long-running stable
+  session 0x23 (q27): 30,603 events, 1325.17 s, ended at A0 request 0x2249
+  session 0x24 (q28 compressed): 20,531 events, 535.26 s, ended at A0 req 0x17AD
+  session 0x25 (q28 compressed): 12,584 events, 178.72 s, ended at B2
+  session 0x26 (q28 raw): 12,083 events, 245.45 s, ended at A0 req 0xDF5
+
+A0 is emitted in gfx_af3_native_accept; A2 is emitted at the end of
+gfx_af3_native_prepare.  The hang is therefore after accept and before prepare
+completes, a window that contains the AI frame hook, eye hook and stock
+prepare path.  It is not in the boot timing handoff, network polling or
+hotswap commit path.  There is no B4 commit; HS_NET.TXT is configured so the
+SD HOTSWAP.BIN fallback is not used.
+
+2. q27/q28 timing-code side effect and the clean rollback
+---------------------------------------------------------
+q27/q28 added timing/PMU helpers and static state to
+firmware/ai_af/ai_af_xt4_readonly.c.  Even in raw boot, where PMU code did not
+execute, static analysis found:
+  - AI caller stack frame in gfx_ai_af_readonly_frame: q26 `sub sp,#0xc`,
+    q28 `sub sp,#0x2c` (+32 B per frame);
+  - AI BSS end: q26 0x0455A4C2, q27/q28 0x0455A4CE (+12 B);
+  - an extra per-frame call to ai_log_boot_timing_calibrate();
+  - no proven BSS overlap or stale function address (stock BL and AI hook
+    targets changed consistently with the new code layout).
+The +32 B/frame stack growth is a concrete candidate for a delayed runtime
+hang; PMU execution itself is ruled out for the raw boot because the timing
+record magic was absent (FD at seq 3) and the PMU path returned early.
+
+Mitigation build: firmware/ai_af/ai_af_xt4_readonly.c was restored to the
+pre-timing version from commit 2e50659 (removes all timing/PMU probe code,
+g_ai_boot_* static state, and the extra per-frame call).  The clean raw build
+therefore has:
+  __ai_bss_start=0x04530000, __ai_bss_end=0x0455A4C1
+  ffboot.bin sha256
+    27a79fc45369caf07d091a68b7bf3b2922831f7893b19663ee5f9e6959c73b96
+  raw ffinit.bin sha256
+    729001b92f0ba349351631527ef0a2439f3f052ffa8a4315a5872bdfa8671433
+  HOTSWAP.BIN sha256
+    533307362b345b942dc2ceadd4419b99e640087c78dcb484ac12d40726fcccc7
+This is a clean control to test whether the timing-code side effects caused
+the delayed hang; it is not yet proven that this is the only freeze cause.
+Long-run testing is required (q26 ran 868 s; q27/q28 stopped at 245-1325 s in
+the observed sessions).
+
+3. XTS1 sparse direct-read prototype (no LZ4 decompression)
+-----------------------------------------------------------
+New files:
+  firmware/xt4_sparse_stage.c
+  tools/build_fastboot_sparse.py
+  tools/test_xt4_sparse_stage.py
+The untouched openfugaku fast-read program still reads the on-card ffboot as
+one file into 0x05000000 and checks its CRC32.  The sparse stage at
+0xFFF13438 parses the XTS1 header/run table, copies every non-zero page run from
+scratch to its final RAM destination, zeroes all skipped pages and the tail,
+then clears the scratch buffer and returns.  It does not use LZ4.
+The original fast-read entry pointer 0x337c remains 0xfff14198; the first
+word of the ffinit_load size check at 0x421c remains 0x0a000001 because the
+compact on-card file length now equals the configured read length.
+
+Build result (clean raw image above):
+  XTS1 compact ffboot.bin: 35,217,408 B
+    sha256 379f8f33823f753521eec6bb86092006149a121bd443aa6ce78f5efef6d0fa43
+    header 4,096 B + payload 35,213,312 B, 27 runs, 8,616 zero pages
+    read reduction vs raw 70,504,448 B: 50.05%
+  patched ffinit.bin: 43,112 B
+    sha256 c95c72cf95977083919cd3cf8e6ad50e07c8f861eeaf036dada85218df20cc7a
+  stage: 652 B at 0xFFF13438 (gap limit 3,016 B)
+  BL 0x3388 = 0xeb00002a -> 0xFFF13438; entry 0x337c and size branch 0x421c
+  patched ffinit config at 0x4780:
+    addr 0x05000000, length 35,217,408, CRC32 0x11c487ba, workspace 0x04340000
+
+Offline verification (Unicorn, /tmp/xt4-venv):
+  - container header/CRC/records match build_boot_container.py --format sparse
+  - sparse stage rebuilds all 70,504,448 raw bytes byte-identically, zeros
+    skipped pages, clears scratch, preserves canaries
+  - 21 malformed header/record/config cases halt fail-closed in WFI
+  - full ffinit_load flow with real fast-read CRC accepts compact 35.2 MB
+    on-card length, requests read (0x05000000, 35,217,408), runs stage once,
+    enters RAM at 0 with reconstructed image equal to raw; rejects 70.5 MB
+    on-card length, short read and bad CRC
+  - stage disassembly: no external BL, no unaligned word/halfword accesses
+  - verify_hotswap and AI menu hook regressions pass; fixed logger symbols
+    remain gfx_sd_log_init=0x00895010 / gfx_sd_log_emit=0x00895A58.
+
+Hardware deployment:
+  Card /Volumes/Untitled was mounted and the reader wrote:
+    FFBOOT.BIN  35,217,408 B  sha 379f8f...
+    FFINIT.BIN      43,112 B  sha c95c72...
+    HOTSWAP.BIN     44,219 B  sha 533307...
+  readback hashes matched; diskutil verifyVolume returned OK; card unmounted.
+  Note: XTS1 changes the on-card FFBOOT length from 70.5 MB/16.1 MB to 35.2 MB,
+  so the existing equal-length XTDL page-delta cannot produce this image
+  remotely.  Use the reader (or a future size-changing/truncating update path).
+
+Status: written to the card and awaiting a cold boot with Fn1 + rear dial.  The
+freeze mitigation is a hypothesis test; if the camera still hangs, check the
+final AF*.LOG on the card and measure AI/AF stack headroom (the +32 B frame
+was the most concrete change), then bisect by disabling tracker/eye injection.

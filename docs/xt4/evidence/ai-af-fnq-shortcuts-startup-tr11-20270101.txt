@@ -266,5 +266,7 @@ Offline q14 AI no-menu compatibility fixture (TRACE_DIV=8, ABI 4, not for camera
   HOTSWAP.BIN  66d73a7db048825e3d3cefd78782946f2689f4a72c5f74ff4b1e94bb48a03923
 
 q20 was sent to the camera SD card as a 10-page q14->q20 delta (41,192 bytes,
-status=0) and real-camera tested.  q21 is the follow-up fix; its delta/deploy
-status is recorded by the operator after offline validation.
+status=0) and real-camera tested.  After the q21 offline/emulator validation
+above, q21 was sent as a 22-page q20->q21 delta (90,584 bytes, status=0) to the
+SD card only; no internal-flash write was performed.  The camera still runs q20
+until the operator power-cycles and performs the Fn1 + rear-dial cold boot.

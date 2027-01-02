@@ -4,6 +4,23 @@
 
 项目仓库：[eacryo/fuji-xt4-enhancement](https://github.com/eacryo/fuji-xt4-enhancement)
 
+## 快速使用（SD 卡冷启动，不写机内闪存）
+
+1. **准备 SD 卡**：备份卡内照片，最好用相机格式化；关闭自动关机并充满电。
+2. **获取固件**：从 Release 下载压缩包，或本地构建：
+
+   ```sh
+   python3 tools/build_firmware.py --base-dir /path/to/base
+   ```
+
+   需要 Python 3 + LLVM `clang`/`ld.lld`；输出在 `artifacts/xt4-ai-menu/`，包含 `ffboot.bin`、`ffinit.bin`、`HOTSWAP.BIN`。`base` 需自备，获取和从官方 `FWUP0024.DAT` 生成纯原厂 fast base 的步骤见[第三节](#三自行从原厂固件构建开发者)。
+3. **拷到卡根目录**：删除旧的 `ffboot.bin`/`ffinit.bin`，把 `ffboot.bin` 复制为 **`FFBOOT.BIN`**、`ffinit.bin` 复制为 **`FFINIT.BIN`**（必须大写）；可选把 `HOTSWAP.BIN` 也放到根目录。
+4. **启动修改版**：把卡插到卡槽 1；相机**关机状态下按住 `Fn1 + 后拨轮` 同时开机**，保持到进入取景画面。普通开机仍然启动原厂固件。
+5. **确认生效**：`AF/MF SETTING` 第一项应有 `AI AF MODE`；`FUNCTION (Fn) SETTING`/Q 菜单末尾应有 `AI AF MODE`、`LUT SELECT`；`IMAGE QUALITY` 中有自定义 LUT 菜单。
+6. **回到原厂**：正常关机，拔卡或普通开机即可。修改版只存在于 SD 卡/RAM，不会写入机内闪存。
+
+> 只做 SD 卡启动、热换和 SD_OTA，**不生成或刷写机身固件**。远程热换、LUT 和完整细节见下文。
+
 本项目的 AI AF 纯整型推理、FaceHeadDet-V4/EyeHead-V4 权重、SMLAD 内核与追踪状态机移植自
 [joker08267/gfx100s-autonomous-ai-af](https://github.com/joker08267/gfx100s-autonomous-ai-af)
 （GPL-2.0-only，V4.6.3 稳定性修复 `8154cd8`）；X-T4 适配、池/眼位注入、Fn 模式和运行期门控为本仓库的移植工作。

@@ -4,6 +4,21 @@
 
 项目仓库：[eacryo/fuji-xt4-enhancement](https://github.com/eacryo/fuji-xt4-enhancement)
 
+## 快速使用
+
+1. 备份 SD 卡照片，建议用相机格式化；关闭自动关机并充满电。
+2. 从 Release 获取固件包，或在仓库根目录本地构建：
+
+   ```sh
+   python3 tools/build_firmware.py --base-dir /path/to/base
+   ```
+
+   输出在 `artifacts/xt4-ai-menu/`（需要自备 base；纯原厂 `FWUP0024.DAT` 的 fast base 生成见 [README.md 第三节](README.md#三自行从原厂固件构建开发者)）。
+3. 删除卡根目录旧的 `ffboot.bin`/`ffinit.bin`，将 `ffboot.bin` 复制为 **`FFBOOT.BIN`**、`ffinit.bin` 复制为 **`FFINIT.BIN`**（必须大写）；`HOTSWAP.BIN` 可选复制到根目录。
+4. 卡插入卡槽 1；相机**关机状态下按住 `Fn1 + 后拨轮` 同时开机**，直到进入取景画面。普通开机仍为原厂固件。
+5. 生效后可在 `AF/MF SETTING` 看到 `AI AF MODE`，在 `IMAGE QUALITY` 看到 LUT 菜单，在 Fn/Q 菜单看到 `AI AF MODE`、`LUT SELECT`。
+6. 正常关机、拔卡或普通开机即可回到原厂；修改版不写机内闪存。
+
 AI AF 的纯整型推理、FaceHeadDet-V4 / EyeHead-V4 权重、SMLAD 内核与追踪状态机来自
 [joker08267/gfx100s-autonomous-ai-af](https://github.com/joker08267/gfx100s-autonomous-ai-af)
 （GPL-2.0-only）；X-T4 适配与注入实现位于 [firmware/ai_af](firmware/ai_af/README.md)。

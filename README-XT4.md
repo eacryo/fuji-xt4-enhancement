@@ -7,7 +7,7 @@
 ## 快速使用
 
 1. 备份 SD 卡照片，建议用相机格式化；关闭自动关机并充满电。
-2. 从 Release 获取固件包，或在仓库根目录本地构建：
+2. 本仓库不发布预构建固件包，也不在 Releases 上传打好的包；请自备 base 后在仓库根目录本地构建：
 
    ```sh
    python3 tools/build_firmware.py --base-dir /path/to/base

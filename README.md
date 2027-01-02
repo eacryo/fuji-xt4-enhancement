@@ -7,7 +7,7 @@
 ## 快速使用（SD 卡冷启动，不写机内闪存）
 
 1. **准备 SD 卡**：备份卡内照片，最好用相机格式化；关闭自动关机并充满电。
-2. **获取固件**：从 Release 下载压缩包，或本地构建：
+2. **构建固件**：本仓库不发布预构建固件包，也不在 Releases 上传打好的包；请自备 base 后本地构建：
 
    ```sh
    python3 tools/build_firmware.py --base-dir /path/to/base
@@ -37,11 +37,11 @@
 
 ---
 
-## 一、使用已构建固件（最快）
+## 一、本地构建并使用固件
 
-### 1. 取得修改版固件包
+### 1. 生成修改版固件包
 
-仓库不提交厂商镜像和构建产物（`artifacts/` 被忽略）。请从项目发布页/Release 取得固件压缩包；在本工作区中，**当前已验证包**就是：
+仓库不提交厂商镜像和构建产物（`artifacts/` 被忽略），也**不会在项目 Release 发布打好的固件压缩包**。请按[第三节](#三自行从原厂固件构建开发者)准备 base 并在本地运行构建命令；默认输出到 `artifacts/xt4-ai-menu/`，也可用 `--output` 指定目录。全新克隆的仓库不包含以下任何构建产物；下面的目录只是当前开发工作区中保留的本地包示例（不随仓库分发）：
 
 ```text
 artifacts/xt4-2.12-hotswap-experimental/
@@ -279,7 +279,7 @@ python3 tools/build_xt4_image.py \
 
 当前 v17 的 base 来自 [Kailujiang/X-T4-SDboot v1.0](https://github.com/Kailujiang/X-T4-SDboot) 的 `X-T4-2.12-SDboot.zip`：它的 `ffboot.bin` 是 **xt4-212-patcher 改版**，带 `REALA ACE` / `NOSTALGIC Neg.` 等附加改动；它不是纯原厂。第三方 base 不在本仓库内，需自行下载并遵守其许可。
 
-1. 从 Releases 下载 `X-T4-2.12-SDboot.zip` 并解压，例如 `/tmp/xt4-sdboot/normal/`（原始 `ffboot.bin` SHA-256 `9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163`）。
+1. 从上游 [Kailujiang/X-T4-SDboot Releases](https://github.com/Kailujiang/X-T4-SDboot/releases) 下载 `X-T4-2.12-SDboot.zip` 并解压，例如 `/tmp/xt4-sdboot/normal/`（原始 `ffboot.bin` SHA-256 `9d1ef1e85e0f48a8e3dbf05e85a906ea81816462f7c6bb23a199419d85203163`）。这里的 Release 指上游 base，本仓库不提供预构建固件包。
 2. 当前 v17 使用 fast `ffinit`。把上一步 openfugaku 生成的 fast `ffinit.bin` 对齐到 X-T4-SDboot base 的期望 CRC（只改 `0x4788` 的 4 字节，fast-read 代码不动）：
 
    ```sh

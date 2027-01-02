@@ -1,0 +1,92 @@
+Face-box size not following face proportion — log finding and fix
+===============================================================
+
+Observed symptom
+----------------
+User reported that the face recognition box sometimes did not grow with the
+face proportion (after the default-LUT face-only image was running).
+
+Analyzed log
+------------
+artifacts/xt4-wifi-logs/AF000040-20270102-232608.LOG
+  header #AFLOG,00000028,00000000,41464435,00000064
+  9,234,944 B, 96,534 events, last tick 1974.15 s
+  build profile: ai-menu-face (no eye/tracker injection; AI face pool injection)
+  E0 events: 21,150 total, 5,507 with count>0, 5,460 valid (face_q8>=96,
+    h 28..406)
+  E2 injection events: 4,843
+  valid detections without E2: 617
+  Of those 617, 167 had a target size class LARGER than the last injected
+  class.  Example seq ~51710-51775: AI face h=131..139 px (size class k=6,
+  128 px) while the last injected box was k=5 (102 px), and no E2 occurred
+  for many consecutive requests.
+
+Root cause
+----------
+In non-tracker builds gfx_ai_af_xt4_inject_pool() returned immediately when
+the stock face pool was non-empty:
+
+    if (pool[0] != 0u) return 0u;
+
+So once the stock AF candidate pool contained an older/smaller candidate, a
+fresh AI detection that crossed into a larger size class could not replace
+it.  The visible stock box kept the old seed size even while the AI face
+height grew.  (The E2 class formula itself was monotonic and correct:
+for all 4,843 injected E2 events, the selected k matched the face height h.)
+
+Fix (firmware/ai_af/ai_af_xt4_readonly.c)
+------------------------------------------
+Non-tracker path now:
+  - checks valid AI sample (face_q8>=96, h 28..406) as before;
+  - still preserves a non-empty stock pool when its size class pool[1] equals
+    the new AI target class;
+  - overrides the non-empty stock pool when the size class differs, writing
+    the current AI candidate (k, quality, x/y) and logging E2.
+An empty pool is still filled as before.
+
+firmware/ai_af/README.md was updated to document the new rule.
+
+Verification
+------------
+tools/test_ai_af_pool_size.py (new focused Unicorn test):
+  same class non-empty stock pool -> preserved byte-for-byte
+  old smaller class non-empty pool -> replaced with current AI candidate
+  empty pool -> filled
+  => PASS against /tmp/xt4-poolfix-build/af3-log.elf
+
+Also PASS: tools/test_xt4_sparse_stage.py (container/stage/fail-closed/full
+ffinit flow), tools/test_ai_af_menu_hooks.py, tools/verify_hotswap.py.
+
+Build artifacts (ai-menu-face, default LUT still STILLS + DISPLAY, no eye/tracker)
+--------------------------------------------------------------------------------
+  raw ffboot.bin sha256
+    a51f89992412dc006e618990fee935afdb2896d14354b7c78ec713d3f547a958
+  raw ffinit.bin sha256
+    96a96b7f5f4aa2f0969b499258e90db3a9835fb2e563b8cd72566f4d3d0345eb
+  HOTSWAP.BIN 43,963 B sha256
+    b73820f5d1f1a6505a541694ebde3a60f39d51fa4f29891b431fed917e39cda9
+  sparse XTS1 ffboot.bin 35,217,408 B sha256
+    5cebd0c0eb576dc3c9af70f02f852436795cd6c340c8ae027bc6209aeffe5429
+  sparse ffinit.bin 43,112 B sha256
+    1d4ea8224eba42806dbd5558c3398537203d3a76e6b43178f6f5f367ec5972fb
+  stage 652 B, container read reduction 50.05% vs raw 70.5 MB.
+
+Remote update (completed 2027-01-02)
+The camera was online on the previous default-LUT face-only base
+(ffboot f5246bd1..., ffinit e6332373...).  The new image was served as an
+XTDL page delta:
+  /tmp/xt4-poolfix-from-lutdefault.delta
+  32,960 bytes, 8 pages (ffboot 7, ffinit 1)
+  sha256 5fd73f2c815d9700c553cab8d2de744bc28fd1de80f07c499547ad1db5ca0561
+  DELTA from 192.168.0.101: sending 32960 bytes, 8 pages,
+    ffboot 35217408 crc=0x104fcf43, ffinit 43112 crc=0x32b3c3ce
+  DELTA finished: status=0 (OK); power-cycle and SD cold-boot
+    (Fn1 + rear dial) to run the new base
+
+Status: new base is on the SD card; the running RAM still holds the previous
+image until cold boot.  After cold boot the face box should update whenever
+the AI face height changes size class, including when the stock pool already
+contains an older smaller candidate.  A real-camera visual retest is needed
+to confirm the box follows face proportion continuously; note the stock AF
+box remains quantized by the 12 seed sizes (32,40,51,...,406 px), so it changes
+at class boundaries rather than scaling pixel-by-pixel.

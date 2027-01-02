@@ -809,10 +809,13 @@ void gfx_ai_af_readonly_frame(const u8 *yyuv, u32 request_id,
 }
 
 #ifdef GFX_AI_AF_INJECT_POOL
-/* Experimental fallback: only fill an EMPTY stock face pool for the exact
- * request whose YYUV frame produced the fresh AI detection.  Existing stock
- * candidates are never overwritten.  The stock eye search / PDAF pipeline
- * still consumes the pool and performs its normal lens control. */
+/* Experimental fallback: inject a fresh AI face candidate for the exact
+ * request whose YYUV frame produced it.  An empty stock pool is filled; a
+ * non-empty pool is also replaced when its size class differs from the new
+ * AI target, so the visible face box can grow/shrink with face proportion.
+ * Candidates already at the same size class are left untouched.  The stock
+ * eye search / PDAF pipeline still consumes the pool and performs its normal
+ * lens control. */
 u32 gfx_ai_af_xt4_inject_pool(u8 *pool, const u32 *work, u32 request_id) {
     static const u16 sizes[12] =
         {32, 40, 51, 64, 81, 102, 128, 161, 203, 256, 323, 406};
@@ -833,7 +836,6 @@ u32 gfx_ai_af_xt4_inject_pool(u8 *pool, const u32 *work, u32 request_id) {
     }
 #else
     if (!g_ai_valid) return 0u;
-    if (pool[0] != 0u) return 0u;
     if (g_ai_h < 28 || g_ai_h > 406) return 0u;
 #endif
 
@@ -859,6 +861,12 @@ u32 gfx_ai_af_xt4_inject_pool(u8 *pool, const u32 *work, u32 request_id) {
     g_ai_pool_k_cy = g_ai_cy;
 #else
     while (k < 11 && (int)g_ai_h * 2 > (int)sizes[k] + (int)sizes[k + 1]) ++k;
+    /* Non-tracker builds used to skip every non-empty stock pool.  That kept
+     * an old 102-px seed while the AI face grew into the 128-px class (and
+     * similarly at every class boundary).  Override only when the target
+     * size class actually changes; same-class stock candidates are kept. */
+    if (pool[0] != 0u && ((volatile u32 *)pool)[1] == (u32)k)
+        return 0u;
 #endif
     int sz = sizes[k];
     /* The record is injected before stock pool_read(), which derives the

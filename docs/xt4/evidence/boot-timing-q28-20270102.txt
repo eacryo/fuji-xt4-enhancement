@@ -117,13 +117,46 @@ Verification:
   tools/test_ai_af_menu_hooks.py => AI menu hooks OK
   tools/verify_hotswap.py => PASS
 
-Remote deployment status at commit time
----------------------------------------
-A q28 server was started on port 18765 with the 12-page delta and the q28
-HOTSWAP.BIN.  The trigger file was armed, but the camera was offline before
-its next poll (it had been online while q27 logs were read).  No
-DELTA from/finished status was observed yet, so q28 deployment is PENDING.
-The one-shot trigger remains armed; once the camera is back in
-"无线TETHER拍摄固定" and polls the server, the 12-page in-place delta should
-complete.  Then power-cycle and cold-boot with Fn1 + rear dial, upload the
-new AF log, and inspect events FA/FB/FC/FE.
+Deployment status and direct reader write
+-----------------------------------------
+At first a q28 server was started on port 18765 with the 12-page delta and
+the q28 HOTSWAP.BIN.  The trigger was armed only after the camera's single
+poll; no further poll or DELTA from/finished was ever logged.  The operator
+reported that the camera froze after trying to update and inserted the SD
+card into the Mac.
+
+Card inspection (before writing):
+  FFBOOT.BIN sha256 f0d3d6d3505a56dd08b78568253429e7e572e53bcc293d89af1ae1b20a8dc9ff
+    = q27 repacked container (16,143,152 B)
+  FFINIT.BIN sha256 cc9ad4cd16e6ef5372188bb27e0467eb5669c315dc8590c81dfcf992f3a63361
+    = q27 matching ffinit (43,112 B)
+  HOTSWAP.BIN sha256 12630fe8a0425073df30095a67cec9bd6515551863c5ff89682153e29c970837
+    = older q25 container (44,219 B)
+  diskutil verifyVolume: OK (exit 0).
+Thus q28 had NOT been written at all: the card still contained the exact q27
+image that had previously cold-booted and produced AF000035, not a partial
+q28 write.  The cause of the reported camera freeze is not established; no
+half-written image or filesystem corruption was present.  q27 introduced PMU
+writes at the timing entry and q28 modifies that path further, so a PMU-related
+or other intermittent boot hang remains a hypothesis to test after q28 boots.
+The stale HOTSWAP.BIN could not explain a normal HS_NET.TXT network boot, but
+was replaced for consistency.
+
+Direct reader write (2027-01-02 late evening):
+  removed all /tmp/xt4-hotswap.* trigger files
+  wrote via Mac mounted volume /Volumes/Untitled:
+    FFBOOT.BIN  = /tmp/xt4-q28-repack-final/ffboot.compact.bin
+                  sha256 ac71fe9ede3791f1bba828e7d95d3e3200e4d689cc68b7b9d73715dced092e52
+    FFINIT.BIN  = /tmp/xt4-q28-repack-final/ffinit.bin
+                  sha256 8122303863157e334849b76d8c72563acb73d199bec9b725f1aa344eb14e3c00
+    HOTSWAP.BIN = /tmp/xt4-bootlog5-build/HOTSWAP.BIN
+                  sha256 ce0897d6141afb131efd69e631f3ca5f6b12f896cdc3c089876b5c3560f0bf94
+  read back all three hashes: match
+  diskutil verifyVolume: "The volume appears to be OK", exit 0
+  diskutil unmount: OK
+
+Next hardware step: insert the card and cold-boot with Fn1 + rear dial, keep
+the camera in "无线TETHER拍摄固定", and upload the new AF log to inspect
+FA/FB/FC/FE.  If q28 also hangs, restore a known-good q26/q25 image via the
+reader before further PMU experiments (q27's PMU writes would then be the
+first suspect).

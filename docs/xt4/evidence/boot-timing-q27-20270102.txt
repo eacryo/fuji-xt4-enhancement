@@ -92,6 +92,51 @@ Remote update q26->q27:
 Status: q27 is on the SD card.  Next hardware step: power-cycle and cold-boot
 with Fn1 + rear dial, then upload AF log and inspect event 0xFC and later 0xFE.
 
+q27 real-camera result (AF000035-20270102-205730.LOG, session 0x23)
+-------------------------------------------------------------------
+FC sequence 3: timestamp 0x48, a=0x504D5531, b=c=d=0.
+FE sequence 0x34: timestamp 0x7D, a=0, b=0x35 (53 RTOS ticks),
+  c=0x41072000 (PMCR reset value: E=0), d=0.
+Thus the q27 handoff and FE calibration flow work, but PMCR.E was already
+clear at the first AI frame and no PMU cycles accumulated in read/decode/post.
+The 0x41072000 value is the Cortex-A7 PMCR reset value (implementer/ID plus
+N=4), not a PMU frequency.  It is not yet known whether ffinit's FileX/SD
+callbacks or application startup cleared E.  q28 adds PMCR/PMCNTENSET readback
+events and re-enables the PMU at decompression entry and at the first AI frame
+for the FE calibration; the next log will identify where it was disabled and
+measure at least the decompression interval.
+
+q28 diagnostics build (not yet on the camera)
+---------------------------------------------
+Record version 4 adds timing[8]=PMCR readback immediately after timing-entry
+setup, timing[9]=PMCNTENSET readback, and timing[10]=the stock RTOS tick
+variable at 0x0005BB64 sampled at decompression end.  At decompression entry:
+if PMCR.E==0, write PMCR=9 (E=1, D=1, no cycle reset) and PMCNTENSET bit31
+before reading t_stage_entry.  The adapter emits:
+  FA: a=timing[8], b=timing[6], c=timing[7], d=PMCR read at AI first frame
+  FB: a=timing[10], b=RTOS tick at AI first frame, c=stage_end, d=AI cycle read
+  FC: unchanged marker/read/decode/post payload
+  FE: cycle-calibration after >=50 RTOS ticks; adapter re-enables PMU with
+      PMCR=9 first if E or D is missing, then takes a fresh first cycle.
+
+q28 build hashes:
+  raw ffboot.bin sha256
+    158b35fc5ae8cfdcaf9b6aa62f689b3c84e830630a1898358dc6ebd4377b0ce9
+  canonical compact ffboot.bin (16,143,390 B) sha256
+    f54db3ff6ba2ab29b12bbb6a7070864240dfd04c9182c8a67fca49df5a136dda
+  canonical ffinit.bin sha256
+    8ee723ad08a4ad6deeb2214f698cad96fae0c15b1e2b70b2945b9e5778e8f5c6
+  HOTSWAP.BIN sha256
+    ce0897d6141afb131efd69e631f3ca5f6b12f896cdc3c089876b5c3560f0bf94
+  stage 1,952 B at 0xFFF13438 (limit 3,016 B)
+  logger fixed symbols still gfx_sd_log_init=0x00895010,
+  gfx_sd_log_emit=0x00895A58.
+
+q28 offline checks: test_xt4_boot_stage, test_ai_af_boot_timing (FA/FB/FC/FE),
+test_ai_af_menu_hooks, and verify_hotswap pass.  See
+boot-timing-q28-20270102.txt for the final equal-length q28 container, the
+12-page q27->q28 delta, and the pending remote deployment status.
+
 Test notes
 ----------
 The older test_ai_af_readonly_adapter.py and test_ai_af_tracker_adapter.py

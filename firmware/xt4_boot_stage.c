@@ -186,8 +186,12 @@ void xt4_boot_timing_entry(void) {
         "mcr p15, 0, r0, c9, c12, 0\n"
         "mov r0, #0x80000000\n"               /* enable cycle counter */
         "mcr p15, 0, r0, c9, c12, 1\n"
-        "mrc p15, 0, r0, c9, c13, 0\n"        /* PMCCNTR at entry */
         "ldr r1, =0x0455b000\n"
+        "mrc p15, 0, r0, c9, c12, 0\n"        /* PMCR readback */
+        "str r0, [r1, #32]\n"                 /* timing[8] */
+        "mrc p15, 0, r0, c9, c12, 1\n"        /* PMCNTENSET readback */
+        "str r0, [r1, #36]\n"                 /* timing[9] */
+        "mrc p15, 0, r0, c9, c13, 0\n"        /* PMCCNTR at entry */
         "str r0, [r1, #8]\n"                  /* timing[2] = boot cycles */
         "ldr r0, =0x504d5531\n"
         "str r0, [r1, #4]\n"                  /* timing[1] = PMU marker */
@@ -206,9 +210,21 @@ __attribute__((section(".text.decomp"), used, noinline))
 void xt4_boot_decompress_stage(void) {
     volatile uint32_t *timing =
         (volatile uint32_t *)(uintptr_t)XT4_BOOT_TIMING_ADDR;
+    timing[6] = pmu_read_control();
+    if ((timing[6] & 1u) == 0u) {
+        /* The fast-read/FileX path may leave the PMU disabled.  Re-enable the
+         * counter (E=1, D=1 /64, no counter reset) so the decompression phase
+         * is measured even if the read phase counter stopped earlier. */
+        __asm__ volatile(
+            "mov r0, #9\n"
+            "mcr p15, 0, r0, c9, c12, 0\n"
+            "mov r0, #0x80000000\n"
+            "mcr p15, 0, r0, c9, c12, 1\n"
+            ::: "r0", "memory"
+        );
+    }
     uint32_t t_enter = pmu_read_cycles();
     timing[3] = t_enter;
-    timing[6] = pmu_read_control();
 
     uint32_t magic = load32(COMPRESSED_BASE + 0u);
     uint32_t version = load32(COMPRESSED_BASE + 4u);
@@ -258,6 +274,7 @@ void xt4_boot_decompress_stage(void) {
     uint32_t t_end = pmu_read_cycles();
     timing[4] = t_end;
     timing[7] = pmu_read_control();
+    timing[10] = load32(0x0005BB64u);
     timing[5] = XT4_BOOT_TIMING_VERSION;
     __asm__ volatile("dsb sy" ::: "memory");
 }

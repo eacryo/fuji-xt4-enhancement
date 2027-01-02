@@ -1,0 +1,129 @@
+X-T4 q28 PMU diagnostics and minimal q27->q28 remote delta (2027-01-02)
+=======================================================================
+
+q27 real-camera result
+----------------------
+q27 was remotely written (q26->q27: 47 pages, 193,484 bytes, status=0).
+The cold-boot log AF000035-20270102-205730.LOG (session 0x23) contains:
+
+  FC sequence 3: time 0x48, a=0x504D5531, b=c=d=0
+  FE sequence 0x34: time 0x7D, a=0, b=0x35 (53 ticks),
+     c=0x41072000, d=0
+
+0x41072000 is the Cortex-A7 PMCR reset value (implementer/ID plus N=4), with
+E=0 and D=0.  The FE tick delta (53 * 10 ms) works, but the PMU cycle counter
+accumulated nothing.  The FC marker means the handoff record at 0x0455B000
+was intact.  It was unresolved whether the FileX/fast-read callback path or
+application startup cleared PMU E.  q27 cannot convert boot phases to seconds.
+
+q28 diagnostics
+---------------
+Boot timing record version 4 (same magic/marker at 0x0455B000):
+  0 magic 0x42544D31
+  1 marker 0x504D5531 ('PMU1')
+  2 boot PMCCNTR (PMCR.D=1, /64 cycles)
+  3 stage-entry PMCCNTR
+  4 stage-end PMCCNTR
+  5 version 4
+  6 PMCR at stage entry
+  7 PMCR at stage end
+  8 PMCR read back immediately after timing-entry setup
+  9 PMCNTENSET read back after timing-entry setup
+ 10 stock RTOS tick variable 0x0005BB64 sampled at stage end
+
+At decompression entry, if PMCR.E==0, q28 writes PMCR=9 (E=1, D=1, no P/C
+reset) and PMCNTENSET bit31 before reading t_stage_entry.  The AI adapter
+emits:
+  FA: a=timing[8], b=timing[6], c=timing[7], d=PMCR at AI first frame
+  FB: a=timing[10], b=RTOS tick at AI first frame, c=stage_end, d=AI cycle read
+  FC: a=marker, b=read cycles, c=decode cycles, d=post cycles
+  FE: after >=50 RTOS ticks, cycle delta/tick delta/PMCR/current cycle; if
+      PMU E or D is missing at the first AI frame, the adapter re-enables it
+      (PMCR=9) before taking a fresh first cycle for calibration.
+
+Interpretation once q28 boots:
+- FA.a tells whether the timing-entry PMU setup stuck (expected E=1,D=1).
+- FA.b tells whether the PMU was still enabled at decompression entry.
+  If FA.a has E=1 and FA.b has E=0, the FileX/fast-read callback cleared it.
+- FA.d tells whether application startup left the PMU enabled.
+- FB.a/b/c/d and FC.d check whether the stock RTOS tick was already running
+  at decompression end; if both are non-zero and consistent, the post phase
+  can be cross-checked in 10 ms tick units.
+- If FC.b/c/d and FE.a are non-zero, seconds = phase_cycles * FE.b /
+  (6400 * FE.a), with FE.c confirming E=1,D=1.
+
+q28 build artifacts (canonical)
+-------------------------------
+  raw ffboot.bin sha256
+    158b35fc5ae8cfdcaf9b6aa62f689b3c84e830630a1898358dc6ebd4377b0ce9
+  canonical compact ffboot.bin (16,143,390 B) sha256
+    f54db3ff6ba2ab29b12bbb6a7070864240dfd04c9182c8a67fca49df5a136dda
+  canonical ffinit.bin sha256
+    8ee723ad08a4ad6deeb2214f698cad96fae0c15b1e2b70b2945b9e5778e8f5c6
+  HOTSWAP.BIN sha256
+    ce0897d6141afb131efd69e631f3ca5f6b12f896cdc3c089876b5c3560f0bf94
+  stage 1,952 B at 0xFFF13438 (limit 3,016 B)
+  logger fixed symbols remain gfx_sd_log_init=0x00895010,
+  gfx_sd_log_emit=0x00895A58.
+
+q28 equal-length repack (on-card, q27-compatible length)
+--------------------------------------------------------
+  repacked ffboot.compact.bin 16,143,152 B sha256
+    ac71fe9ede3791f1bba828e7d95d3e3200e4d689cc68b7b9d73715dced092e52
+  matching ffinit.bin 43,112 B sha256
+    8122303863157e334849b76d8c72563acb73d199bec9b725f1aa344eb14e3c00
+  hybrid test ffboot.bin 70,504,448 B sha256
+    11c5e6db4553a4fcbad1cc9b54aed4ec95a3bdca733c6cfd19705c105cced8eb
+  container CRC32 0x0659f0e2; ffinit CRC32 0xb4470fc0 (configuration at
+  0x4780: addr 0x05000000, length 16,143,152, CRC 0x0659f0e2, workspace
+  0x04340000; duplicated length/CRC at 0x4784).
+
+Minimal-delta method:
+- q27 repacked LZ4 streams were reused wherever possible.  In q28 raw only
+  nine pages differ from q27: 0x87a-0x87d, 0x892, 0x898 (run4/5, code/data
+  changes) and single bytes at 0x1022+0xf84, 0x1fd7+0x974, 0x1fd8+0x5e8
+  (run14/run21).  The changed run14/run21 bytes are literals in the q27
+  compressed streams, so the streams keep their exact q27 lengths and only
+  the corresponding compressed literal bytes are changed:
+    run14 stream offset 0x12ee (0x12 -> 0x2d)
+    run21 stream offsets 0xd4af4 (0x84 -> 0x9f), 0xd522b (0x5e -> 0x79)
+- Run4: preserve q27 acceleration-2 stream, patch six literal bytes for q28,
+  re-encode the tail from token 380 (-30 B), yielding 111,782 B.
+- Run5: q28 8 KiB block's optimal LZ4 HC level-9 output is 3,630 B versus
+  q27's 3,604 B slot; rec4's 30-byte reduction moves this record back to
+  q27's rec6 offset, then 4-byte alignment padding is inserted.
+- Run6/run7: q27 streams plus three/one changed literal bytes respectively,
+  lengths unchanged.  All other runs are byte-identical to q27.
+- Total payload is exactly 16,139,056 B.  See /tmp/build_q28_repacked.py
+  (local artifact, not committed) for the exact construction.
+
+Remote delta q27->q28:
+  /tmp/xt4-q28-repack-final/xt4-q28-from-q27.delta
+  49,424 bytes, 12 pages total: ffboot 10 pages + ffinit 2 pages
+  target CRCs: ffboot 0x0659f0e2, ffinit 0xb4470fc0
+  delta sha256 89e87b22e07aba300cd22035b26abadb1095c0cf85c6ae81e1cd1a22cb4fe2e8
+  changed ffboot pages: 0x0, 0x2b8-0x2bb, 0x2bf, 0x2c2, 0x361, 0x752-0x753
+  (compared with 1207 pages for a naive q28 repack that shifted run21 and
+  later compressed payloads).
+
+Verification:
+  verify_container(repacked compact, q28 raw) => PASS (raw CRC 0xca49fa8e)
+  tools/test_xt4_boot_stage.py --raw-ffboot q28 raw --ffinit repacked --boot-ffboot hybrid
+    => ffinit_load accepts 70.5MB card file but requests 16.14MB payload OK
+    => fast-read timing entry handoff OK
+    => ffinit LZ4 stage OK: 16,143,152 -> 70,504,448 raw bytes
+    => corrupt header fails closed (PC 0xfff13594) OK
+  tools/test_ai_af_boot_timing.py => FA/FB/FC/FE event flow OK
+  tools/test_ai_af_menu_hooks.py => AI menu hooks OK
+  tools/verify_hotswap.py => PASS
+
+Remote deployment status at commit time
+---------------------------------------
+A q28 server was started on port 18765 with the 12-page delta and the q28
+HOTSWAP.BIN.  The trigger file was armed, but the camera was offline before
+its next poll (it had been online while q27 logs were read).  No
+DELTA from/finished status was observed yet, so q28 deployment is PENDING.
+The one-shot trigger remains armed; once the camera is back in
+"无线TETHER拍摄固定" and polls the server, the 12-page in-place delta should
+complete.  Then power-cycle and cold-boot with Fn1 + rear dial, upload the
+new AF log, and inspect events FA/FB/FC/FE.

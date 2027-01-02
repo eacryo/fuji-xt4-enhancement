@@ -69,7 +69,8 @@ def main() -> int:
     uc.mem_write(LOG_EMIT, struct.pack("<I", 0xE12FFF1E))
     uc.mem_write(RTOS_TICK, struct.pack("<I", 0xE12FFF1E))
     uc.mem_write(TIMING, struct.pack(
-        "<8I", 0x42544D31, MARKER, 1000, 2000, 3000, 3, 15, 15))
+        "<11I", 0x42544D31, MARKER, 1000, 2000, 3000, 4, 15, 15,
+        15, 0x80000000, 7))
 
     frame = syms["gfx_ai_af_readonly_frame"]
     for _ in range(3):
@@ -84,13 +85,19 @@ def main() -> int:
             raise SystemExit("frame did not return to sentinel")
         tick[0] += 61
 
-    if len(events) != 2:
-        raise SystemExit(f"expected FC+FE events, got {events}")
-    fc, fe = events
+    if len(events) != 4:
+        raise SystemExit(f"expected FA+FB+FC+FE events, got {events}")
+    diag, tickdiag, fc, fe = events
+    if diag[:4] != (0xFA, 15, 15, 15):
+        raise SystemExit(f"unexpected FA diagnostic {diag}")
+    if tickdiag[:3] != (0xFB, 7, 69):
+        raise SystemExit(f"unexpected FB tick diagnostic {tickdiag}")
     if fc[:4] != (0xFC, MARKER, 1000, 1000):
         raise SystemExit(f"unexpected FC payload {fc}")
     if fe[0] != 0xFE or fe[2] != 61:
         raise SystemExit(f"unexpected FE calibration {fe}")
+    print(f"FA={diag}")
+    print(f"FB={tickdiag}")
     print(f"FC={fc}")
     print(f"FE={fe}")
     print("q27 PMU boot timing FC/FE event flow OK")

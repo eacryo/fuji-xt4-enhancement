@@ -104,9 +104,24 @@ static void ai_log_boot_timing_once(void) {
     u32 start = bt[2];
     u32 stage = bt[3];
     u32 end = bt[4];
+    u32 ai_pmcr = ai_timing_pmu_control();
     u32 now = ai_timing_pmu_cycles();
     u32 tick = ai_timing_rtos_tick();
-    g_ai_boot_pmu_first_cycle = now;
+    AI_LOG_EMIT(0xFAu, bt[8], bt[6], bt[7], ai_pmcr);
+    AI_LOG_EMIT(0xFBu, bt[10], tick, end, now);
+    if ((ai_pmcr & 0x9u) != 0x9u) {
+        /* Enable the PMU for the FE calibration if application startup reset
+         * it.  Re-enable without resetting P/C, then take a fresh first
+         * cycle so FE always measures a valid interval. */
+        __asm__ volatile(
+            "mov r0, #9\n"
+            "mcr p15, 0, r0, c9, c12, 0\n"
+            "mov r0, #0x80000000\n"
+            "mcr p15, 0, r0, c9, c12, 1\n"
+            ::: "r0", "memory"
+        );
+    }
+    g_ai_boot_pmu_first_cycle = ai_timing_pmu_cycles();
     g_ai_boot_pmu_first_tick = tick;
     g_ai_boot_pmu_cal_pending = 1u;
     AI_LOG_EMIT(XT4_LOG_BOOT_TIMING, XT4_BOOT_TIMING_PMU_MARKER,

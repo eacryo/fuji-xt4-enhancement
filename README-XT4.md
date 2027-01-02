@@ -19,6 +19,8 @@
 5. 生效后可在 `AF/MF SETTING` 看到 `AI AF MODE`，在 `IMAGE QUALITY` 看到 LUT 菜单，在 Fn/Q 菜单看到 `AI AF MODE`、`LUT SELECT`。
 6. 正常关机、拔卡或普通开机即可回到原厂；修改版不写机内闪存。
 
+> **远程写卡（Wi‑Fi）**：首次必须先用读卡器写入 `FFBOOT.BIN`、`FFINIT.BIN`、`HOTSWAP.BIN` 并按 Fn1 + 后拨轮启动修改版。之后在卡根目录放 `HS_NET.TXT`，内容写**运行服务端的电脑**局域网 `IP:端口`（如 `192.168.0.100:18765`，不是相机 IP）；相机连 2.4 GHz Wi‑Fi 并选“无线TETHER拍摄固定”，电脑运行 `tools/hotswap_server.py`，默认 DISARMED，需显式创建触发文件。在线容器热换只改 RAM；更新 base 推荐等长 4 KiB 页差分（成功后关机冷启动），旧整包 `sdota` 中断可能丢 `FFBOOT.BIN` 并损坏 exFAT。完整前提、命令、差分包生成和恢复步骤见 [README 的远程更新章节](README.md#二远程更新wifi)。
+
 AI AF 的纯整型推理、FaceHeadDet-V4 / EyeHead-V4 权重、SMLAD 内核与追踪状态机来自
 [joker08267/gfx100s-autonomous-ai-af](https://github.com/joker08267/gfx100s-autonomous-ai-af)
 （GPL-2.0-only）；X-T4 适配与注入实现位于 [firmware/ai_af](firmware/ai_af/README.md)。
@@ -58,6 +60,8 @@ AI AF 的纯整型推理、FaceHeadDet-V4 / EyeHead-V4 权重、SMLAD 内核与�
 
 ## 当前测试包
 
+> 仓库不附带预构建固件包；下面列出的 `artifacts/` 只是本地历史实验产物，被 `.gitignore` 忽略、clone 后不存在。请用自己的构建产物；历史差分包只适用于其对应的旧 base，不能直接更新当前卡。
+
 本地构建产物（`artifacts/` 被 `.gitignore` 忽略，不随仓库提交）：
 
 **当前推荐：`artifacts/xt4-2.12-hotswap-experimental/`**（**v17**：xt4-212 base + fast `ffinit` + 安全 FULL AF/眼 + logger + LUT 菜单 + 固定跳转表/热更控制器 + 局域网 TCP + 无线日志拉取 + 页差分）。包内包含 `ffboot.bin`、`ffinit.bin`（**拷到卡上时实际文件名必须是 `FFBOOT.BIN` / `FFINIT.BIN` 大写**）、`HOTSWAP.BIN`、`sdota-delta.bin`（v16→v17）、`HS_NET.TXT`、`HS_NET.TXT.example`、`LUT.CUB`、`README.txt`、`SHA256SUMS`、`build-report.json`、`rollback.json`：
@@ -67,7 +71,7 @@ AI AF 的纯整型推理、FaceHeadDet-V4 / EyeHead-V4 权重、SMLAD 内核与�
 - `HOTSWAP.BIN` SHA-256：`b77ca0a442b7f7bbd22a4f4dbfeee46f36286cb70427712f61036df395f1dfbd`
 - `sdota-delta.bin` SHA-256：`702faf7756824b3373c66c28b69ec6af412f6af2d98869ca446fb8ae73d3a7cd`（24,728 字节、6 页）
 
-用法：卡根目录放 `FFBOOT.BIN`、`FFINIT.BIN` 和改好 IP 的 `HS_NET.TXT`（例如 `192.168.0.101:18765`；可从 `HS_NET.TXT.example` 复制修改）；LUT 文件放在 `LTn/` 子目录（例如 `LT1/BW.CUB`），由 IMAGE QUALITY 菜单选择。相机用 Fn1 + 后拨轮 SD 冷启动，并先按原厂方式连接 2.4 GHz Wi-Fi、选“无线TETHER拍摄固定”。电脑运行：
+用法：卡根目录放 `FFBOOT.BIN`、`FFINIT.BIN` 和改好 IP 的 `HS_NET.TXT`（例如 `192.168.0.100:18765`，写运行服务端电脑的局域网 IP；可从 `HS_NET.TXT.example` 复制修改）；LUT 文件放在 `LTn/` 子目录（例如 `LT1/BW.CUB`），由 IMAGE QUALITY 菜单选择。相机用 Fn1 + 后拨轮 SD 冷启动，并先按原厂方式连接 2.4 GHz Wi-Fi、选“无线TETHER拍摄固定”。电脑运行：
 
 ```sh
 PYTHONUNBUFFERED=1 python3 tools/hotswap_server.py \

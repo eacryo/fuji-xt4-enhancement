@@ -96,9 +96,9 @@ artifacts/xt4-2.12-hotswap-experimental/
    cp "$PKG/ffinit.bin" "$DISK/FFINIT.BIN"
    cp "$PKG/HOTSWAP.BIN" "$DISK/HOTSWAP.BIN"
 
-   # 要远程更新：复制配置模板，并把内容改成电脑局域网 IP:端口
+   # 要远程更新：复制配置模板，并把内容改成运行服务端电脑的局域网 IP:端口
    cp "$PKG/HS_NET.TXT.example" "$DISK/HS_NET.TXT"
-   # 例如 192.168.0.101:18765；只做离线使用时可以不放 HS_NET.TXT
+   # 例如 192.168.0.100:18765（不是相机 IP）；只做离线使用时可以不放 HS_NET.TXT
    ```
 
    现有日志 `AF*.LOG`、`LUT.CFG`、`FFDB/` 等可以保留。`LUT.CFG` 已不再读取。
@@ -143,38 +143,63 @@ artifacts/xt4-2.12-hotswap-experimental/
   - **生效媒体范围**：`STILLS + DISPLAY` 作用于相机渲染的静帧（直出 JPG / HEIF）和取景/显示；`DISPLAY ONLY` 只作用于 EVF/LCD/取景显示，不影响静帧成片。**不会改写 RAW（.RAF）中的传感器数据**；RAW+JPG 时是 JPG 带效果，电脑 RAW 软件仍需自行加载同一个 `.cube`。RAW 内嵌预览和机内 RAW 转换是否带 LUT 尚未单独验证。当前 X-T4 版本只对静帧和取景路径做了实现/模拟器验证，**视频成片尚未验证，不保证生效**；测视频请用 OFF 与 STILLS + DISPLAY 各录一段对比。
   - 当前 LUT 菜单代码已通过模拟器回归；v17 真机已冷启动成功，**三行显示与实际出图仍建议你目视确认一次**。
 - **日志**：卡根目录 `AFxxxxxx.LOG` 记录 AF/眼与控制器事件；每行 8 个十六进制字段（序号、事件、时间戳 lo/hi、a/b/c/d）。事件 `0xBD` 是启动构建标记，v17 为 `a=0x00111601`、`b=2`。
-- **Wi‑Fi**：只有需要远程更新/拉日志时才配置。相机用原厂功能连接 **2.4 GHz** Wi‑Fi，连接模式选“**无线TETHER拍摄固定**”；`HS_NET.TXT` 写电脑局域网 `IP:端口`（如 `192.168.0.101:18765`）。进入 TETHER 界面后 AF 钩子可能暂停，退出 TETHER 后可继续拍摄，RAM 中的修改版仍在。
+- **Wi‑Fi**：只有需要远程更新/拉日志时才配置。相机用原厂功能连接 **2.4 GHz** Wi‑Fi，连接模式选“**无线TETHER拍摄固定**”；`HS_NET.TXT` 写**运行服务端电脑**的局域网 `IP:端口`（如 `192.168.0.100:18765`，不是相机 IP）。进入 TETHER 界面后 AF 钩子可能暂停，退出 TETHER 后可继续拍摄，RAM 中的修改版仍在。
 
 ---
 
 ## 二、远程更新（Wi‑Fi）
 
-服务端在仓库目录运行，默认 **DISARMED**，只有你显式触发才发送：
+远程写卡不是 clone 仓库后就能直接对原厂相机执行：相机必须先运行包含热更控制器的**修改版固件**，再由电脑上的 `tools/hotswap_server.py` 服务端通过局域网 TCP 下发指令和数据，相机端用原厂 FileX 写入 SD 卡。全程只写 SD 卡，**不写机内 flash/NOR**。
+
+### 1. 首次写卡必须用读卡器（每张新卡/新相机一次）
+
+1. 按前两节在本地构建，得到 `ffboot.bin`、`ffinit.bin`、`HOTSWAP.BIN`。仓库不附带预构建固件包；下文出现的 `artifacts/xt4-2.12-hotswap-experimental/` 等只是我们本地历史实验产物，被 `.gitignore` 排除，clone 后不存在，请替换成自己的构建目录。
+2. 用 Mac/读卡器把 SD 卡挂载后删除旧的 `ffboot.bin`/`ffinit.bin`，将构建产物以**大写**文件名写入卡根目录：`FFBOOT.BIN`、`FFINIT.BIN`、`HOTSWAP.BIN`。要远程操作时，再写入 `HS_NET.TXT`（见下）。写后校验哈希、`sync` 并安全卸载。
+3. 把卡插回相机，按 **Fn1 + 后拨轮**冷启动修改版。原厂固件和仅含旧版固件的卡不会响应远程服务。
+
+### 2. 相机联网配置
+
+- 卡根目录的 `HS_NET.TXT` 只有一行，内容是**运行 `hotswap_server.py` 的电脑/服务器**的局域网地址和端口，例如 `192.168.0.100:18765`（示例中电脑是 `.100`，相机是 `.101`，**不要写成相机 IP**）。文件上限 63 字节；支持 `IP:端口`、`IP 端口` 或只写 `IP`（默认端口 18765）。
+- 相机和电脑必须在同一局域网；相机用原厂菜单连接 **2.4 GHz** Wi‑Fi，连接模式选“**无线TETHER拍摄固定**”。防火墙需放行服务端 TCP 端口（默认 18765）。
+- 相机启动修改版后才会每约 2 秒主动轮询服务端。`HS_NET.TXT` 存在时走 Wi‑Fi 路径；没有它时只会轮询卡上的 `HOTSWAP.BIN`，不能远程更新。
+- 进入 TETHER 界面时 AF 钩子可能暂停，更新完成后可退出 TETHER 继续拍摄，热换到 RAM 的模块不会因此回退。
+- 协议是**明文 TCP + CRC32，无认证/加密**，只适合可信局域网，不要把端口暴露到公网。
+
+### 3. 启动服务端
+
+在仓库目录运行，把所有路径换成自己的构建产物和差分包。服务端默认 **DISARMED**，只有显式创建触发文件（或交互输入命令）才发送一次；每次请求都会重新读取对应文件：
 
 ```sh
-cd /Users/ceres/IdeaProjects/fuji-xt4-face
+cd /path/to/fuji-xt4-enhancement
 PYTHONUNBUFFERED=1 python3 tools/hotswap_server.py \
-  --container artifacts/xt4-2.12-hotswap-experimental/HOTSWAP.BIN \
+  --container /path/to/your/build/HOTSWAP.BIN \
   --bind 0.0.0.0 --port 18765 \
   --trigger-file /tmp/xt4-hotswap.arm \
   --log-trigger-file /tmp/xt4-hotswap.log \
   --log-dir artifacts/xt4-wifi-logs \
-  --delta-file /path/to/matching-delta.bin \
-  --delta-trigger-file /tmp/xt4-hotswap.delta
+  --delta-file /path/to/matching-current-to-target.delta \
+  --delta-trigger-file /tmp/xt4-hotswap.delta \
+  --sdota-ffboot /path/to/your/build/ffboot.bin \
+  --sdota-ffinit /path/to/your/build/ffinit.bin \
+  --sdota-trigger-file /tmp/xt4-hotswap.sdota
 ```
 
-确认服务端日志里出现相机轮询后，在另一个终端执行：
+服务端日志出现 `[hotswap] camera <相机IP> polling ...` 才表示相机已连上。启动前先删除可能残留的一次性触发文件，避免服务一启动就自动下发旧操作；确认配置和服务端输出后再触发。
 
-| 目的 | 命令 | 说明 |
-|---|---|---|
-| 更新 AF/眼模块（约 45 KB） | `touch /tmp/xt4-hotswap.arm` | 在线 A/B 热换，不需要重启；成功写 `HSxxxxxx.TXT`（`slot=1`） |
-| 拉取当前 AF 日志 | `touch /tmp/xt4-hotswap.log` | 保存到 `artifacts/xt4-wifi-logs/AFxxxxxx-时间戳.LOG` |
-| 更新 base（推荐，4 KiB 页差分） | `touch /tmp/xt4-hotswap.delta` | 必须使用与卡上当前 base 匹配的差分包；完成后关机、Fn1+后拨轮冷启动 |
-| 更新 base（旧整包方式） | `touch /tmp/xt4-hotswap.sdota` | **不再推荐**：约 70.5 MB 整文件写卡，无原子回滚 |
+### 4. 三种远程操作：更新什么、何时生效
 
-### 生成新的 base 差分包
+| 目的 | 触发（另一个终端） | 实际写入位置与生效方式 | 风险/建议 |
+|---|---|---|---|
+| 在线热换 AF/眼模块（约 45 KB） | `touch /tmp/xt4-hotswap.arm` | 只通过 `HOTSWAP.BIN` 换 RAM 里的 A/B 模块，不写 SD base；立即可用，**重启后回到卡上的 base** | 要求容器 ABI/固定入口与当前固件匹配；定期重启仍会运行卡上旧版 |
+| 远程更新 base（**推荐**，4 KiB 页差分 `cmd=4`） | `touch /tmp/xt4-hotswap.delta` | 相机原地 `mode 2` 改写卡上 `FFBOOT.BIN`/`FFINIT.BIN` 中变化的页；逐页校验旧页 CRC、新页 CRC，并用独立句柄回读。成功回 `status=0` 后**关机，Fn1+后拨轮冷启动**才运行新 base | 必须新旧**文件长度相同**且旧 base 与卡上完全匹配；只传变化页，最省时且不删除目录项；仍非原子事务、无自动回滚 |
+| 拉取当前 AF 日志 | `touch /tmp/xt4-hotswap.log` | 相机上传当前 `AF*.LOG`，保存到 `artifacts/xt4-wifi-logs/AFxxxxxx-时间戳.LOG` | 可随时使用；不会写 base |
+| 远程整包覆盖 base（旧 `cmd=3` SD_OTA，**不再推荐**） | `touch /tmp/xt4-hotswap.sdota` | 相机联网接收完整 `ffboot.bin` + `ffinit.bin`，经 FileX `mode 1` 创建/覆盖旧文件；成功也需冷启动 | **高风险**：会先移除/截断旧 `FFBOOT.BIN`，传较大文件期间断链可能留下缺失的启动文件并损坏 exFAT 位图。首次部署、文件长度变化或没有读卡器恢复条件时不要用 |
 
-当前卡是 v17；要升级到下一个版本，必须从 **当前卡上的 base** 和目标版本重新生成差分包：
+在线热换成功可看服务端回包和日志；base 页差分成功后服务端会打印 `DELTA finished: status=0 (OK); power-cycle and SD cold-boot`。成功后仍运行旧 RAM 镜像，必须断电/关机再以 **Fn1 + 后拨轮**冷启动；之后可拉日志确认启动标记，或关机取卡核对 `FFBOOT.BIN` / `FFINIT.BIN` 哈希和 `diskutil verifyVolume`。
+
+### 5. 生成与当前卡匹配的 base 差分包
+
+仓库里的 `sdota-delta.bin` 示例（若你的本地历史包中还有）只是历史版本（如 v16→v17）的差分，**不能**直接用于当前版本或其他人的卡。差分必须从**卡上当前版本**到目标版本重新生成：
 
 ```sh
 python3 tools/make_sdota_delta.py \
@@ -183,11 +208,17 @@ python3 tools/make_sdota_delta.py \
   --output /tmp/xt4-delta-next.bin
 ```
 
-要求两个文件在新旧版本之间长度不变；生成器只打包实际变化的 4 KiB 页。把 `--delta-file` 指向新的差分包后触发 `/tmp/xt4-hotswap.delta`。相机逐页：校验旧页 CRC（不匹配 `status=9`，该页不写）→ 接收并校验新页 → `mode 2` 写入 → 独立读句柄回读校验；服务端实时显示每页阶段和最终状态。
+`FFBOOT.BIN` 与 `FFINIT.BIN` 在新旧版本之间必须**长度逐一相同**；生成器只打包实际变化的 4 KiB 页。若目标包含压缩启动（XT4Z）且压缩后长度与旧版不同，需要先把目标重新分块/调整 LZ4 编码参数，使卡上 `FFBOOT.BIN` 总长度与旧版一致，再生成差分；q25→q26 就是这样把 3247 页的差异缩到 47 页（193,484 字节）并远程成功。详见 [BOOT-SPEED-REDUCTION.md](docs/xt4/BOOT-SPEED-REDUCTION.md) 和 [q26 真机记录](docs/xt4/evidence/boot-timing-q26-20270102.txt)。
 
-成功后相机仍运行旧 RAM 镜像，必须关机，再用 **Fn1 + 后拨轮**冷启动。随后可 `touch /tmp/xt4-hotswap.log` 拉日志确认 `0xBD` 标记，或关机取卡核查 `FFBOOT.BIN` / `FFINIT.BIN` 哈希和 `diskutil verifyVolume`。失败恢复与协议详见 [SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md)。
+把 `--delta-file` 指向新差分包并重启服务端后触发 `.delta`。相机逐页：校验旧页 CRC（不匹配返回 `status=9`，该页不写）→ 接收并校验新页 → `mode 2` 写入 → 独立读句柄回读校验；服务端实时显示每页阶段和最终状态。
 
-> 页差分不是原子事务、无自动回滚。写入中断可能留下部分页已更新的混合镜像；此时不要反复重试不匹配的差分，关机后用读卡器重新写入完整的已验证 base。网络为明文 TCP + CRC32，无认证/加密，只用于可信局域网。
+### 6. 失败恢复与安全边界
+
+- **页差分失败**（`status=9` 等）：不要反复重试不匹配的差分；关机后把卡插回读卡器，重新写入完整的已验证 base。写入中断可能留下部分页已更新的混合镜像，不要用这种卡启动。
+- **整包 SD_OTA 中断**：如果相机卡死或服务端报 `Broken pipe`，直接关机/断电取卡。用读卡器检查卡根是否还完整存在 `FFBOOT.BIN`；缺失或文件系统损坏时在 Mac 执行 `diskutil repairVolume /Volumes/Untitled`（卷名按实际替换），确认 `diskutil verifyVolume` 通过后再写入完整 base。我们在真机上实际遇到过写入约 3.4 MB 时断链、`FFBOOT.BIN` 丢失和 exFAT active bitmap 需修复；修复并重写完整 base 后才恢复。
+- 远程更新只改 SD 卡；在线热换只改 RAM。两者都不会覆盖相机机内固件，普通开机/拔卡即可回到原厂。
+
+更完整的协议、状态码、实验与风险记录见 [HOTSWAP.md](docs/xt4/HOTSWAP.md)、[SD-OTA-AND-DELTA.md](docs/xt4/SD-OTA-AND-DELTA.md)；压缩启动细节见 [BOOT-SPEED-REDUCTION.md](docs/xt4/BOOT-SPEED-REDUCTION.md)。
 
 ---
 

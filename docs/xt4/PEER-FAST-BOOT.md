@@ -4,6 +4,8 @@
 > 主题：FUJIFILM X-T4 2.12 SD 卡冷启动；只做公开资料核实与路线对照。本文不提供、也不建议任何绕过校验或写入机内 flash/NOR 的操作。  
 > 证据标签：**[真机]** 真实相机观测；**[作者]** 作者/项目文档声称；**[离线]** 模拟器、静态分析或离线校验；**[估算]** 推算。不同机型、卡、计时口径的秒数不能直接横比。
 
+> **2027-01-02 收尾实测更新**：q28 已上机（session `0x24`），解压+清零阶段实测 **10.96 s**；同内容 raw fast-read 对照（session `0x26`，raw 日志只有预期内的 `FD`，无新 `FA/FB/FC/FE`）操作者体感约 **14 s**，而 XT4Z 压缩版约 **17–20 s**。因此当前 XT4Z 方案暂不采用，保留 raw fast-read 为基线；下一步优先研究 xt3-cfw 式段表跳零直读（无解压）。详见 [q28 证据](evidence/boot-timing-q28-20270102.txt)。
+
 **检索快照（GitHub main，2027-01-02）**：openfugaku/openfugaku-tools 与 justjake/fujimod 当时均返回 `c12db833931a`（2027-01-02T13:00:24Z）；johnborillo/xt3-cfw `1ac513674cdf`（2026-11-10）；Kailujiang/X-T4-SDboot `b0dadce2ed83`（2026-12-22）；YutingXu/GFX100SFirmwarePatch `eb4f15e216a5`（2026-12-24）；XT4-research/xt4-212-patcher `8cc117459692`（2026-12-02）。FujiMod PR #264 已合并。
 
 ## 0. 结论

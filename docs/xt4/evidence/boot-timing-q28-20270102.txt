@@ -214,3 +214,37 @@ raw fast-read vs XT4Z, before choosing further boot work.  The stale q28
 delta armed from the earlier attempt was also sent when the camera came
 online after the direct write; it reported status=9 (base page CRC mismatch)
 on record 0 because the card was already q28, so no page was written.
+
+Same-content raw fast-read A/B (AF000038-20270102-215028.LOG, session 0x26)
+--------------------------------------------------------------------------
+After the q28 compressed measurement, the same q28 raw ffboot content was
+written as the plain raw fast-read pair:
+  FFBOOT.BIN = /tmp/xt4-q28-raw-reader/FFBOOT.BIN (70,504,448 B)
+    sha256 158b35fc5ae8cfdcaf9b6aa62f689b3c84e830630a1898358dc6ebd4377b0ce9
+  FFINIT.BIN = /tmp/xt4-q28-raw-reader/FFINIT.BIN (43,112 B, unmodified
+    fast-read entry pointer 0xfff14198, no XT4Z timing entry)
+    sha256 77faf8a3e37f4f28370d63d93a355ae5ed7a51423a2a7ee5a75004bebe7c31c0
+  HOTSWAP.BIN sha256
+    ce0897d6141afb131efd69e631f3ca5f6b12f896cdc3c089876b5c3560f0bf94
+  hashes read back, diskutil verifyVolume OK, unmounted.
+
+The raw cold-boot log AF000038-20270102-215028.LOG (session 0x26) contains:
+  seq 3 event 0xFD: a=0x0455B000,
+    b=0x5EF7EFFF, c=0xFEE7D6FE, d=0xFEEBFFFB
+  (no FA/FB/FC/FE events)
+  event 0xBD: a=0x00111602, b=3
+This is the expected raw-boot signature: raw ffinit does not write the
+timing record, so the q28 AI diagnostic finds garbage at 0x0455B000 and
+emits FD.  It does not mean the raw boot failed.
+
+Operator stopwatch results (same boot-card context, separate cold boots):
+  q28 XT4Z compressed: about 20 s (later re-boot observed about 17 s)
+  q28 raw fast-read:   about 14 s
+The raw fast-read is about 3-6 s faster.  The directly measured ~10.96 s
+decompression stage is larger than the SD-read savings from shrinking the
+file from 70.5 MB to 16.14 MB.  Conclusion: XT4Z is not worth keeping for
+now; use raw fast-read as the baseline.  The next promising route is the
+xt3-cfw-style segment-table sparse direct read (no decompression): the raw
+image has 8,616 zero pages (50.06%), so reading only non-zero pages would
+read about 35.2 MB instead of 70.5 MB.  That requires a new XP4 sparse
+loader; no upstream X-T4 implementation exists (see PEER-FAST-BOOT.md).

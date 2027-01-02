@@ -7,8 +7,11 @@ import struct
 import zlib
 from pathlib import Path
 
-from unicorn import UC_ARCH_ARM, UC_MODE_ARM, UC_PROT_ALL, Uc
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_SP
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, UC_PROT_ALL, Uc
+from unicorn.arm_const import (
+    UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
+    UC_ARM_REG_R2, UC_ARM_REG_SP,
+)
 
 FFINIT_BASE = 0xFFF10000
 FFINIT_SIZE = 0xA868
@@ -21,6 +24,54 @@ CONFIG_OFFSET = 0x4780
 SCRATCH = 0x05000000
 STACK = 0x7001E000
 SENTINEL = 0x7001F000
+WORKSPACE = 0x04340000
+
+
+def test_ffinit_load_acceptance(ffinit: bytes) -> None:
+    """Run ffinit_load with fake FileX mount/open/read and a 70.5 MB file."""
+    uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    uc.mem_map(0x00000000, 0x07000000, UC_PROT_ALL)
+    uc.mem_map(FFINIT_BASE, 0x10000, UC_PROT_ALL)
+    uc.mem_map(0x70000000, 0x20000, UC_PROT_ALL)
+    stubs = (0x70010000, 0x70010004, 0x70010008, 0x7001000C)
+    for stub in stubs:
+        uc.mem_write(stub, struct.pack("<I", 0xE12FFF1E))  # bx lr
+    patched = bytearray(ffinit)
+    config = list(struct.unpack_from("<9I", patched, CONFIG_OFFSET))
+    config[4:8] = stubs[:4]
+    struct.pack_into("<9I", patched, CONFIG_OFFSET, *config)
+    uc.mem_write(FFINIT_BASE, bytes(patched))
+    # The simulated on-card file keeps the 70.5 MB length; the open metadata
+    # reports that length even though ffinit requests the compact payload.
+    uc.mem_write(WORKSPACE + 0x250, struct.pack("<Q", 0x0433D000))
+    uc.reg_write(UC_ARM_REG_SP, STACK)
+    uc.reg_write(UC_ARM_REG_LR, SENTINEL)
+    calls = {"mount": 0, "open": 0, "read": 0, "read_args": None}
+
+    def hook(uc: Uc, address: int, size: int, user_data) -> None:
+        if address == stubs[0]:
+            calls["mount"] += 1
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif address == stubs[1]:
+            calls["open"] += 1
+            uc.reg_write(UC_ARM_REG_R0, 0)
+        elif address == stubs[2]:
+            calls["read"] += 1
+            r1 = uc.reg_read(UC_ARM_REG_R1)
+            r2 = uc.reg_read(UC_ARM_REG_R2)
+            calls["read_args"] = (r1, r2)
+            uc.mem_write(WORKSPACE + 0x290, struct.pack("<I", r2))
+            uc.reg_write(UC_ARM_REG_R0, 0)
+
+    uc.hook_add(UC_HOOK_CODE, hook)
+    stop = FFINIT_BASE + 0x4274
+    uc.emu_start(FFINIT_BASE + 0x4198, stop, count=100000)
+    if uc.reg_read(UC_ARM_REG_PC) != stop:
+        raise SystemExit("ffinit_load did not reach the read-return point")
+    if calls != {"mount": 1, "open": 1, "read": 1,
+                 "read_args": (SCRATCH, 0x00F6523B)}:
+        raise SystemExit(f"unexpected ffinit_load call trace: {calls}")
+    print("ffinit_load accepts 70.5 MB card file but requests 16.14 MB payload OK")
 
 
 def run_stage(ffinit: bytes, container: bytes) -> tuple[bytes, int]:
@@ -78,6 +129,7 @@ def main() -> int:
         raise SystemExit("configured payload CRC mismatch")
     if container[:4] != b"XT4Z":
         raise SystemExit("container magic mismatch")
+    test_ffinit_load_acceptance(ffinit)
 
     image, pc = run_stage(ffinit, container)
     if pc != SENTINEL:

@@ -82,6 +82,7 @@ Command:
     --boot-ffboot /tmp/xt4-fastboot-lz4-v2/ffboot.bin
 
 Output:
+  ffinit_load accepts 70.5 MB card file but requests 16.14 MB payload OK
   ffinit LZ4 stage OK: 16,142,907 compressed bytes -> 70,504,448 raw bytes
   corrupt header fails closed (PC 0xfff13498) OK
 
@@ -93,6 +94,12 @@ PC=0x7001F000.  A flipped XT4Z magic stops in the WFI fail loop instead of
 returning.  This verifies the stage, ffinit CRC routine call, LZ4 decoder,
 zero-fill and per-run CRC paths offline; it does not execute the hardware SD
 host or boot ROM.
+
+The same test also executes the patched ffinit_load up to its post-read point
+with stub mount/open/read functions and 70,504,448-byte file metadata.  It
+reaches 0xFFF14274, records mount=1/open=1/read=1, and observes the read
+arguments payload_addr=0x05000000 and size=16,142,907.  This verifies that the
+file-size equality bypass works while the fast-read request is compact.
 
 Existing camera-side SD_OTA regression:
   /tmp/xt4-venv/bin/python tools/test_hotswap_sdota.py \

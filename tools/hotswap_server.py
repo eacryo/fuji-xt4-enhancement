@@ -620,7 +620,7 @@ class HotswapServer:
                     print(f"[hotswap] DELTA: send failed: {exc}; "
                           f"last camera stage={state.get('last')}", flush=True)
                     return
-                if not done.wait(30.0):
+                if not done.wait(300.0):
                     print("[hotswap] DELTA: camera did not send final status; "
                           f"last stage={state.get('last')}", flush=True)
                     return

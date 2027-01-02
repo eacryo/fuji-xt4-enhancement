@@ -29,3 +29,29 @@ q26 build:
   corrupt-header fail-closed tests PASS.
 
 q26 still needs to be written to the mounted SD card and cold-boot tested.
+
+Remote update (successful)
+--------------------------
+A canonical q26 container differed from q25 across 3247 ffboot pages because
+the two changed LZ4 runs changed total length by -4 bytes and shifted every
+later compressed block.  The q26 raw LZ4 runs 4/5 were re-encoded with split
+blocks/accelerations so combined compressed length equals q25 exactly:
+  run4 split 24+6 pages with acceleration4: 115369 B
+  run5 split 10+10 pages with acceleration2: 51753 B
+Total payload 16139056 B; repacked q26 container length remains 16,143,152 B
+(sha256 72a7556e7198e05d6e2fe9bf189b9857ce8f2ddd6494315b6822fbbebb56e39d).
+q26 ffinit config length/CRC were updated for this repacked payload
+(sha256 c7137262415f8eac9dddeb29c1bcf6403b532f5663007ebe01fa6f6c8437f700).
+Unicorn stage test reconstructs the q26 raw image (sha256
+3663f3fd9b58178438bd4f7183fcf7a86276109ab6e88410ddcf346c2219937c) exactly.
+
+The q25->q26 delta changes only 45 ffboot pages + 2 ffinit pages = 47 pages,
+193,484 bytes.  Served over the online q25 camera's delta protocol (mode2
+in-place, no directory deletion) and camera reported:
+  DELTA from 192.168.0.101: sending 193484 bytes, 47 pages,
+    ffboot 16143152 crc=0xcd2a4820, ffinit 43112 crc=0x0604e56a
+  DELTA finished: status=0 (OK); power-cycle and SD cold-boot
+Server wait for delta completion was raised from 30 s to 300 s in
+ tools/hotswap_server.py.  Card remains safely bootable q26 after this update.
+Next: operator cold-boots with Fn1 + rear dial; retrieve AF log and parse first
+FC event (or FD diagnostic if handoff was overwritten again).

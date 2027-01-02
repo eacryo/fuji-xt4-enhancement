@@ -1,0 +1,100 @@
+X-T4 q25 boot timing instrumentation + safe aligned LZ4 copy + card recovery
+===========================================================================
+
+Date: 2027-01-02 late evening
+Status: q25 written directly to SD card by Mac reader and unmounted.
+Real-camera boot + FC timing log pending operator insertion/cold boot.
+
+1. q24 real result / log availability
+-------------------------------------
+q24 booted successfully on the camera but took about 24 seconds (q21 baseline
+about 12 s).  Existing AF logs are uploaded through the network logger; the
+latest q24 session log was retrieved as
+artifacts/xt4-wifi-logs/AF000032-20270102-201548.LOG (session 0x20, 278,528 B).
+That logger starts only after application boot and uses RTOS 100 Hz ticks; it
+contains no ffinit/read/decompression phase timing.  The extra 12 seconds could
+therefore only be inferred, not split between fast-read and the CPU stage.
+
+2. q25 timing instrumentation
+-----------------------------
+- New firmware/boot_timing.h defines record at 0x045F0000 (outside all module
+  BSS ranges, in the documented runtime hole):
+    magic 0x42544D31, CNTFRQ, t_boot_entry64, t_stage_entry64, t_stage_end64,
+    version.
+- New naked xt4_boot_timing_entry at runtime 0xFFF13438 records CNTFRQ and
+  generic counter at boot entry, preserves r0-r3/r12/lr, then jumps to the
+  original ffinit_load at 0xFFF14198.  The fast-read entry pointer at ffinit
+  file 0x337c is patched to this entry.
+- Decompress stage at fixed runtime 0xFFF13500 records t_stage_entry and
+  t_stage_end.  The RAM-entry BL at ffinit file 0x3388 points to 0xFFF13500.
+- AI read-only module logs event 0xFC once on the first AF frame:
+    a = CNTFRQ, b = read+CRC ticks (stage_entry - boot_entry),
+    c = decompress+zero+scratch-clear ticks (stage_end - stage_entry),
+    d = post-load to first-frame ticks (now - stage_end).
+  This is emitted through existing GFX_AF3_LOG_EMIT without changing logger
+  code or its fixed addresses.  Verified logger symbols remain:
+    gfx_sd_log_init=0x00895010, gfx_sd_log_emit=0x00895A58.
+  Earlier attempt to add code in native_sd_diagnostic.c moved gfx_sd_log_emit
+  and was reverted because multiple firmware modules hardcode 0x00895A58.
+
+3. q25 performance change
+-------------------------
+The q24 stage had -mno-unaligned-access and therefore clang expanded LZ4 copy
+paths into byte-by-byte loops.  q25 keeps alignment safety but adds explicit
+aligned word stores and two-aligned-word extraction for arbitrary source
+addresses:
+  - destination aligned to 4 bytes;
+  - unaligned source read via two aligned LDRs + shift/or;
+  - aligned STR for 4-byte copy;
+  - offset-1 match run fills with aligned 32-bit pattern stores;
+  - offsets >=4 use the word-copy path; offset 2/3 stays byte-safe.
+No unaligned LDR/LDRH/STR is emitted.  Instrumentation writes a few words to
+0x045F0000 and remains within the ffinit gap (stage size 1,888 B / 3,016 B).
+The stage also still clears the 16 MB compressed buffer after decode.
+
+4. q25 offline build and checks
+-------------------------------
+Raw image (AI menu + LUT picker + timing-aware AI):
+  /tmp/xt4-bootlog2-raw/ffboot.bin 70,504,448 B
+    sha256 9b7f45d6ec79a566fc0754b0cbb0b3a4f912f86d2e196b5705c9cb7285451410
+  HOTSWAP.BIN 44,219 B
+    sha256 12630fe8a0425073df30095a67cec9bd6515551863c5ff89682153e29c970837
+Compressed pair:
+  /tmp/xt4-hs-image-ai-q25/ffboot.compact.bin 16,143,152 B
+    sha256 bb4a6f5e1ca9a8549c8aabddef708441a080c9a6de837efbff71dc1b2435d9ee
+  /tmp/xt4-hs-image-ai-q25/ffinit.bin 43,112 B
+    sha256 58500aa9ebf45c030ae32a5c7be48d6ccac183fcada0e9685969f278c3cb08e4
+
+Test output:
+  tools/test_xt4_boot_stage.py --raw-ffboot /tmp/xt4-bootlog2-raw/ffboot.bin ...
+    ffinit_load accepts 70.5 MB card file but requests 16.14 MB payload OK
+    fast-read timing entry handoff OK
+    ffinit LZ4 stage OK: 16,143,152 compressed bytes -> 70,504,448 raw bytes
+    corrupt header fails closed (PC 0xfff13574) OK
+  tools/test_ai_af_menu_hooks.py: PASS
+  tools/verify_hotswap.py: PASS
+  Logger absent-timing path remains silent unless magic matches.
+
+5. Failed network SD_OTA and card recovery
+-------------------------------------------
+A network SD_OTA attempt from running q24 disconnected after ~3.4 MB
+(camera/server broken pipe).  The FileX create/overwrite path had already
+removed/replaced FFBOOT.BIN; after reinserting, FFBOOT.BIN was absent and
+fsck_exfat reported the active bitmap needed repair.  Recovery:
+  diskutil repairVolume /Volumes/Untitled -> repaired successfully
+  diskutil verifyVolume /Volumes/Untitled -> volume appears OK
+Then wrote directly via Mac reader:
+  FFBOOT.BIN 16,143,152 B hash bb4a6f5e...3d9ee
+  FFINIT.BIN 43,112 B hash 58500aa9...cb08e4
+  HOTSWAP.BIN 44,219 B hash 12630fe8...970837
+  diskutil verifyVolume -> OK
+  sync + diskutil unmount /Volumes/Untitled -> succeeded.
+No internal flash/NOR write.
+
+6. Next hardware step
+---------------------
+Insert card and cold-boot with Fn1 + rear dial.  Once the camera is online,
+upload the new AF log; look for first event 0xFC:
+  00000xxx,000000FC,<time>,...,<cntfrq>,<read_crc_ticks>,
+  <decompress_ticks>,<post_load_ticks>
+The four data fields split the startup time directly.

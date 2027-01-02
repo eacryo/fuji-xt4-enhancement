@@ -29,7 +29,9 @@ FFINIT_BASE = 0xFFF10000
 FFINIT_SIZE = 0x0000A868
 STAGE_OFFSET = 0x3438
 STAGE_RUNTIME = FFINIT_BASE + STAGE_OFFSET
+DECOMP_RUNTIME = FFINIT_BASE + 0x3500
 STAGE_LIMIT = 0x4000 - STAGE_OFFSET
+ENTRY_POINTER_OFFSET = 0x337C
 BL_SITE_OFFSET = 0x3388
 # ffinit_load normally requires the on-card file size to equal the configured
 # payload length.  Keep the on-card file at 70.5 MB so XTDL v1 page deltas can
@@ -76,10 +78,14 @@ def compile_stage(source: Path, obj: Path, binary: Path) -> int:
         linker = Path("ld.lld")
     with tempfile.NamedTemporaryFile("w", suffix=".ld", delete=False) as script:
         script.write(
-            "ENTRY(xt4_boot_decompress_stage)\n"
+            "ENTRY(xt4_boot_timing_entry)\n"
             "SECTIONS {\n"
             f"  . = 0x{STAGE_RUNTIME:08X};\n"
-            "  .text : { *(.text.entry) *(.text*) }\n"
+            "  .text.timing : { KEEP(*(.text.timing)) }\n"
+            f"  ASSERT(. <= 0x{DECOMP_RUNTIME:08X}, "
+            "\"boot timing entry overlaps decompressor\")\n"
+            f"  . = 0x{DECOMP_RUNTIME:08X};\n"
+            "  .text.decomp : { *(.text.decomp) *(.text*) }\n"
             "  /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment*) "
             "*.(note*) *(.eh_frame*) }\n"
             "}\n"
@@ -141,8 +147,10 @@ def main() -> int:
             f"decompression stage is {stage_size} bytes; limit is {STAGE_LIMIT}"
         )
     stage = stage_bin.read_bytes()
-    if not stage.startswith(struct.pack("<I", 0xE92D4FF0)):
-        raise SystemExit("unexpected stage entry prologue")
+    decomp_offset = DECOMP_RUNTIME - STAGE_RUNTIME
+    if decomp_offset + 4 > len(stage) or struct.unpack_from(
+            "<I", stage, decomp_offset)[0] != 0xE92D4FF0:
+        raise SystemExit("unexpected decompressor entry prologue")
 
     lib = load_lz4()
     container = build_lz4(raw, lib)
@@ -159,9 +167,15 @@ def main() -> int:
     if any(ffinit[STAGE_OFFSET:STAGE_OFFSET + stage_size]):
         raise SystemExit("ffinit stage gap is not empty")
     ffinit[STAGE_OFFSET:STAGE_OFFSET + stage_size] = stage
+    old_entry_pointer = struct.unpack_from("<I", ffinit, ENTRY_POINTER_OFFSET)[0]
+    if old_entry_pointer != 0xFFF14198:
+        raise SystemExit(
+            f"unexpected ffinit fast-read entry pointer {old_entry_pointer:#010x}"
+        )
+    struct.pack_into("<I", ffinit, ENTRY_POINTER_OFFSET, STAGE_RUNTIME)
     struct.pack_into(
         "<I", ffinit, BL_SITE_OFFSET,
-        encode_bl(FFINIT_BASE + BL_SITE_OFFSET, STAGE_RUNTIME),
+        encode_bl(FFINIT_BASE + BL_SITE_OFFSET, DECOMP_RUNTIME),
     )
     if any(ffinit[STAGE_OFFSET + stage_size:0x3F00]):
         raise SystemExit("unexpected non-zero bytes remain after stage")
@@ -194,6 +208,7 @@ def main() -> int:
         "on_card_ffboot_bytes": len(on_card),
         "ffinit_bytes": len(ffinit),
         "stage_load_address": f"0x{STAGE_RUNTIME:08x}",
+        "decompress_load_address": f"0x{DECOMP_RUNTIME:08x}",
         "stage_bytes": stage_size,
         "stage_gap_limit": STAGE_LIMIT,
         "compressed_base": f"0x{COMPRESSED_BASE:08x}",

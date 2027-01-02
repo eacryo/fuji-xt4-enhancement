@@ -17,6 +17,7 @@
  * Addresses are X-T4 2.12 boot facts, not relocatable runtime allocations.
  */
 #include <stdint.h>
+#include "boot_timing.h"
 
 #define COMPRESSED_BASE 0x05000000u
 #define IMAGE_BASE      0x00000000u
@@ -27,6 +28,41 @@
 
 static inline uint32_t load32(uint32_t address) {
     return *(const volatile uint32_t *)(uintptr_t)address;
+}
+
+static inline uint32_t counter_frequency(void) {
+    uint32_t value;
+    __asm__ volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(value));
+    return value;
+}
+
+static inline uint64_t counter_read(void) {
+    uint32_t lo, hi;
+    __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+static inline uint32_t load32_aligned(const void *p) {
+    uint32_t value;
+    __asm__ volatile("ldr %0, [%1]" : "=r"(value) : "r"(p) : "memory");
+    return value;
+}
+
+static inline void store32_aligned(void *p, uint32_t value) {
+    __asm__ volatile("str %0, [%1]" :: "r"(value), "r"(p) : "memory");
+}
+
+/* Safe for arbitrary source alignment; loads only aligned 32-bit words and
+ * extracts the requested four bytes.  Callers guarantee four readable bytes
+ * at p (compressed/image buffers have room past the logical decode point). */
+static inline uint32_t load32_unaligned_safe(const uint8_t *p) {
+    uintptr_t address = (uintptr_t)p;
+    uint32_t shift = (uint32_t)(address & 3u) * 8u;
+    uint32_t lo = load32_aligned((const void *)(address & ~(uintptr_t)3u));
+    if (shift == 0u)
+        return lo;
+    uint32_t hi = load32_aligned((const void *)((address & ~(uintptr_t)3u) + 4u));
+    return (lo >> shift) | (hi << (32u - shift));
 }
 
 __attribute__((noreturn)) static void halt_boot(void) {
@@ -48,9 +84,8 @@ static inline void copy_forward(uint8_t *dst, const uint8_t *src, uint32_t len) 
         len--;
     }
     while (len >= 4u) {
-        uint32_t word;
-        __builtin_memcpy(&word, src, 4u);
-        __builtin_memcpy(dst, &word, 4u);
+        uint32_t word = load32_unaligned_safe(src);
+        store32_aligned(dst, word);
         src += 4u;
         dst += 4u;
         len -= 4u;
@@ -68,7 +103,7 @@ static inline void copy_match(uint8_t *dst, uint32_t offset, uint32_t len) {
             len--;
         }
         while (len >= 4u) {
-            __builtin_memcpy(dst, &pattern, 4u);
+            store32_aligned(dst, pattern);
             dst += 4u;
             len -= 4u;
         }
@@ -143,8 +178,35 @@ static int lz4_block_to(uint32_t src_addr, uint32_t src_size,
     return dst == dst_end ? 0 : -1;
 }
 
-__attribute__((section(".text.entry"), used, noinline))
+__attribute__((naked, section(".text.timing"), used, noinline))
+void xt4_boot_timing_entry(void) {
+    __asm__ volatile(
+        "push {r0-r3, r12, lr}\n"
+        "mrc p15, 0, r0, c14, c0, 0\n"
+        "ldr r1, =0x045f0000\n"
+        "str r0, [r1, #4]\n"
+        "mov r2, #0\n"
+        "mov r3, #0\n"
+        "mrrc p15, 0, r2, r3, c14\n"
+        "str r2, [r1, #8]\n"
+        "str r3, [r1, #12]\n"
+        "ldr r0, =0x42544d31\n"
+        "str r0, [r1, #0]\n"
+        "pop {r0-r3, r12, lr}\n"
+        "ldr pc, 9990f\n"
+        ".ltorg\n"
+        "9990: .word 0xfff14198\n"
+    );
+}
+
+__attribute__((section(".text.decomp"), used, noinline))
 void xt4_boot_decompress_stage(void) {
+    volatile uint32_t *timing =
+        (volatile uint32_t *)(uintptr_t)XT4_BOOT_TIMING_ADDR;
+    uint64_t t_enter = counter_read();
+    timing[4] = (uint32_t)t_enter;
+    timing[5] = (uint32_t)(t_enter >> 32);
+
     uint32_t magic = load32(COMPRESSED_BASE + 0u);
     uint32_t version = load32(COMPRESSED_BASE + 4u);
     uint32_t header_bytes = load32(COMPRESSED_BASE + 8u);
@@ -190,5 +252,9 @@ void xt4_boot_decompress_stage(void) {
     }
     zero_words(cursor_page * PAGE_SIZE, image_bytes);
     zero_words(COMPRESSED_BASE, COMPRESSED_BASE + file_bytes);
+    uint64_t t_end = counter_read();
+    timing[6] = (uint32_t)t_end;
+    timing[7] = (uint32_t)(t_end >> 32);
+    timing[8] = XT4_BOOT_TIMING_VERSION;
     __asm__ volatile("dsb sy" ::: "memory");
 }

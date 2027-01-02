@@ -17,6 +17,8 @@ FFINIT_BASE = 0xFFF10000
 FFINIT_SIZE = 0xA868
 STAGE_OFFSET = 0x3438
 STAGE_RUNTIME = FFINIT_BASE + STAGE_OFFSET
+DECOMP_RUNTIME = FFINIT_BASE + 0x3500
+ENTRY_POINTER_OFFSET = 0x337C
 BL_OFFSET = 0x3388
 SIZE_BRANCH_OFFSET = 0x421C
 CONFIG_OFFSET = 0x4780
@@ -82,7 +84,7 @@ def run_stage(ffinit: bytes, container: bytes) -> tuple[bytes, int]:
     uc.mem_write(SCRATCH, container)
     uc.reg_write(UC_ARM_REG_SP, STACK)
     uc.reg_write(UC_ARM_REG_LR, SENTINEL)
-    uc.emu_start(STAGE_RUNTIME, SENTINEL, count=2_000_000_000)
+    uc.emu_start(DECOMP_RUNTIME, SENTINEL, count=2_000_000_000)
     pc = uc.reg_read(UC_ARM_REG_PC)
     image = bytes(uc.mem_read(0, 0x0433D000))
     return image, pc
@@ -117,10 +119,13 @@ def main() -> int:
     if delta & 0x800000:
         delta -= 0x1000000
     target = FFINIT_BASE + BL_OFFSET + 8 + (delta << 2)
-    if target != STAGE_RUNTIME:
+    if target != DECOMP_RUNTIME:
         raise SystemExit(f"stage BL points at {target:#x}")
-    if struct.unpack_from("<I", ffinit, STAGE_OFFSET)[0] != 0xE92D4FF0:
-        raise SystemExit("stage entry prologue mismatch")
+    if struct.unpack_from("<I", ffinit, ENTRY_POINTER_OFFSET)[0] != STAGE_RUNTIME:
+        raise SystemExit("fast-read entry hook does not point at timing entry")
+    decomp_offset = STAGE_OFFSET + (DECOMP_RUNTIME - STAGE_RUNTIME)
+    if struct.unpack_from("<I", ffinit, decomp_offset)[0] != 0xE92D4FF0:
+        raise SystemExit("decompressor entry prologue mismatch")
     stage_path = args.ffinit.parent / "xt4_boot_stage.bin"
     if stage_path.exists():
         stage_data = stage_path.read_bytes()
@@ -137,6 +142,23 @@ def main() -> int:
     if container[:4] != b"XT4Z":
         raise SystemExit("container magic mismatch")
     test_ffinit_load_acceptance(ffinit, payload_len)
+
+    # The separate timing entry must preserve registers, write its record at
+    # 0x044D0000 and continue at the original ffinit_load address.
+    timing_uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    timing_uc.mem_map(FFINIT_BASE, 0x10000, UC_PROT_ALL)
+    timing_uc.mem_map(0x045F0000, 0x1000, UC_PROT_ALL)
+    timing_uc.mem_map(0x70000000, 0x20000, UC_PROT_ALL)
+    timing_uc.mem_write(FFINIT_BASE, ffinit)
+    timing_uc.reg_write(UC_ARM_REG_SP, STACK)
+    timing_uc.reg_write(UC_ARM_REG_R0, 0x11111111)
+    timing_uc.emu_start(STAGE_RUNTIME, FFINIT_BASE + 0x4198, count=10000)
+    timing = timing_uc.mem_read(0x045F0000, 36)
+    if struct.unpack_from("<I", timing, 0)[0] != 0x42544D31:
+        raise SystemExit("timing entry did not publish its record")
+    if timing_uc.reg_read(UC_ARM_REG_R0) != 0x11111111:
+        raise SystemExit("timing entry did not preserve r0")
+    print("fast-read timing entry handoff OK")
 
     image, pc = run_stage(ffinit, container)
     if pc != SENTINEL:

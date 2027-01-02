@@ -52,6 +52,7 @@ def main() -> int:
             uc.mem_write(addr, data)
     ensure(0x895000, 0x1000)              # logger emit hook page
     ensure(0x06000000, 0x200000)          # stack + YYUV input
+    ensure(0x045F0000, 0x1000)            # boot timing handoff (zero in test)
 
     events: list[tuple[int, int, int, int, int]] = []
     fake_face = [False]

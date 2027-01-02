@@ -285,6 +285,11 @@ static LUT_FILE_PROPS_ATTR void set_file_option_props(
         MenuProps *p, const char *label) {
     zero_bytes(p, sizeof(*p));
     p->w[0] = (uint32_t)(uintptr_t)k_row_file;
+    /* Parent IMAGE QUALITY summary uses w[1], as on stock menu_type=2 rows
+     * (e.g. GRAIN/COLOR CHROME EFFECT): an icon resource or a text pointer.
+     * Keep w[2] as the picker's central filename and expose the same name in
+     * w[1] so the LUT FILE row shows the current selection on the right. */
+    p->w[1] = (uint32_t)(uintptr_t)label;
     p->w[2] = (uint32_t)(uintptr_t)label;
     p->w[4] = 0xFF000E91u;
 }

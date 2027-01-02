@@ -1,0 +1,82 @@
+LUT FILE parent-row current filename summary fix (2027-01-02)
+============================================================
+
+Real-camera observation
+-----------------------
+User photo: /Users/ceres/Downloads/IMG_20270102_215311.jpg (local input; not
+committed).  IMAGE QUALITY page 1/4 shows:
+  FILM SIMULATION       STD
+  CUSTOM 3D LUT         OFF
+  LUT FOLDER            LT1
+  LUT FILE              <blank, only submenu arrow>
+The compact LUT FILE picker itself works: it opens with live view, selection
+updates and preview reloads as expected.  Only the parent IMAGE QUALITY row
+fails to show the current LUT filename on the right.
+
+Root cause
+----------
+The still/movie LUT file tables use stock menu_type=2 (compact picker).
+Their row properties are built by set_file_option_props():
+  w[0] = "LUT FILE" title string pointer
+  w[1] = 0 (previously)
+  w[2] = current filename string pointer (picker central text)
+  w[4] = 0xFF000E91 LUT icon
+Stock menu_type=2 rows use w[1] as the parent-row summary/current-value
+field (a text pointer/message ID, or an icon resource on FILM SIMULATION;
+e.g. stock GRAIN/COLOR CHROME rows put message IDs in w[1]).  With w[1]=0 the
+parent row has no value to draw, so LUT FILE appears blank.  w[2] remains the
+picker's central filename.
+
+Fix (firmware/native_lut_menu.c)
+--------------------------------
+set_file_option_props now sets:
+  p->w[1] = (uint32_t)(uintptr_t)label;
+  p->w[2] = (uint32_t)(uintptr_t)label;
+  p->w[0] = "LUT FILE" pointer; p->w[4] = LUT icon
+so the parent IMAGE QUALITY row displays the current filename exactly like
+the stock menu_type=2 value rows, while the picker still uses w[2] for the
+central highlighted filename.  w[3] stays zero (no description box).
+
+Verification (FujiMod X-T4 2.12 application-start emulator)
+-----------------------------------------------------------
+Build used for the UI check:
+  /tmp/xt4-lutname-raw/ffboot.bin
+  /tmp/xt4-lutname-build/hotswap.elf
+  /tmp/xt4-lutname-build/lut.elf
+After opening LUT FILE, selecting DISPLAY ONLY / PORTRA.CUB and returning to
+IMAGE QUALITY, the emulator screenshot bank1 frame shows:
+  LUT FILE    PORTRA.CUB   >
+and with the default selection:
+  LUT FILE    BW.CUB       >
+The LUT picker regression test passes with w[1]==w[2]==current filename:
+  /tmp/xt4-venv/bin/python tools/test_lut_picker_emulator.py \
+    --ffboot /tmp/xt4-lutname-raw/ffboot.bin \
+    --hotswap-elf /tmp/xt4-lutname-build/hotswap.elf \
+    --lut-elf /tmp/xt4-lutname-build/lut.elf \
+    --work /tmp/xt4-lut-picker-w1
+  => LUT picker menu_type=2 + live reload regression: PASS
+  shared state: mode=1, folder=0, file=2, count=3, generation=4, PORTRA.CUB
+  props row0: w0=title pointer, w1=w2=current filename pointer, w4=LUT icon
+  LUT ready=1, HITS_CUSTOM=6
+  AI menu hook regression also passes.
+
+Prepared card image with this fix
+--------------------------------
+The current card during camera testing has the earlier sparse image without
+the w[1] summary fix.  A new clean sparse image with the fix was built:
+  /tmp/xt4-lutname-sparse/ffboot.bin  35,217,408 B
+    sha256 a35996fe2504a3251ca378e3211f68e50627632e83622830faa990d019ea1361
+  /tmp/xt4-lutname-sparse/ffinit.bin 43,112 B
+    sha256 15b1417481473aa1e4d1909cfa7040e3815dfc4f0f73e44f7cdb48cc6255d9dd
+  XTS1 sparse read reduction remains 50.05%; stage 652 B; full sparse
+  reconstruction/fail-closed/ffinit-flow tests PASS.
+Because old and new sparse files have the same 35,217,408 B length, a remote
+XTDL page delta is possible (no reader needed):
+  /tmp/xt4-lutname-from-clean-sparse.delta
+  41,192 bytes, 10 pages (ffboot 9, ffinit 1)
+  base: /tmp/xt4-clean-sparse/ffboot.bin + ffinit.bin
+  target hashes above.  This delta has NOT been armed/sent; do not apply while
+  the operator is still testing the previous sparse image.  A cold boot is
+  required after applying it.
+Status: emulator-verified; real-camera visual check of the right-side filename
+pending on the next firmware write.

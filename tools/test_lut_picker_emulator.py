@@ -157,7 +157,7 @@ def main() -> int:
         failures.append("static LUT file table is not menu_type=2 picker layout")
     if u16(g_movie, 2) != 2 or u16(g_movie, 0) != 0x5F or u16(g_movie, 4) != 0x7DB:
         failures.append("movie LUT file table is not menu_type=2 picker layout")
-    title_ptr, _, name_ptr = struct.unpack_from("<III", props, 0)
+    title_ptr, summary_ptr, name_ptr = struct.unpack_from("<III", props, 0)
     icon = u32(props, 16)
     # Pointers are checked using the full 0x10000000 address space via the
     # source dump addresses: read strings by absolute address from the ffboot
@@ -165,8 +165,10 @@ def main() -> int:
     # dump is avoided; the property layout itself is asserted.
     if icon != LUT_ICON:
         failures.append(f"file row w4 icon {icon:#x} != LUT icon")
-    if title_ptr == 0 or name_ptr == 0:
-        failures.append("file row title/name pointer missing")
+    if title_ptr == 0 or summary_ptr == 0 or name_ptr == 0:
+        failures.append("file row title/summary/name pointer missing")
+    if summary_ptr != name_ptr:
+        failures.append("file row w1 parent-summary pointer != current filename")
     if (mode, folder, file_index, count) != (1, 0, 2, 3):
         failures.append("picker did not commit DISPLAY ONLY/file 2/count 3")
     if generation < 4:

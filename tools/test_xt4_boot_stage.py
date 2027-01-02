@@ -16,7 +16,6 @@ from unicorn.arm_const import (
 FFINIT_BASE = 0xFFF10000
 FFINIT_SIZE = 0xA868
 STAGE_OFFSET = 0x3438
-STAGE_SIZE = 0x348
 STAGE_RUNTIME = FFINIT_BASE + STAGE_OFFSET
 BL_OFFSET = 0x3388
 SIZE_BRANCH_OFFSET = 0x421C
@@ -122,8 +121,16 @@ def main() -> int:
         raise SystemExit(f"stage BL points at {target:#x}")
     if struct.unpack_from("<I", ffinit, STAGE_OFFSET)[0] != 0xE92D4FF0:
         raise SystemExit("stage entry prologue mismatch")
-    if any(ffinit[STAGE_OFFSET + STAGE_SIZE:0x3F00]):
-        raise SystemExit("unexpected nonzero bytes after stage")
+    stage_path = args.ffinit.parent / "xt4_boot_stage.bin"
+    if stage_path.exists():
+        stage_data = stage_path.read_bytes()
+        stage_size = len(stage_data)
+        if stage_size == 0 or stage_size > 0x3F00 - STAGE_OFFSET:
+            raise SystemExit("unexpected compiled stage size")
+        if ffinit[STAGE_OFFSET:STAGE_OFFSET + stage_size] != stage_data:
+            raise SystemExit("ffinit does not contain the compiled stage")
+        if any(ffinit[STAGE_OFFSET + stage_size:0x3F00]):
+            raise SystemExit("unexpected nonzero bytes after stage")
     container = on_card[:payload_len]
     if zlib.crc32(container) & 0xFFFFFFFF != payload_crc:
         raise SystemExit("configured payload CRC mismatch")

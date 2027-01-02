@@ -1,0 +1,60 @@
+X-T4 q23 LZ4 boot stage optimization candidate (offline only)
+================================================================
+
+Date: 2027-01-02
+Status: NOT written to the camera.  q22 (840-byte stage) is what was sent to
+the SD card; this documents the optimized source now in the repository while
+waiting for the q22 real-camera timing result.
+
+Changes in firmware/xt4_boot_stage.c
+------------------------------------
+1. Drop the per-run uncompressed CRC32 recomputation.  The unchanged XP4
+   fast-read program still checks CRC32 over the complete 16,142,907-byte XT4Z
+   payload before the stage runs.  The stage still validates header CRC32,
+   bounds, sorted non-overlapping destination ranges, and exact decompressed
+   length for every block.  The raw_crc32 fields remain in XT4Z records for
+   offline build/verify tools.
+2. Replace byte-at-a-time LZ4 literal/match copies with safe word copies:
+   - non-overlapping literals/matches align the destination and copy words;
+   - offset==1 matches fill with a repeated 32-bit byte pattern;
+   - offset 2/3 matches keep byte-by-byte forward copies;
+   - all copy paths retain exact length/bounds checks.
+3. Stage size grows from 840 to 1,444 bytes, still inside the 3,016-byte free
+   ffinit gap (`0x3438..0x3fff`).
+
+Build
+-----
+python3 tools/build_fastboot_lz4.py \
+  --ffboot /tmp/xt4-hs-image-ai-q21final/ffboot.bin \
+  --ffinit /tmp/xt4-hs-image-ai-q21final/ffinit.bin \
+  --output /tmp/xt4-fastboot-lz4-v3
+
+/tmp/xt4-fastboot-lz4-v3:
+  ffboot.bin (on-card, unchanged from q22)
+    70,504,448 B sha256 53e132230cf164308eeee78b7391d86b096a97fb4240fbc45396062904ab2594
+  ffinit.bin
+    43,112 B sha256 6ddafe1d2b3b37892b0b431284c7c9c88ff817b5a1933908ba7a0a8683fb5fac
+  xt4_boot_stage.bin
+    1,444 B sha256 23dbd654bfde0eedf8ee45e395846e3bfcd111a0afbf279343c901c5e50c9420
+
+Verification
+------------
+/tmp/xt4-venv/bin/python tools/test_xt4_boot_stage.py \
+  --raw-ffboot /tmp/xt4-hs-image-ai-q21final/ffboot.bin \
+  --ffinit /tmp/xt4-fastboot-lz4-v3/ffinit.bin \
+  --boot-ffboot /tmp/xt4-fastboot-lz4-v3/ffboot.bin
+
+Output:
+  ffinit_load accepts 70.5 MB card file but requests 16.14 MB payload OK
+  ffinit LZ4 stage OK: 16,142,907 compressed bytes -> 70,504,448 raw bytes
+  corrupt header fails closed (PC 0xfff134a0) OK
+
+Unicorn block-count comparison for the stage only (same container, same host):
+  original q22 stage: 527,626,626 instructions (CRC 246,521,968, other 281M)
+  optimized q23:      211,139,938 instructions (about -60.0%)
+The instruction count is a relative CPU-work proxy, not an ARM wall-time
+measurement.  Host Unicorn positive run was 1.43 s -> about 1.26 s including
+test setup; actual Cortex-A7 timing remains to be measured.
+
+No q23 container/ffinit was written to the camera and no internal flash was
+touched.

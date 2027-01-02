@@ -1,0 +1,137 @@
+X-T4 q22 compressed SD-boot (XT4Z + ffinit LZ4 stage) — build/test/write evidence
+=================================================================================
+
+Date: 2027-01-02
+Status: implemented, offline-verified and written to the SD card with status=0.
+Real-camera boot time / boot success after cold boot is still pending user
+measurement.  No internal flash/NOR write was performed.
+
+1. Baseline
+-----------
+q21 raw image: 70,504,448 bytes, sha256
+1750eb02c1025be7e4a6809df852e17f2683b31cddd36b40480e47896e743dc4.
+User-reported cold boot wall time on q21: about 12 seconds.  q21 ffinit has the
+XP4 fast-read program and reads the full 70.5 MB raw image.
+
+2. Implementation
+-----------------
+New sources/tools:
+  firmware/xt4_boot_stage.c
+  tools/build_fastboot_lz4.py
+  tools/test_xt4_boot_stage.py
+Updated:
+  tools/hotswap_server.py (accept XT4Z pair for SD_OTA and send recorded prefix)
+
+Design:
+  - Keep the openfugaku XP4 fast-read program and CMD18/SDMA path unchanged.
+  - Change ffinit_config payload address from 0 to 0x05000000, payload length
+    from 70,504,448 to the compact XT4Z size, and expected CRC to the compact
+    file CRC32.
+  - ffinit_load's exact-file-size equality BEQ at file 0x421c is changed to an
+    unconditional B (0xea000001), because the on-card file remains 70.5 MB.
+    The file's low/high size fields still pass the remaining sanity checks and
+    the SD read itself receives the compact payload length.
+  - Put the 840-byte self-contained ARM decompression stage at file 0x3438
+    (runtime 0xFFF13438), within the 3,016-byte ffinit zero gap.
+  - Patch the fast-read RAM-entry hook's packed-stage BL at file 0x3388 to call
+    the decompression stage while I-cache is enabled.  On success the hook
+    clears I-cache and enters address 0 as before.
+  - Stage validates XT4Z magic/version/header/run table, zero-fills the skipped
+    page ranges, LZ4-decompresses each non-zero page run directly to its final
+    RAM address, verifies each run's raw CRC32 with the ffinit table routine,
+    and halts in WFI on any error.  The file CRC32 is already verified by the
+    unchanged fast-read path before the stage runs.
+  - The on-card ffboot remains 70,504,448 bytes: first 16,142,907 bytes are the
+    XT4Z container, the tail is copied from the previous raw image so the first
+    deployment delta only changes the compressed prefix (3,942 pages + 2
+    ffinit pages = 3,944 records, below the 4,096-record delta limit).
+
+3. Build
+--------
+Commands:
+  python3 tools/build_boot_container.py --ffboot <raw-q21-ffboot> \
+    --format lz4 --output /tmp/.../compact.xt4z
+  python3 tools/build_fastboot_lz4.py \
+    --ffboot /tmp/xt4-hs-image-ai-q21final/ffboot.bin \
+    --ffinit /tmp/xt4-hs-image-ai-q21final/ffinit.bin \
+    --output /tmp/xt4-fastboot-lz4-v2
+
+build_fastboot_lz4.py compiles firmware/xt4_boot_stage.c with clang target
+armv7-none-eabi -mcpu=cortex-a7 -marm -O2 and links it as raw binary at VMA
+0xFFF13438 using ld.lld.  It validates the input ffinit template by a masked
+SHA-256, checks the stage fits, checks the loader patch instruction, writes the
+container and patched ffinit, and records a build-report.json.
+
+Output (/tmp/xt4-fastboot-lz4-v2):
+  ffboot.compact.bin  16,142,907 B  sha256 f3155d5024284a2a0e31418b6760f94ef182241e865ab7af832eff687400d053
+  ffboot.bin          70,504,448 B  sha256 53e132230cf164308eeee78b7391d86b096a97fb4240fbc45396062904ab2594
+  ffinit.bin             43,112 B  sha256 2961114a7f2de7d33ed44d0e9a6f8727f4433911b4cd4b9620fe3d43f8050781
+  xt4_boot_stage.bin        840 B  sha256 566c7d95c217a097c2f8784eaba432acc3168262eef0a2490960e0dca907387b
+  container CRC32 = 0x2cee8855
+  ffinit config: payload_addr=0x05000000, payload_size=0x00f6523b
+  (16,142,907), expected_crc=0x2cee8855, workspace=0x04340000
+  ffinit file 0x3388 BL target = 0xFFF13438; file 0x421c = 0xea000001;
+  file 0x3438..0x377f stage code; 0x3780..0x3eff remains zero.
+
+4. Offline Unicorn execution
+----------------------------
+Command:
+  /tmp/xt4-venv/bin/python tools/test_xt4_boot_stage.py \
+    --raw-ffboot /tmp/xt4-hs-image-ai-q21final/ffboot.bin \
+    --ffinit /tmp/xt4-fastboot-lz4-v2/ffinit.bin \
+    --boot-ffboot /tmp/xt4-fastboot-lz4-v2/ffboot.bin
+
+Output:
+  ffinit LZ4 stage OK: 16,142,907 compressed bytes -> 70,504,448 raw bytes
+  corrupt header fails closed (PC 0xfff13498) OK
+
+The Unicorn image maps 0..0x07000000, executes the actual linked ARM stage at
+0xFFF13438 with SP=0x7001E000 and LR=0x7001F000, loads the compact prefix at
+0x05000000, and compares all 70,504,448 bytes of the reconstructed image with
+q21 raw ffboot.  Result: exact byte match; the positive run stops at sentinel
+PC=0x7001F000.  A flipped XT4Z magic stops in the WFI fail loop instead of
+returning.  This verifies the stage, ffinit CRC routine call, LZ4 decoder,
+zero-fill and per-run CRC paths offline; it does not execute the hardware SD
+host or boot ROM.
+
+Existing camera-side SD_OTA regression:
+  /tmp/xt4-venv/bin/python tools/test_hotswap_sdota.py \
+    --hotswap-elf /tmp/xt4-hs-build-ai-q21final/hotswap.elf
+  PASS for all create/overwrite/write/CRC/error/delta cases.
+
+5. SD-card write
+----------------
+The current q21 card file is 70.5 MB.  XTDL v1 page delta cannot change file
+length, so deployment used SD_OTA cmd=3 with the 16,142,907-byte compact file
+and the 43,112-byte patched ffinit.  The server's new XT4Z validation accepts
+the pair and sends exactly the container prefix.  The camera's stock FileX
+writer opens/overwrites FFBOOT.BIN; if it retains the old 70.5 MB allocation,
+the tail remains old data and is ignored because the configured payload length
+is 16,142,907 and ffinit's file-size equality check is bypassed.  If the
+filesystem truncates the file to the sent length, it is also valid.
+
+Server log:
+  SD_OTA compressed XT4Z pair accepted: send 16,142,907 of 16,142,907 ffboot bytes
+  SD_OTA from 192.168.0.101: sending ffboot 16142907 bytes + ffinit 43112 bytes (ffboot crc=0x2cee8855)
+  SD_OTA ffboot: sent 8388608/16142907 bytes (11.8s)
+  SD_OTA ffboot: sent 16142907/16142907 bytes (22.7s)
+  SD_OTA ffinit: sent 43112/43112 bytes (0.1s)
+  SD_OTA camera file1 stage=6(closed) recv=16142907 written=16142907
+  SD_OTA camera file2 stage=6(closed) recv=43112 written=43112
+  SD_OTA finished: status=0 (OK); power-cycle and SD cold-boot (Fn1 + rear dial) to run the new base
+
+Triggers were removed and server returned to DISARMED after write.  No
+internal flash/NOR write occurred.
+
+6. Pending / rollback / next
+----------------------------
+- User must power-cycle with Fn1 + rear dial and measure boot time.  The target
+  is a clear reduction from 12 s; SD payload fell 70.50 MB -> 16.14 MB (-77.1%).
+- If cold boot fails, power off and remove the SD card (normal boot returns
+  stock firmware).  Previous q21 raw pair is preserved at
+  /tmp/xt4-hs-image-ai-q21final/{ffboot.bin,ffinit.bin}; it can be written back
+  through SD_OTA with uppercase FFBOOT.BIN/FFINIT.BIN.
+- Runtime performance of the Cortex-A7 byte-wise LZ4/CRC loops is not measured.
+  If measured time remains above target, next candidates are: optimize literal/
+  match copy loops (word copies for non-overlap), drop per-run CRC in favor of
+  full-image CRC or file CRC, and compare XTS1 sparse-only (no decompression).

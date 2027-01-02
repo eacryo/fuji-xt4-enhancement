@@ -1,8 +1,9 @@
 # X-T4 SD 启动加速方案评估（q21 实测，2027-01-02）
 
-状态：**方案研究与离线格式原型**。本文只评估 SD 启动读取量、装载链路和工程代价；
-没有修改 `ffinit` 装载器，没有把稀疏/LZ4/overlay 容器写入相机。文中的容器文件可用于
-后续 loader 开发和模拟器单元测试，**当前固件不能直接启动它们**。
+状态：**q21 方案研究 + 2027-01-02 XT4Z LZ4 装载器原型已实施并写卡**。稀疏/overlay
+路线仍为方案；XT4Z 路线已经完成 ffinit 空隙内的解压 stage、Unicorn 逐字节验证、
+SD_OTA 写卡 `status=0`，真机冷启动耗时待实测。详见
+[q22 实施证据](evidence/boot-speed-q22-xt4z-20270102.txt)。
 
 ## 1. 结论
 
@@ -248,3 +249,24 @@ python3 tools/build_boot_container.py --ffboot /tmp/xt4-hs-image-ai-q21final/ffb
 - [openfugaku/openfugaku-tools](https://github.com/openfugaku/openfugaku-tools)
 - [GFX100SFirmwarePatch](https://github.com/YutingXu/GFX100SFirmwarePatch)：
   HYB2/quick-boot 的 NOR + overlay 架构（GFX100S 专属，不能直接套 X-T4）
+
+## 8. 2027-01-02 实施结果（q22 XT4Z LZ4）
+
+在 q21（约 12 秒）上已经实现并写入 SD 卡：
+
+- 保留 XP4 fast-read/CMD18/SDMA；仅把 ffinit 配置的读取目标改为
+  `0x05000000`、读取长度改为 16,142,907 B、预期 CRC 改为紧凑 XT4Z 的 CRC。
+- 保持卡上 `FFBOOT.BIN` 原长度 70,504,448 B，通过修改 `ffinit_load` 文件长度相等
+  分支跳过“文件必须正好等于载荷长度”检查；尾部仍保留旧 raw 数据且被忽略。这样
+  现有 XTDL v1 页差分/整包写入不必截断文件。
+- 在 `ffinit` 空隙 `0x3438..0x377f` 安装 840 B 自包含 ARM 解压 stage，运行时地址
+  `0xFFF13438`；把 RAM-entry 原 packed-stage `BL` 改指向它。stage 验证 XT4Z 头、
+  清零零区、按记录把 raw LZ4 block 解压到最终 RAM 地址、校验每段 CRC，失败停在
+  WFI，成功返回后沿用原流程关闭 I-cache 并进入地址 0。
+- Unicorn 用真实 16,142,907 B 容器执行 stage，重建 70,504,448 B 后与 q21 raw
+  逐字节一致；损坏 magic 停在失败循环。q21→q22 的 3,944 页差分包已生成并校验，
+  但本次写卡改用 16.14 MB 整包 SD_OTA（服务端按 XT4Z 只发送压缩前缀），避免
+  3,944 页多次开卡开销。
+- SD_OTA 日志 `status=0 (OK)`；没有写内部 flash。q22 卡上压缩前缀 SHA-256
+  `f3155d50…7400d053`，ffinit SHA-256 `2961114a…05f0781`。真实启动时间待用户
+  冷启动后记录。

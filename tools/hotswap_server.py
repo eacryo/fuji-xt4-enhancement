@@ -366,6 +366,33 @@ class HotswapServer:
         if not ffboot or len(ffboot) > 0x05000000 or len(ffinit) < 0x4790:
             print("[hotswap] SD_OTA pair has an invalid size", flush=True)
             return None
+        if ffboot[:4] == b"XT4Z":
+            # Experimental compressed-boot pair: ffinit loads only the XT4Z
+            # prefix to 0x05000000, bypasses the raw-file size equality check,
+            # and decompresses it before entering the image.  A padded on-card
+            # file is allowed; only the recorded prefix is sent.
+            payload_addr, size, crc, _workspace = struct.unpack_from(
+                "<IIII", ffinit, 0x4780
+            )
+            actual_crc = zlib.crc32(ffboot[:size]) & 0xFFFFFFFF
+            header_pages = struct.unpack_from("<I", ffboot, 8)[0] if len(ffboot) >= 12 else 0
+            header_payload = struct.unpack_from("<I", ffboot, 28)[0] if len(ffboot) >= 32 else 0
+            if (payload_addr != 0x05000000 or size < 0x1000
+                    or len(ffboot) < size or crc != actual_crc
+                    or header_pages != 0x1000
+                    or header_payload + header_pages != size
+                    or struct.unpack_from("<I", ffinit, 0x421C)[0] != 0xEA000001):
+                print("[hotswap] SD_OTA compressed XT4Z pair mismatch", flush=True)
+                return None
+            meta = struct.pack(
+                "<IIIIII", SDOTA_MAGIC, size, actual_crc,
+                len(ffinit), zlib.crc32(ffinit) & 0xFFFFFFFF, 0)
+            print(
+                f"[hotswap] SD_OTA compressed XT4Z pair accepted: "
+                f"send {size:,} of {len(ffboot):,} ffboot bytes",
+                flush=True,
+            )
+            return meta, ffboot[:size], ffinit
         size, crc, span = struct.unpack_from("<III", ffinit, 0x4784)
         actual_crc = zlib.crc32(ffboot) & 0xFFFFFFFF
         actual_span = (len(ffboot) + 0xFFFF) & ~0xFFFF

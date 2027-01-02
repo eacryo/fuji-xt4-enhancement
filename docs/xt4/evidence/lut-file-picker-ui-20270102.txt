@@ -1,0 +1,138 @@
+X-T4 LUT FILE compact picker (FILM-SIMULATION-style) — emulator evidence
+=======================================================================
+
+Date: 2027-01-02
+Status: implemented and verified in FujiMod X-T4 2.12 application-start
+emulator for AI-menu and non-AI full-hotswap builds.  Real-camera visual check
+is pending (camera was powered off during development).  No internal flash or
+camera write was performed for this UI change.
+
+1. Request
+----------
+The user asked that the LUT selection interface resemble the stock FILM
+SIMULATION selector and occupy only a small part of the frame so the live LUT
+effect remains clearly visible.
+
+2. Implementation (firmware/native_lut_menu.c)
+----------------------------------------------
+- Both g_file_table (still IQ) and g_movie_file_table (movie IQ) use
+  menu_type=2, the same dedicated selection-screen type as the stock FILM
+  SIMULATION child table.  Before this change they used menu_type=0 and opened
+  as a full-screen settings submenu with a right-hand list.
+- gfx_lut_menu_init sets both file tables' menu_type=2 after the movie table
+  has been built.  The table pointers/root/display-group/parent/tid and
+  existing file scanning remain unchanged.
+- New helper set_file_option_props builds the picker's 48-byte properties:
+    w[0] = k_row_file string pointer ("LUT FILE") -> top title box
+    w[1] = 0
+    w[2] = g_file_labels[i] dynamic filename pointer -> central current name
+    w[3] = 0 (no description box; keeps the overlay compact)
+    w[4] = 0xFF000E91 (the installed 80x48 CUSTOM LUT icon) -> right icon strip
+- The helper replaces the previous set_option_props calls only for LUT file
+  rows.  LUT mode and folder menus keep their normal menu_type=0 layout.
+- Link-space placement:
+    * AI-menu builds place the helper in the controller's main .text slot.
+    * non-AI builds place it in the .text.lutmenu_task gap.
+  This avoids adding bytes to the fully occupied .text.lutmenu gap and keeps
+  both AI and non-AI/full-hotswap builds linkable.
+
+3. Resulting UI
+---------------
+- Title: `LUT FILE` in the top-left rounded dark box.
+- Center: the currently highlighted filename (e.g. `PORTRA.CUB`) on the white
+  selection bar, with the red current-position marker.
+- Right edge: vertical strip of the 80x48 LUT icons, one per scanned file.
+- Background: live-view canvas remains visible; the full-screen black settings
+  menu is gone.  There is no description box, so the selection overlays much
+  less of the frame than FILM SIMULATION while keeping the same visual family.
+
+Reference screenshots (ignored local artifacts, not repository binaries):
+  artifacts/xt4-lut-picker-ui-20270102/film-simulation-reference.png
+  artifacts/xt4-lut-picker-ui-20270102/lut-file-before.png
+  artifacts/xt4-lut-picker-ui-20270102/lut-file-picker-after.png
+
+4. Live selection behavior
+--------------------------
+The stock menu_type=2 selector commits highlighted-row changes as the user
+moves the selector, without requiring a submenu OK.  Verified in emulator:
+
+- Enable CUSTOM 3D LUT = DISPLAY ONLY.
+- Reopen IMAGE QUALITY -> LUT FILE (picker stays open).
+- Press DOWN twice: selection moves from BW.CUB to PORTRA.CUB while the picker
+  remains visible.
+- Final shared state: magic LUM1, mode=1, folder=0 (LT1), file=2,
+  file_count=3, generation=4, file_name=`PORTRA.CUB`,
+  scan_request=0, menu_lock=0.
+- LUT loader: g_lut_ready=1, ATTEMPTS=1, OPEN_OK=3, READ_OK=150,
+  BYTES=110676, PARSE_RC=0, HITS_ENABLE=81, HITS_PARAM=6, HITS_COUNT=6,
+  HITS_PTR=6, HITS_CUSTOM=6, READY=1.  The custom lookup hits occurred while
+  the picker remained open, i.e. the selected LUT is already routed into the
+  live-view lookup path before leaving the picker.
+- The emulator's blank scene does not provide a visually meaningful color
+  preview for a screenshot; the actual visual LUT change must be confirmed on
+  hardware.  If CUSTOM 3D LUT mode is OFF, selecting a file still updates the
+  stored file but no LUT is applied by design; DISPLAY ONLY or STILLS + DISPLAY
+  must be active to preview/apply the selected LUT.
+
+5. Test commands and results
+----------------------------
+Focused picker regression:
+  /tmp/xt4-venv/bin/python tools/test_lut_picker_emulator.py \
+    --ffboot /tmp/xt4-lutui-exp5/ffboot.bin \
+    --hotswap-elf /tmp/xt4-lutui-build5/hotswap.elf \
+    --lut-elf /tmp/xt4-lutui-build5/lut.elf \
+    --work /tmp/xt4-lut-picker-test
+
+  PASS for AI-menu build:
+    static table: root=0x58 menu_type=2 disp_grp=0x7db
+    movie table:  root=0x5f menu_type=2 disp_grp=0x7db
+    props row0: w0 pointer to "LUT FILE", w2 pointer to filename, w4=0xFF000E91
+    shared: mode=1 folder=0 file=2 count=3 generation=4 PORTRA.CUB
+    lut ready=1, HITS_CUSTOM=6
+  PASS for non-AI full-hotswap build as well.
+
+Existing complete LUT/film menu regression on the final AI image:
+  /tmp/xt4-venv/bin/python tools/test_lut_menu_emulator.py \
+    --ffboot /tmp/xt4-lutui-exp5/ffboot.bin \
+    --hotswap-elf /tmp/xt4-lutui-build5/hotswap.elf \
+    --lut-elf /tmp/xt4-lutui-build5/lut.elf \
+    --work /tmp/lutui-exp5-lut-menu-test --wall-seconds 600
+  PASS: CUSTOM LUT, REALA ACE, NOSTALGIC Neg., stock SEPIA, DISPLAY ONLY and
+  IQ mode sync scenarios.
+
+Instruction-level and hook regressions on exp5:
+  verify_hotswap.py                 PASS
+  verify_xt4_hooks.py               PASS (10 trampoline + 20 direct BL + 1 fixed)
+  test_ai_af_menu_hooks.py          PASS
+
+Builds:
+  - AI-menu build: /tmp/xt4-lutui-exp5/ffboot.bin, ffinit.bin,
+    /tmp/xt4-lutui-build5/hotswap.elf
+  - non-AI full-hotswap build: /tmp/xt4-lutui-full2/ffboot.bin, ...
+  - pure stock-base full-hotswap build: /tmp/xt4-lutui-stockbase2/ffboot.bin, ...
+  All three link successfully.  (Pure stock-base skips the extra E91 icon
+  installation like the existing CUSTOM film icon setup; normal xt4-212
+  builds include E91.)
+
+6. Combined q23 offline image (not on camera)
+---------------------------------------------
+The final looked-for image combines this LUT picker with the optimized q23
+compressed-boot stage (word-copy LZ4 and no redundant per-run CRC):
+  /tmp/xt4-hs-image-ai-q23/ffboot.bin  70,504,448 B on-card hybrid,
+    SHA-256 f444da25689edd66485f1068c38251839ca53e6d38b4187f19e09699e5e877dd
+  compact prefix 16,142,962 B
+    SHA-256 feb9b05818f05bf922699775e44f4b3d31294ec1eadd2c32b0c9223ad289d25f
+  /tmp/xt4-hs-image-ai-q23/ffinit.bin 43,112 B
+    SHA-256 1249072f3fc12d079a1926843bf10eebd43ec64243a07b369d95d80ccb6ccca4
+  raw image before container:
+    /tmp/xt4-lutui-exp5/ffboot.bin SHA-256
+    27a79fc45369caf07d091a68b7bf3b2922831f7893b19663ee5f9e6959c73b96
+  test_xt4_boot_stage.py on this pair:
+    ffinit_load accepts 70.5 MB card file but requests 16.14 MB payload OK
+    ffinit LZ4 stage OK: 16,142,962 compressed bytes -> 70,504,448 raw bytes
+    corrupt header fails closed (PC 0xfff134a0) OK
+
+No q23 card write was performed because the camera was offline/off.  The
+existing card still contains q22 (old UI + 840-byte stage).  When the camera is
+powered on and reachable, write q23 via the XT4Z-aware SD_OTA path using the
+compact prefix and patched ffinit, then cold-boot with Fn1 + rear dial.

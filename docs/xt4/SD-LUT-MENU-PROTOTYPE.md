@@ -1,5 +1,11 @@
 # X-T4 机内 LUT 菜单与实时装载
 
+> **更新（2027-01-02，LUT FILE 选择页）**：`LUT FILE`（静态与电影）改为原厂
+> `menu_type=2` 专用选择页，外观与 FILM SIMULATION 同系：仅顶部 `LUT FILE` 标题、
+> 中央当前文件名和右侧 LUT 图标条，保留实时取景背景。选择移动时提交/重载 LUT，
+> 无需退出选择页；`CUSTOM 3D LUT` 的 DISPLAY ONLY / STILLS + DISPLAY 模式语义不变。
+> 模拟器证据见 [lut-file-picker-ui-20270102.txt](evidence/lut-file-picker-ui-20270102.txt)。
+>
 > **更新（2026-12-31，实验 v30）**：后续胶片模拟扩展版本已把 CUSTOM 3D LUT
 > 移入 `FILM SIMULATION` 末尾（与额外 REALA ACE / NOSTALGIC Neg. 并列），并移除
 > 本文第 1 节的独立 `CUSTOM 3D LUT` 模式行和 `DISPLAY ONLY` 入口，保留

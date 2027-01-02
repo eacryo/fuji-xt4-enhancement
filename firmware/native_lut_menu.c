@@ -35,9 +35,12 @@
  * move this unrelated RAW helper into the film-extra gap for headroom. */
 #define LM_RAW_HELPER LE
 #define LUT_FILM_GATE LE
+#define LUT_FILE_PROPS_ATTR __attribute__((noinline))
 #else
 #define LM_RAW_HELPER LM_HOOK
 #define LUT_FILM_GATE LE
+#define LUT_FILE_PROPS_ATTR \
+    __attribute__((noinline, section(".text.lutmenu_task")))
 #endif
 
 #define XT4_IQ_TABLE          0x01516FA0u
@@ -274,6 +277,18 @@ static LM void set_option_props(MenuProps *p, const char *label) {
     p->w[2] = (uint32_t)(uintptr_t)label;
 }
 
+/* LUT FILE uses the dedicated picker screen (menu_type=2, same layout family
+ * as FILM SIMULATION) so the live preview remains visible while browsing.
+ * AI builds have room in the main controller .text slot; non-AI builds place
+ * it in the menu-task gap.  Callers replace the existing set_option_props BL. */
+static LUT_FILE_PROPS_ATTR void set_file_option_props(
+        MenuProps *p, const char *label) {
+    zero_bytes(p, sizeof(*p));
+    p->w[0] = (uint32_t)(uintptr_t)k_row_file;
+    p->w[2] = (uint32_t)(uintptr_t)label;
+    p->w[4] = 0xFF000E91u;
+}
+
 /* Q/shortcut rows use a different 48-byte property layout: w[0] is the row
  * style and w[4] is the icon resource (0xFF000000 | resource id).  Keep the
  * text pointer fields populated as a fallback for shared label renderers. */
@@ -449,7 +464,7 @@ static LM void set_file_table(uint32_t count) {
     if (count == 0u) {
         g_file_entries[0].item_val = 0u;
         g_file_entries[0].sub_tbl = 0u;
-        set_option_props(&g_file_props[0], k_no_file);
+        set_file_option_props(&g_file_props[0], k_no_file);
         g_file_entries[1].item_val = 0x7FFFFFFEu;
         g_file_entries[1].sub_tbl = 0u;
         set_sentinel_props(&g_file_props[1]);
@@ -457,7 +472,7 @@ static LM void set_file_table(uint32_t count) {
         for (uint32_t i = 0u; i < count; ++i) {
             g_file_entries[i].item_val = i;
             g_file_entries[i].sub_tbl = 0u;
-            set_option_props(&g_file_props[i], g_file_labels[i]);
+            set_file_option_props(&g_file_props[i], g_file_labels[i]);
         }
         g_file_entries[count].item_val = 0x7FFFFFFEu;
         g_file_entries[count].sub_tbl = 0u;
@@ -610,6 +625,8 @@ LM void gfx_lut_menu_init(void) {
     init_film_tables();
     init_iq_and_mode_rows();
     init_movie_iq_rows();
+    g_file_table.menu_type = 2u;
+    g_movie_file_table.menu_type = 2u;
 #ifdef GFX_AI_AF_MENU
     ((void (*)(void *))(uintptr_t)GFX_AI_AF_FIXED_MENU_INSTALL)(
         (void *)(uintptr_t)&g_ai_lut_info);

@@ -26,7 +26,7 @@ SENTINEL = 0x7001F000
 WORKSPACE = 0x04340000
 
 
-def test_ffinit_load_acceptance(ffinit: bytes) -> None:
+def test_ffinit_load_acceptance(ffinit: bytes, payload_len: int) -> None:
     """Run ffinit_load with fake FileX mount/open/read and a 70.5 MB file."""
     uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     uc.mem_map(0x00000000, 0x07000000, UC_PROT_ALL)
@@ -68,7 +68,7 @@ def test_ffinit_load_acceptance(ffinit: bytes) -> None:
     if uc.reg_read(UC_ARM_REG_PC) != stop:
         raise SystemExit("ffinit_load did not reach the read-return point")
     if calls != {"mount": 1, "open": 1, "read": 1,
-                 "read_args": (SCRATCH, 0x00F6523B)}:
+                 "read_args": (SCRATCH, payload_len)}:
         raise SystemExit(f"unexpected ffinit_load call trace: {calls}")
     print("ffinit_load accepts 70.5 MB card file but requests 16.14 MB payload OK")
 
@@ -136,7 +136,7 @@ def main() -> int:
         raise SystemExit("configured payload CRC mismatch")
     if container[:4] != b"XT4Z":
         raise SystemExit("container magic mismatch")
-    test_ffinit_load_acceptance(ffinit)
+    test_ffinit_load_acceptance(ffinit, payload_len)
 
     image, pc = run_stage(ffinit, container)
     if pc != SENTINEL:

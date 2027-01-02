@@ -46,6 +46,21 @@
      请求；class producer 在深度非零时读取 `g_film_extension_raw`，不再误用拍摄状态。
    - MakerNote 钩子跟随 class producer 记录的 `g_film_active_extension`，因此 RAW
     转换阶段也能输出 CUSTOM/RA/NN 对应的 FilmMode/Saturation。
+8. **LUT FILE 采用胶片模拟式紧凑选择页（2027-01-02）**：
+   - 静态 `g_file_table` 与电影 `g_movie_file_table` 均设为 `menu_type=2`，复用原厂
+     FILM SIMULATION 的专用选择界面；背景保留实时取景，不再进入全屏设置菜单。
+   - 文件行属性：`w[0]` 指向 `LUT FILE` 字符串（顶部标题），`w[2]` 指向动态文件名
+     （中央当前值），`w[4]=0xFF000E91` 为 80×48 LUT 图标（右侧竖排）；`w[3]=0`，
+     不显示说明框以尽量少挡画面。`w[1]` 置 0。
+   - 选择移动时原厂选择页即提交该行，共享 `file/generation` 递增并重载 LUT；在
+     DISPLAY ONLY 下已验证选择页保持打开时 `g_lut_ready=1` 且 `HITS_CUSTOM` 增长，
+     因此实时预览取景查询已切换到新 LUT。若 `CUSTOM 3D LUT` 为 OFF，文件改变但按
+     设计不应用 LUT。
+   - AI 构建将属性助手放在主 `.text` 余量；非 AI 构建放在 `.text.lutmenu_task`
+     余量，避免撑爆已满的 `.text.lutmenu` / hooks 段。AI 菜单、非 AI full-hotswap、
+     纯原厂 stock-base 三种构建均通过链接。
+   - 模拟器截图、选择页实时提交/重载断言见
+     [lut-file-picker-ui-20270102.txt](evidence/lut-file-picker-ui-20270102.txt)。
 
 ## 2. 菜单表、状态与选择
 

@@ -44,6 +44,14 @@ PROFILES = {
         "inject_pool": True, "inject_eye": True, "tracker": True,
         "period": 1, "trace_div": 8,
     },
+    # Stability bisect while the eye/tracker path is under investigation:
+    # keep AI face-detection pool injection, omit eye-output injection and
+    # the cross-core tracker handoff.
+    "ai-menu-face": {
+        "full": True, "hotswap": True, "ai": True, "menu": True,
+        "inject_pool": True, "inject_eye": False, "tracker": False,
+        "period": 1, "trace_div": 8,
+    },
     "ai-no-menu": {
         "full": True, "hotswap": True, "ai": True, "menu": False,
         "inject_pool": True, "inject_eye": True, "tracker": True,

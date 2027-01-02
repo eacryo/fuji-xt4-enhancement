@@ -1,0 +1,71 @@
+AF eye-path freeze after clean sparse boot (2027-01-02)
+======================================================
+
+Observed freeze
+---------------
+Card content during the run (confirmed before writing the next test image):
+  FFBOOT.BIN sha256 379f8f33823f753521eec6bb86092006149a121bd443aa6ce78f5efef6d0fa43
+  FFINIT.BIN sha256 c95c72cf95977083919cd3cf8e6ad50e07c8f861eeaf036dada85218df20cc7a
+  HOTSWAP.BIN sha256 533307362b345b942dc2ceadd4419b99e640087c78dcb484ac12d40726fccc7
+This was the clean sparse image with the pre-timing AI runtime (no PMU/timing
+probes, BSS end 0x0455A4C1).  It booted and ran for a long time, then froze.
+
+Latest final SD-card log:
+  /tmp/AF000027-card.LOG (copied to
+  artifacts/xt4-wifi-logs/AF000027-card-20270102.LOG, 9,210,368 B)
+  header #AFLOG,00000027,00000000,41464435,00000064
+  103,485 events, last tick 104,057 = 1040.57 s (~17.3 minutes)
+  last sequence 0x1943C
+  last event: E8, request 0x2FF6, time 0x19679
+    a=0x00002FF6 b=0x015700CC c=0 d=0x00BD00C0
+Previous event: E1, request 0x2FF6, time 0x19679
+  a=0x00002FF6 b=0x00C000BD c=0x015700CC d=0
+There is no following A0/A2/A1; no error/panic/watchdog/#DROP event.
+
+E8 is emitted in gfx_ai_af_xt4_apply_eye() immediately before the successful
+return (the eye-output injection/tracker path; E1 precedes it).  The single-eye
+shape (c=0) is normal for this build: 9,107 of 9,153 E8 events have c=0.
+The previous freeze logs ended at A0 before A2; this one ends after A2/A1 and
+after E8.  Thus removing the q27/q28 timing probes (and the +32 B stack frame
+and 12 B BSS growth) was not sufficient to eliminate the runtime freeze.  The
+new freeze point is in the eye-output/tracker path or in stock processing
+immediately after that hook returns.
+
+Build/profile bisect
+--------------------
+Added a new build profile in tools/build_firmware.py:
+  ai-menu-face:
+    full=True, hotswap=True, ai=True, menu=True,
+    inject_pool=True, inject_eye=False, tracker=False,
+    period=1, trace_div=8
+This keeps AI face detection and pool injection, the AI/user menus and all LUT
+changes, but omits the eye-output hook and cross-core tracker.  The default
+ai-menu profile is unchanged.
+
+Face-only bisect build:
+  raw ffboot.bin sha256
+    bc39ca145a5e6f8c72108788b7f0ec32c10769d87ecc0bfddd0d2c9cf08a7326
+  HOTSWAP.BIN 43,963 B sha256
+    b73820f5d1f1a6505a541694ebde3a60f39d51fa4f29891b431fed917e39cda9
+  sparse XTS1 ffboot.bin 35,217,408 B sha256
+    bd85fa1e4fd705cabd3029744ebc06de13702d070f753e59a6d6f26bd6be7f28
+  sparse ffinit.bin 43,112 B sha256
+    4af42a2adfa078853d36022f729367e7f22e9d0509ec4010fa6723b203c09626
+  stage 652 B; container read reduction 50.05% vs raw 70.5 MB
+  LUT parent-row w[1]=filename fix is included (commit 3ad5302).
+  Offline checks: tools/test_xt4_sparse_stage.py (container/stage/fail-closed/
+  full ffinit flow), tools/test_ai_af_menu_hooks.py and verify_hotswap.py all
+  PASS.
+
+The three files above were written to the mounted card, readback hashes
+matched, diskutil verifyVolume returned OK, and the card was safely unmounted.
+This is a bisect image to test whether the eye/tracker path is responsible for
+the long-run freeze; it is not yet proven stable.  If the camera still freezes
+with ai-menu-face, retrieve the final AF*.LOG from the card (pick the newest
+file and read its #AFLOG session/time tail) and bisect further: disable
+inject_pool as well, then use the AI read-only/menu-only build; if the freeze
+disappears with ai-menu-face, restore eye injection and tracker separately to
+identify which path triggers it.
+
+Status: written and awaiting a long hardware run (at least 20-30 minutes or
+until the previous 17-minute failure window is exceeded).

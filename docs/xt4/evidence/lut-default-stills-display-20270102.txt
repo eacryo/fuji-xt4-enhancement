@@ -92,7 +92,16 @@ Remote delta from the image currently on the card
   90,584 bytes, 22 pages (ffboot 21, ffinit 1)
   target ffboot f5246bd1..., target ffinit e6332373...
   sha256 f4cc0aa1db61cdc4576d44138c380c927413b12cbd368331e286a38ac5db3578
-The delta has NOT been sent yet; it can be applied remotely while the camera
-runs the current face-only image, followed by a cold boot.  The current card
-must not be updated without the operator's go-ahead if a long stability test
-is still in progress.
+Remote update (completed 2027-01-02):
+The delta was served over the camera's XTDL page-delta protocol while the
+camera was online on the face-only image:
+  DELTA from 192.168.0.101: sending 90584 bytes, 22 pages,
+    ffboot 35217408 crc=0xb43d8ba3, ffinit 43112 crc=0x9e539a1e
+  DELTA finished: status=0 (OK); power-cycle and SD cold-boot
+  (Fn1 + rear dial) to run the new base
+The camera's running RAM still holds the previous face-only image until it
+is power-cycled and cold-booted with Fn1 + rear dial; after that the card
+contains the default STILLS + DISPLAY LUT image (f5246bd1... / e6332373...)
+and its HOTSWAP.BIN is b73820f5... (same hash as the previous face-only
+container).  The long-run stability of the ai-menu-face profile still needs
+to be evaluated after this cold boot.

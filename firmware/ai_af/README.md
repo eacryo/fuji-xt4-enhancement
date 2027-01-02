@@ -62,23 +62,24 @@ Thumb 地址调用 `gfx_ai_af_set_mode` /
   目录扫描），然后返回分发器的无操作索引 `0x42`；
 - Q 候选编辑菜单只接受范围内的候选 ID，因此 Q 表使用原厂未占用的
   `0x02/0x23`（Fn 表仍用 `0x69/0x6A`）。`0x01022F84` 的转换钩子把
-  `0x02/0x23 <-> 0xFC/0xFD`（候选编辑）以及 `0xFC/0xFD -> 0x1CC/0x1D0`
-  （Q 网格）接起来；同时处理 Fn 分配表 `0x014C4580`（组 `0x416..0x42D`）
-  中候选/绑定值 `0x69/0x6A` 的双向转换。其他方向尾跳原 `0x01121F5C`，
-  尤其不做全局 group 9 反向映射；
+  `0x02/0x23 <-> 0x10/0x1F`（候选编辑）接起来；同时处理 Fn 分配表
+  `0x014C4580`（组 `0x416..0x42D`）中候选/绑定值 `0x69/0x6A` 的双向转换。
+  `0x10/0x1F` 是原厂有效的 Q slot 配置字节，未改动的原厂 Q 网格转换表把它们
+  映射到网格 ID `0x84/0x117`（不再依赖自定义 group 9 转换）。其他方向尾跳
+  原 `0x01121F5C`；
   AI 构建的 Fn 分配 gate 也会在 `0x416..0x42D` 组内直接放行 `0x69/0x6A`
   候选（三个 mode 均返回允许），避免原厂独立校验绕过转换钩子后拒绝新项；
   其他 Fn 候选和所有原厂组仍走原厂 gate；
-- Q 功能注册表 table 4（`0x01501A68`）追加两行：AI 网格 ID `0x1CC` 指向
+- Q 功能注册表 table 4（`0x01501A68`）追加两行：AI 网格 ID `0x84` 指向
   `0x045D2E00` 的三态 Q 子表（group `0x7DE`，parent table 4，tid `0x4E5`），
-  LUT 网格 ID `0x1D0` 指向 `0x045D3000` 的 LUT 文件 Q 代理表（group `0x7DB`，
+  LUT 网格 ID `0x117` 指向 `0x045D3000` 的 LUT 文件 Q 代理表（group `0x7DB`，
   parent table 4，tid `0x4E6`，Q 本地 entries 在 `0x045D4000`、props 在
   `0x045D3300`，两者在同一共享锁内随文件表同步）；
-- Q 网格中 AI tile 由拨轮循环三态并存回配置字节 `0xFC`；LUT tile 由拨轮
-  循环已扫描文件并存回 `0xFD`（单相位把 `BW.CUB` 切到 `PORTRA.CUB`，
-  4 相位在两文件下回绕到 `BW.CUB`，不是未切换）。Q tile 标题暂用原厂消息
-  `0x83B`（AF MODE）/ `0x833`（FILM SIMULATION），候选编辑列表才是精确的
-  `AI AF MODE` / `LUT SELECT`；LUT tile 使用通用 LUT 图标。
+- Q 网格中 AI tile 由拨轮循环三态并存回配置字节 `0x10`；LUT tile 由拨轮
+  循环已扫描文件并存回 `0x1F`（单相位把 `BW.CUB` 切到 `PORTRA.CUB`，
+  4 相位在两文件下回绕到 `BW.CUB`，不是未切换）。Q 网格显示原厂
+  `AF MODE` / `FILM SIMULATION` 标题与 AF/LUT 图标；候选编辑列表将两项放在
+  “无”之前并显示精确英文名称（列表行不使用原厂消息 ID，因此没有独立小图标）。
 
 AI 构建还通过 `GFX_LUT_LAZY_LOAD=1` 让 LUT 模块在 `mode == OFF` 时跳过
 文件读取；控制器也不在启动时扫描 LUT 目录，只有首次查询 LUT FOLDER/FILE、

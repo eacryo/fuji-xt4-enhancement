@@ -142,7 +142,7 @@
       "target": "gfx_q_convert_resolve",
       "stock_bytes": "f4fb03eb",
       "optional": true,
-      "note": "X-T4 value-conversion call -> fixed AI resolver; maps Fn candidate/binding 0x69/0x6A both ways in table 0x014C4580, Q candidate IDs 0x02/0x23 <-> config bytes 0xFC/0xFD, and config 0xFC/0xFD -> grid IDs 0x1CC/0x1D0 (no global grid reverse). All other calls tail-call 0x01121F5C (optional in non-AI builds)."
+      "note": "X-T4 value-conversion call -> fixed AI resolver; maps Fn candidate/binding 0x69/0x6A both ways in table 0x014C4580 and Q candidate IDs 0x02/0x23 <-> valid stock config bytes 0x10/0x1F. Q grid conversion stays on the stock group-9 path (config 0x10 -> grid 0x37, config 0x1F -> grid 0x36). All other calls tail-call 0x01121F5C (optional in non-AI builds)."
     },
     {
       "name": "timer_create",

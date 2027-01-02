@@ -42,8 +42,10 @@
 #define XT4_FNCHOICE_STOCK_ROWS     67u
 #define XT4_FNCHOICE_ENTRY_COUNT    70u  /* 67 stock + 2 shortcuts + sentinel */
 #define XT4_QUICK_STOCK_ROWS        31u
+#define XT4_QUICK_NONE_ROW          30u  /* trailing stock "None" row */
 #define XT4_QUICK_ENTRY_COUNT       34u  /* 31 stock + 2 shortcuts + sentinel */
 #define XT4_VIDEO_QUICK_STOCK_ROWS  26u
+#define XT4_VIDEO_QUICK_NONE_ROW    25u  /* trailing stock "None" row */
 #define XT4_VIDEO_QUICK_ENTRY_COUNT 29u  /* 26 stock + 2 shortcuts + sentinel */
 #define XT4_VIDEO_QUICK_STOCK_ENTRIES 0x0152B888u
 #define XT4_VIDEO_QUICK_STOCK_PROPS 0x0152B960u
@@ -56,25 +58,26 @@
  * are unused by both the still and movie quick-menu lists.  The conversion
  * resolver maps:
  *
- *   0x02/0x23 <-> 0xFC/0xFD -> grid IDs 0x1CC/0x1D0
+ *   0x02/0x23 <-> 0x10/0x1F -> grid IDs 0x84/0x117
  *
- * Table 4 (the Q function registry at 0x01501A68) is extended with our two
- * function IDs and their subtable pointers.  Q assembly then copies our
- * subtables through the stock path.
+ * The config bytes 0x10/0x1F are existing valid stock values; the untaken
+ * stock group-9 reverse converter maps them to grid IDs 0x84/0x117.  Table 4
+ * (the Q function registry at 0x01501A68) is extended with those two IDs and
+ * their subtable pointers, so Q grid assembly stays on the stock path.
  */
 #define XT4_AI_QREG_ENTRIES_ADDR     0x045D2000u
 #define XT4_AI_QREG_PROPS_ADDR       0x045D2200u
 #define XT4_AI_QREG_STOCK_ROWS       57u
-#define XT4_AI_QREG_ENTRY_COUNT      60u  /* 57 + 2 + sentinel */
+#define XT4_AI_QREG_ENTRY_COUNT      60u  /* 57 stock + 2 + sentinel */
 #define XT4_AI_QREG_TABLE_ADDR       0x01501A68u
 #define XT4_AI_QREG_STOCK_ENTRIES    0x01500DB8u
 #define XT4_AI_QREG_STOCK_PROPS      0x01500F88u
 #define XT4_AI_QREG_STOCK_SENTINEL_PROPS 0x01501A38u
 #define XT4_AI_QMENU_BLOCK_ADDR      0x045D2E00u
-#define XT4_AI_QGRID_AI              0x1CCu
-#define XT4_AI_QGRID_LUT             0x1D0u
-#define XT4_AI_QCONFIG_AI            0xFCu
-#define XT4_AI_QCONFIG_LUT           0xFDu
+#define XT4_AI_QGRID_AI              0x84u
+#define XT4_AI_QGRID_LUT             0x117u
+#define XT4_AI_QCONFIG_AI            0x10u
+#define XT4_AI_QCONFIG_LUT           0x1Fu
 #define XT4_AI_QCAND_AI              0x02u
 #define XT4_AI_QCAND_LUT             0x23u
 #define XT4_AI_QMENU_TITLE_MSG       0x83Bu  /* MSG_TITLE_QMENU_AFMODE */

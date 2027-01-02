@@ -51,6 +51,7 @@ FN_STOCK_ENTRIES, FN_STOCK_PROPS = 0x0154C620, 0x0154C840
 QUICK_STOCK_ENTRIES, QUICK_STOCK_PROPS = 0x0152CBB0, 0x0152CCB0
 FN_STOCK_ROWS, FN_ENTRY_COUNT = 67, 70
 QUICK_STOCK_ROWS, QUICK_ENTRY_COUNT = 31, 34
+QUICK_NONE_ROW, VIDEO_QUICK_NONE_ROW = 30, 25
 FN_TABLE_ENTRIES_SITE, FN_TABLE_PROPS_SITE = 0x0154D514, 0x0154D518
 QUICK_TABLE_ENTRIES_SITE, QUICK_TABLE_PROPS_SITE = 0x0152D2C4, 0x0152D2C8
 QREG_ENTRIES, QREG_PROPS = 0x045D2000, 0x045D2200
@@ -60,7 +61,7 @@ QREG_STOCK_ROWS, QREG_ENTRY_COUNT = 57, 60
 QREG_ENTRIES_SITE, QREG_PROPS_SITE = 0x01501A7C, 0x01501A80
 QREG_TABLE = 0x01501A68
 AI_QMENU_BLOCK = 0x045D2E00
-AI_QGRID, LUT_QGRID = 0x1CC, 0x1D0
+AI_QGRID, LUT_QGRID = 0x84, 0x117
 LUT_QMENU_TABLE = 0x045D3000
 XT4_LUT_QMENU_PROPS = 0x045D3300
 AI_Q_TITLE_MSG = 0x83B
@@ -251,25 +252,37 @@ def main() -> int:
     if u32(fn_e_addr + (FN_ENTRY_COUNT - 1) * 8) != 0x7FFFFFFE:
         raise SystemExit("Fn shortcut sentinel missing")
 
-    # Quick-menu edit list: 31 stock rows, two appended shortcuts, sentinel.
+    # Quick-menu edit list: shortcuts go before the stock "None" row.
     quick_e_addr, quick_p_addr = af["g_quick_entries"], af["g_quick_props"]
     if (quick_e_addr, quick_p_addr) != (QUICK_ENTRIES, QUICK_PROPS):
         raise SystemExit("quick shortcut list fixed addresses changed")
-    for i in range(QUICK_STOCK_ROWS):
+    for i in range(QUICK_NONE_ROW):
         if uc.mem_read(quick_e_addr + i * 8, 8) != \
                 boot[QUICK_STOCK_ENTRIES + i * 8:QUICK_STOCK_ENTRIES + (i + 1) * 8]:
             raise SystemExit(f"quick stock entry {i} changed")
         if uc.mem_read(quick_p_addr + i * 48, 48) != \
                 boot[QUICK_STOCK_PROPS + i * 48:QUICK_STOCK_PROPS + (i + 1) * 48]:
             raise SystemExit(f"quick stock props {i} changed")
-    for i, (item, label) in enumerate(((QCAND_AI_ID, "AI AF MODE"),
-                                       (QCAND_LUT_ID, "LUT SELECT"))):
-        row = QUICK_STOCK_ROWS + i
+    for i, (item, label, icon) in enumerate((
+            (QCAND_AI_ID, "AI AF MODE", 0xFF000B18),
+            (QCAND_LUT_ID, "LUT SELECT", 0xFF000B09))):
+        row = QUICK_NONE_ROW + i
         ev, sub = struct.unpack("<II", uc.mem_read(quick_e_addr + row * 8, 8))
         if ev != item or sub != 0:
             raise SystemExit(f"quick shortcut row {i} wrong: {ev:#x}/{sub:#x}")
         if read_cstr(uc, u32(quick_p_addr + row * 48 + 8)) != label:
             raise SystemExit(f"quick shortcut row {i} label wrong")
+        if u32(quick_p_addr + row * 48 + 16) != icon:
+            raise SystemExit(f"quick shortcut row {i} icon wrong")
+    none_row = QUICK_NONE_ROW + 2
+    if uc.mem_read(quick_e_addr + none_row * 8, 8) != \
+            boot[QUICK_STOCK_ENTRIES + QUICK_NONE_ROW * 8:
+                 QUICK_STOCK_ENTRIES + (QUICK_NONE_ROW + 1) * 8]:
+        raise SystemExit("quick None row was not moved after the shortcuts")
+    if uc.mem_read(quick_p_addr + none_row * 48, 48) != \
+            boot[QUICK_STOCK_PROPS + QUICK_NONE_ROW * 48:
+                 QUICK_STOCK_PROPS + (QUICK_NONE_ROW + 1) * 48]:
+        raise SystemExit("quick None properties were not moved after shortcuts")
     if u32(quick_e_addr + (QUICK_ENTRY_COUNT - 1) * 8) != 0x7FFFFFFE:
         raise SystemExit("quick shortcut sentinel missing")
 
@@ -279,7 +292,7 @@ def main() -> int:
     if (vquick_e_addr, vquick_p_addr) != (
             VIDEO_QUICK_ENTRIES, VIDEO_QUICK_PROPS):
         raise SystemExit("video quick shortcut list fixed addresses changed")
-    for i in range(VIDEO_QUICK_STOCK_ROWS):
+    for i in range(VIDEO_QUICK_NONE_ROW):
         if uc.mem_read(vquick_e_addr + i * 8, 8) != \
                 boot[VIDEO_QUICK_STOCK_ENTRIES + i * 8:
                      VIDEO_QUICK_STOCK_ENTRIES + (i + 1) * 8]:
@@ -288,9 +301,10 @@ def main() -> int:
                 boot[VIDEO_QUICK_STOCK_PROPS + i * 48:
                      VIDEO_QUICK_STOCK_PROPS + (i + 1) * 48]:
             raise SystemExit(f"video quick stock props {i} changed")
-    for i, (item, label) in enumerate(((QCAND_AI_ID, "AI AF MODE"),
-                                       (QCAND_LUT_ID, "LUT SELECT"))):
-        row = VIDEO_QUICK_STOCK_ROWS + i
+    for i, (item, label, icon) in enumerate((
+            (QCAND_AI_ID, "AI AF MODE", 0xFF000B18),
+            (QCAND_LUT_ID, "LUT SELECT", 0xFF000B09))):
+        row = VIDEO_QUICK_NONE_ROW + i
         ev, sub = struct.unpack(
             "<II", uc.mem_read(vquick_e_addr + row * 8, 8))
         if ev != item or sub != 0:
@@ -298,22 +312,33 @@ def main() -> int:
                 f"video quick shortcut row {i} wrong: {ev:#x}/{sub:#x}")
         if read_cstr(uc, u32(vquick_p_addr + row * 48 + 8)) != label:
             raise SystemExit(f"video quick shortcut row {i} label wrong")
+        if u32(vquick_p_addr + row * 48 + 16) != icon:
+            raise SystemExit(f"video quick shortcut row {i} icon wrong")
+    vnone = VIDEO_QUICK_NONE_ROW + 2
+    if uc.mem_read(vquick_e_addr + vnone * 8, 8) != \
+            boot[VIDEO_QUICK_STOCK_ENTRIES + VIDEO_QUICK_NONE_ROW * 8:
+                 VIDEO_QUICK_STOCK_ENTRIES + (VIDEO_QUICK_NONE_ROW + 1) * 8]:
+        raise SystemExit("video quick None row was not moved after shortcuts")
+    if uc.mem_read(vquick_p_addr + vnone * 48, 48) != \
+            boot[VIDEO_QUICK_STOCK_PROPS + VIDEO_QUICK_NONE_ROW * 48:
+                 VIDEO_QUICK_STOCK_PROPS + (VIDEO_QUICK_NONE_ROW + 1) * 48]:
+        raise SystemExit("video quick None properties were not moved")
     if u32(vquick_e_addr + (VIDEO_QUICK_ENTRY_COUNT - 1) * 8) != 0x7FFFFFFE:
         raise SystemExit("video quick shortcut sentinel missing")
     if u32(SHORTCUT_STATE) != hot["gfx_lut_menu_commit_hook"]:
         raise SystemExit("LUT file-cycle callback was not registered")
     print("Fn/Q shortcut lists extended and table pointers redirected OK")
 
-    # Q function registry (table 4): 57 stock rows preserved, then our two
-    # custom grid IDs, then the sentinel.  The stock properties are all zero
-    # except the sentinel row (all 0xFF), which we move to the new tail.
+    # Q function registry (table 4): keep the stock table shape and repurpose
+    # two grid IDs unused by the stock Q candidate lists (0x37/0x36).
     if u32(QREG_ENTRIES_SITE) != QREG_ENTRIES:
         raise SystemExit("Q function registry entries pointer was not patched")
     if u32(QREG_PROPS_SITE) != QREG_PROPS:
         raise SystemExit("Q function registry props pointer was not patched")
     for i in range(QREG_STOCK_ROWS):
         if uc.mem_read(QREG_ENTRIES + i * 8, 8) != \
-                boot[QREG_STOCK_ENTRIES + i * 8:QREG_STOCK_ENTRIES + (i + 1) * 8]:
+                boot[QREG_STOCK_ENTRIES + i * 8:
+                     QREG_STOCK_ENTRIES + (i + 1) * 8]:
             raise SystemExit(f"Q registry stock entry {i} changed")
         if uc.mem_read(QREG_PROPS + i * 48, 48) != \
                 boot[QREG_STOCK_PROPS + i * 48:QREG_STOCK_PROPS + (i + 1) * 48]:
@@ -334,6 +359,12 @@ def main() -> int:
         raise SystemExit("Q registry sentinel entry wrong")
     if bytes(uc.mem_read(QREG_PROPS + tail * 48, 48)) != b"\xff" * 48:
         raise SystemExit("Q registry sentinel props wrong")
+    # The untouched stock Q-grid table maps config 0x10/0x1F to our grid IDs.
+    for cfg, grid in ((0x10, AI_QGRID), (0x1F, LUT_QGRID)):
+        stock = boot[0x014C8990 + grid * 16:0x014C8990 + grid * 16 + 16]
+        if struct.unpack_from("<I", stock, 0)[0] != cfg:
+            raise SystemExit(
+                f"stock grid row {grid:#x} does not map back to config {cfg:#x}")
 
     # Dedicated AI Q subtable: stock Q subtable header conventions, three
     # options matching g_ai_af_mode 0/1/2, and valid Q display resources.
@@ -718,18 +749,16 @@ def main() -> int:
     # Forward and reverse rows across the candidate-table groups (0x30A and
     # layout groups 0x30B/0x31A) and the grid-table group (9).
     for args, want, name in (
-            ((0x30A, 0x02, 0, 1), 0xFC, "candidate AI -> config"),
-            ((0x30A, 0x23, 0, 1), 0xFD, "candidate LUT -> config"),
-            ((0x30A, 0xFC, 1, 0), 0x02, "config -> candidate AI"),
-            ((0x30A, 0xFD, 1, 0), 0x23, "config -> candidate LUT"),
-            ((0x30B, 0x02, 0, 1), 0xFC, "layout candidate AI -> config"),
-            ((0x31A, 0xFD, 1, 0), 0x23, "layout config -> candidate LUT"),
-            ((0x332, 0x02, 0, 1), 0xFC, "video candidate AI -> config"),
-            ((0x332, 0x23, 0, 1), 0xFD, "video candidate LUT -> config"),
-            ((0x332, 0xFC, 1, 0), 0x02, "video config -> candidate AI"),
-            ((0x332, 0xFD, 1, 0), 0x23, "video config -> candidate LUT"),
-            ((9, 0xFC, 1, 0), 0x1CC, "config -> AI grid ID"),
-            ((9, 0xFD, 1, 0), 0x1D0, "config -> LUT grid ID"),
+            ((0x30A, 0x02, 0, 1), 0x10, "candidate AI -> config"),
+            ((0x30A, 0x23, 0, 1), 0x1F, "candidate LUT -> config"),
+            ((0x30A, 0x10, 1, 0), 0x02, "config -> candidate AI"),
+            ((0x30A, 0x1F, 1, 0), 0x23, "config -> candidate LUT"),
+            ((0x30B, 0x02, 0, 1), 0x10, "layout candidate AI -> config"),
+            ((0x31A, 0x1F, 1, 0), 0x23, "layout config -> candidate LUT"),
+            ((0x332, 0x02, 0, 1), 0x10, "video candidate AI -> config"),
+            ((0x332, 0x23, 0, 1), 0x1F, "video candidate LUT -> config"),
+            ((0x332, 0x10, 1, 0), 0x02, "video config -> candidate AI"),
+            ((0x332, 0x1F, 1, 0), 0x23, "video config -> candidate LUT"),
             ((0x416, 0x69, 0, 1), 0x69, "Fn candidate AI -> binding"),
             ((0x416, 0x6A, 0, 1), 0x6A, "Fn candidate LUT -> binding"),
             ((0x416, 0x69, 1, 0), 0x69, "Fn binding AI -> candidate"),
@@ -748,9 +777,8 @@ def main() -> int:
     for args, r2_out, r3_out, name in (
             ((0x30A, 0x02, 0, 2), 0, 2, "candidate column 2"),
             ((0x30A, 0x20, 0, 1), 0, 1, "stock candidate"),
-            ((9, 0xFC, 1, 1), 1, 1, "grid unsupported direction"),
-            ((9, 0x1CC, 0, 1), 0, 1, "grid reverse must stay stock"),
-            ((9, 0x1D0, 0, 1), 0, 1, "LUT grid reverse must stay stock"),
+            ((9, 0x10, 1, 0), 1, 0, "stock grid AI config stays stock"),
+            ((9, 0x1F, 1, 0), 1, 0, "stock grid LUT config stays stock"),
             ((0x416, 0x20, 0, 1), 0, 1, "Fn stock candidate"),
             ((0x416, 0x69, 0, 2), 0, 2, "Fn unsupported direction"),
             ((0x416, 0x6A, 2, 0), 2, 0, "Fn unsupported column"),

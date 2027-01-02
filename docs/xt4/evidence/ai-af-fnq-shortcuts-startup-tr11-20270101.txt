@@ -54,25 +54,26 @@ Fn dispatcher path (Fn-assigned shortcut)
 Q candidate editor path
   The stock Q candidate list only commits item values in 0..0x40, so it cannot
   use 0x69/0x6A directly.  Our two Q candidate rows use unused in-range IDs:
-    0x02  AI AF MODE  -> config byte 0xFC -> Q grid function ID 0x1CC
-    0x23  LUT SELECT  -> config byte 0xFD -> Q grid function ID 0x1D0
-  The conversion hook is at 0x01022F84 (inner BL inside the stock wrapper at
-  0x01022F7C), resolver gfx_q_convert_resolve:
-    candidate forward: 0x02/0x23 -> 0xFC/0xFD
-    candidate reverse: 0xFC/0xFD -> 0x02/0x23 (editor echo)
-    grid forward:      0xFC/0xFD -> 0x1CC/0x1D0
-    every other direction, including grid reverse, tail-jumps to the stock
-    converter 0x01121F5C.  The hook is scoped to the candidate table
-    pointer 0x014CED60 and grid table pointer 0x014C8990.  A successful
-    conversion clears the stock error byte at 0x01786AAC.
+    0x02  AI AF MODE  -> config byte 0x10 -> Q grid function ID 0x84
+    0x23  LUT SELECT  -> config byte 0x1F -> Q grid function ID 0x117
+  The config bytes 0x10/0x1F are existing valid stock values.  The untouched
+  stock group-9 grid table maps them (reverse direction: config in column 0,
+  grid ID = matching row index) to 0x84/0x117; no custom grid conversion hook
+  is needed.  The conversion hook at 0x01022F84 (inner BL inside the stock
+  wrapper 0x01022F7C), resolver gfx_q_convert_resolve, handles:
+    candidate forward: 0x02/0x23 -> 0x10/0x1F
+    candidate reverse: 0x10/0x1F -> 0x02/0x23 (editor echo)
+    every other call tail-jumps to the stock converter 0x01121F5C.
+  The hook is scoped to candidate table pointer 0x014CED60; a successful
+  conversion clears the stock error byte at 0x01786AAC.
 
 Q grid function registry and subtables
   Q function registry table 4 at 0x01501A68 is extended from 57 stock rows to
   57 stock + AI + LUT + sentinel (60 rows).  The stock sentinel props row
   0x01501A38 is copied to the new tail.  Entries at 0x045D2000, props at
   0x045D2200:
-    row 57: grid ID 0x1CC -> AI Q subtable 0x045D2E00
-    row 58: grid ID 0x1D0 -> LUT Q proxy   0x045D3000
+    row 57: grid ID 0x84  -> AI Q subtable 0x045D2E00
+    row 58: grid ID 0x117 -> LUT Q proxy   0x045D3000
   Both custom subtables use the stock Q layout (root_tbl_id 3, menu_type 1,
   parent = table 4 address 0x01501A68) and unique table IDs 0x4E5 / 0x4E6.
   The AI Q subtable has inline entries 0..2 + sentinel and three props rows
@@ -87,11 +88,10 @@ Q grid function registry and subtables
 
 Q UI verification (FujiMod X-T4 2.12 application-start emulator)
   - Assign AI AF MODE to Q slot 1 via the real EDIT/SAVE QUICK MENU; slot 1
-    configuration saved as 0xFC.  Close and reopen Q: the AI tile is shown in
+    configuration saved as 0x10.  Close and reopen Q: the AI tile is shown in
     slot 1 with the AF icon and stock title `AF MODE`.  One rear-dial detent
-    (direct ADC channel 8/9 phases as in the tracker emulator test) changes
-    g_ai_af_mode 0 -> 1 and changes the tile icon from HUMAN to CAT & DOG.
-  - Assign LUT SELECT to Q slot 1; slot 1 configuration saved as 0xFD.  Close
+    changes g_ai_af_mode 0 -> 1 and changes the tile icon from HUMAN to CAT & DOG.
+  - Assign LUT SELECT to Q slot 1; slot 1 configuration saved as 0x1F.  Close
     and reopen Q: the LUT tile is shown with the custom LUT icon and stock
     title `FILM SIMULATION`.  One ADC phase switches LUT_SHARED.file 0 -> 1,
     generation 2 -> 3, file_name `PORTRA.CUB`.  Four ADC phases with two files
@@ -101,8 +101,9 @@ Q UI verification (FujiMod X-T4 2.12 application-start emulator)
   - Pressing OK on either custom Q tile exits to live view (the stock Q grid
     semantics; value changes are made with the rear dial while the tile is
     highlighted).
-  - Q candidate editor rows themselves display the exact labels `AI AF MODE`
-    and `LUT SELECT`.
+  - Q candidate editor rows are placed before the stock `None` row and display
+    the exact labels `AI AF MODE` and `LUT SELECT` (their custom text-pointer
+    rows do not get a dedicated list-row icon; the Q grid tiles do show icons).
 
 Known display limitation
   The stock message table has no unused valid message IDs.  Its valid simple
@@ -112,9 +113,10 @@ Known display limitation
   has no effect, and overwriting a valid stock message would corrupt other
   menus.  The Q grid title therefore keeps the closest stock messages 0x83B
   (`AF MODE`) and 0x833 (`FILM SIMULATION`), while the assignment lists show
-  the exact names.  The LUT Q tile uses one generic LUT icon for all files and
-  does not show the current filename; the filename remains visible in the
-  normal IMAGE QUALITY -> LUT FILE menu.  Creating new message/GVFF text
+  the exact names; because a stock message ID is required for the list-row
+  icon path, the two custom Q-list rows are text-only.  The LUT Q tile uses one
+  generic LUT icon for all files and does not show the current filename; the
+  filename remains visible in the normal IMAGE QUALITY -> LUT FILE menu.  Creating new message/GVFF text
   resources was evaluated and intentionally deferred (the current offline
   image has only about 0x96C bytes free in the GVFF tail and no general text
   outline generator).
@@ -172,7 +174,7 @@ Evidence:
 
 3. Validation
 -------------
-Passed on the final offline q14 build (TRACE_DIV=8, AI menu enabled):
+Passed on the final offline q20 build (TRACE_DIV=8, AI menu enabled):
   - tools/test_ai_af_menu_hooks.py
       Fn/Q candidate lists, Q registry/table4 + AI Q subtable + LUT Q proxy,
       LUT Q props sync, resolver stock-mapper call, 0x69/0x6A Fn actions,
@@ -227,17 +229,17 @@ Passed on the final offline q14 build (TRACE_DIV=8, AI menu enabled):
       default legacy controller + lazy LUT rejected
     and the current q14 AI no-menu build with its declaration/ABI 4 container
     packages and verifies successfully
-  - emulator LUT menu idle_boot (final q14 image): no actions, 20 guest
+  - emulator LUT menu idle_boot (final q20 image): no actions, 20 guest
     seconds; directory scan task count 0, ATTEMPTS=0, BYTES=0, READY=0,
     HITS_CUSTOM=0, guard ready=0; shared scan_pending=scan_request=menu_lock=0
     and file_count=0/file_name empty across multiple poll periods
-  - emulator LUT menu mode_to_custom and stock_sepia (final q14 image)
+  - emulator LUT menu mode_to_custom and stock_sepia (final q20 image)
     stock_sepia additionally asserts ATTEMPTS=0, BYTES=0, READY=0 on AI builds;
     all menu scenarios assert final scan_request=menu_lock=0
-  - emulator film_custom PASS on final q14 image
-  - emulator AI AF/MF menu navigation -> OFF (final q14 image)
-  - emulator Q assignment/reopen on the final q14 image, AI dial -> mode 1, LUT one-phase switch
-    (file 0 -> 1, `PORTRA.CUB`, generation 2 -> 3, slot config 0xFD), and
+  - emulator film_custom PASS on final q20 image
+  - emulator AI AF/MF menu navigation -> OFF (final q20 image)
+  - emulator Q assignment/reopen on the final q20 image, AI dial -> mode 1, LUT one-phase switch
+    (file 0 -> 1, `PORTRA.CUB`, generation 2 -> 3, slot config 0x1F), and
     3-file four-phase cycling (file 1, `CHROME.CUB`, generation 6); final
     scan_request=0 and menu_lock=0
   - full from-source rebuild of default FULL+HOTSWAP non-AI modules
@@ -246,9 +248,9 @@ Passed on the final offline q14 build (TRACE_DIV=8, AI menu enabled):
       649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830
 
 Offline tr11 image (TRACE_DIV=8, AI menu, ABI 3, NOT deployed):
-  ffboot.bin   cc84ec0fefde4f32e3f2644c3b30fee131db68f00a0d614c2d4149e5a81cdeb6
-  ffinit.bin   554864678099c7543c24a422ef5f374d82bdd6406f33340732361593abf197f4
-  HOTSWAP.BIN  bfb6ec1cd160ad6fac25d5d4cbbba83b7145a14f3317eb2cddd764e12999f806
+  ffboot.bin   3b75029d397dc9643e16991e8264e0f76fbdd324e337b66f9a63222df77e547b
+  ffinit.bin   3b330addd9d7f0614d84af1435007e8e2f471ec01972484c1b38aaabd52bbfbe
+  HOTSWAP.BIN  c1995cc3fff0d647c228c985ff99654b8944a63b059719fcde0f8669cb2e5000
 
 Offline q14 AI no-menu compatibility fixture (TRACE_DIV=8, ABI 4, not for camera):
   ffboot.bin   f09d12eca1caef8844f7a9ac0a020ad29143e2794ba0f2301efba56f7fc7ade9

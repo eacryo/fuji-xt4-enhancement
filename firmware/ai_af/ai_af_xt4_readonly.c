@@ -374,19 +374,25 @@ void gfx_ai_af_menu_install(void *lut_info) {
         (const volatile AiMenuEntry *)(uintptr_t)XT4_QUICK_STOCK_ENTRIES;
     const volatile AiMenuProps *qsp =
         (const volatile AiMenuProps *)(uintptr_t)XT4_QUICK_STOCK_PROPS;
-    ai_menu_copy_rows(qe, qp, qse, qsp, XT4_QUICK_STOCK_ROWS);
-    qe[XT4_QUICK_STOCK_ROWS].item_val = XT4_AI_QCAND_AI;
-    qe[XT4_QUICK_STOCK_ROWS].sub_tbl = 0u;
-    ai_menu_zero(&qp[XT4_QUICK_STOCK_ROWS], sizeof(qp[0]));
-    qp[XT4_QUICK_STOCK_ROWS].w[0] = 0x848u;
-    qp[XT4_QUICK_STOCK_ROWS].w[1] = (u32)(uintptr_t)k_ai_shortcut_ai;
-    qp[XT4_QUICK_STOCK_ROWS].w[2] = (u32)(uintptr_t)k_ai_shortcut_ai;
-    qe[XT4_QUICK_STOCK_ROWS + 1u].item_val = XT4_AI_QCAND_LUT;
-    qe[XT4_QUICK_STOCK_ROWS + 1u].sub_tbl = 0u;
-    ai_menu_zero(&qp[XT4_QUICK_STOCK_ROWS + 1u], sizeof(qp[0]));
-    qp[XT4_QUICK_STOCK_ROWS + 1u].w[0] = 0x848u;
-    qp[XT4_QUICK_STOCK_ROWS + 1u].w[1] = (u32)(uintptr_t)k_ai_shortcut_lut;
-    qp[XT4_QUICK_STOCK_ROWS + 1u].w[2] = (u32)(uintptr_t)k_ai_shortcut_lut;
+    ai_menu_copy_rows(qe, qp, qse, qsp, XT4_QUICK_NONE_ROW);
+    qe[XT4_QUICK_NONE_ROW].item_val = XT4_AI_QCAND_AI;
+    qe[XT4_QUICK_NONE_ROW].sub_tbl = 0u;
+    ai_menu_zero(&qp[XT4_QUICK_NONE_ROW], sizeof(qp[0]));
+    qp[XT4_QUICK_NONE_ROW].w[0] = 0x848u;
+    qp[XT4_QUICK_NONE_ROW].w[2] = (u32)(uintptr_t)k_ai_shortcut_ai;
+    qp[XT4_QUICK_NONE_ROW].w[4] = 0xFF000B18u;  /* stock AF-mode Q row icon */
+    qe[XT4_QUICK_NONE_ROW + 1u].item_val = XT4_AI_QCAND_LUT;
+    qe[XT4_QUICK_NONE_ROW + 1u].sub_tbl = 0u;
+    ai_menu_zero(&qp[XT4_QUICK_NONE_ROW + 1u], sizeof(qp[0]));
+    qp[XT4_QUICK_NONE_ROW + 1u].w[0] = 0x848u;
+    qp[XT4_QUICK_NONE_ROW + 1u].w[2] =
+        (u32)(uintptr_t)k_ai_shortcut_lut;
+    qp[XT4_QUICK_NONE_ROW + 1u].w[4] = 0xFF000B09u;  /* stock film-sim Q icon */
+    /* Keep stock "None" as the last selectable row. */
+    ai_menu_copy_rows(&qe[XT4_QUICK_NONE_ROW + 2u],
+                      &qp[XT4_QUICK_NONE_ROW + 2u],
+                      &qse[XT4_QUICK_NONE_ROW],
+                      &qsp[XT4_QUICK_NONE_ROW], 1u);
     ai_menu_set_sentinel(qe, qp, XT4_QUICK_ENTRY_COUNT - 1u);
     ai_menu_dcache_clean(qe, XT4_QUICK_ENTRY_COUNT * sizeof(*qe));
     ai_menu_dcache_clean(qp, XT4_QUICK_ENTRY_COUNT * sizeof(*qp));
@@ -400,23 +406,25 @@ void gfx_ai_af_menu_install(void *lut_info) {
         (const volatile AiMenuEntry *)(uintptr_t)XT4_VIDEO_QUICK_STOCK_ENTRIES;
     const volatile AiMenuProps *vqsp =
         (const volatile AiMenuProps *)(uintptr_t)XT4_VIDEO_QUICK_STOCK_PROPS;
-    ai_menu_copy_rows(vqe, vqp, vqse, vqsp, XT4_VIDEO_QUICK_STOCK_ROWS);
-    vqe[XT4_VIDEO_QUICK_STOCK_ROWS].item_val = XT4_AI_QCAND_AI;
-    vqe[XT4_VIDEO_QUICK_STOCK_ROWS].sub_tbl = 0u;
-    ai_menu_zero(&vqp[XT4_VIDEO_QUICK_STOCK_ROWS], sizeof(vqp[0]));
-    vqp[XT4_VIDEO_QUICK_STOCK_ROWS].w[0] = 0x848u;
-    vqp[XT4_VIDEO_QUICK_STOCK_ROWS].w[1] =
+    ai_menu_copy_rows(vqe, vqp, vqse, vqsp, XT4_VIDEO_QUICK_NONE_ROW);
+    vqe[XT4_VIDEO_QUICK_NONE_ROW].item_val = XT4_AI_QCAND_AI;
+    vqe[XT4_VIDEO_QUICK_NONE_ROW].sub_tbl = 0u;
+    ai_menu_zero(&vqp[XT4_VIDEO_QUICK_NONE_ROW], sizeof(vqp[0]));
+    vqp[XT4_VIDEO_QUICK_NONE_ROW].w[0] = 0x848u;
+    vqp[XT4_VIDEO_QUICK_NONE_ROW].w[2] =
         (u32)(uintptr_t)k_ai_shortcut_ai;
-    vqp[XT4_VIDEO_QUICK_STOCK_ROWS].w[2] =
-        (u32)(uintptr_t)k_ai_shortcut_ai;
-    vqe[XT4_VIDEO_QUICK_STOCK_ROWS + 1u].item_val = XT4_AI_QCAND_LUT;
-    vqe[XT4_VIDEO_QUICK_STOCK_ROWS + 1u].sub_tbl = 0u;
-    ai_menu_zero(&vqp[XT4_VIDEO_QUICK_STOCK_ROWS + 1u], sizeof(vqp[0]));
-    vqp[XT4_VIDEO_QUICK_STOCK_ROWS + 1u].w[0] = 0x848u;
-    vqp[XT4_VIDEO_QUICK_STOCK_ROWS + 1u].w[1] =
+    vqp[XT4_VIDEO_QUICK_NONE_ROW].w[4] = 0xFF000B18u;
+    vqe[XT4_VIDEO_QUICK_NONE_ROW + 1u].item_val = XT4_AI_QCAND_LUT;
+    vqe[XT4_VIDEO_QUICK_NONE_ROW + 1u].sub_tbl = 0u;
+    ai_menu_zero(&vqp[XT4_VIDEO_QUICK_NONE_ROW + 1u], sizeof(vqp[0]));
+    vqp[XT4_VIDEO_QUICK_NONE_ROW + 1u].w[0] = 0x848u;
+    vqp[XT4_VIDEO_QUICK_NONE_ROW + 1u].w[2] =
         (u32)(uintptr_t)k_ai_shortcut_lut;
-    vqp[XT4_VIDEO_QUICK_STOCK_ROWS + 1u].w[2] =
-        (u32)(uintptr_t)k_ai_shortcut_lut;
+    vqp[XT4_VIDEO_QUICK_NONE_ROW + 1u].w[4] = 0xFF000B09u;
+    ai_menu_copy_rows(&vqe[XT4_VIDEO_QUICK_NONE_ROW + 2u],
+                      &vqp[XT4_VIDEO_QUICK_NONE_ROW + 2u],
+                      &vqse[XT4_VIDEO_QUICK_NONE_ROW],
+                      &vqsp[XT4_VIDEO_QUICK_NONE_ROW], 1u);
     ai_menu_set_sentinel(vqe, vqp, XT4_VIDEO_QUICK_ENTRY_COUNT - 1u);
     ai_menu_dcache_clean(vqe, XT4_VIDEO_QUICK_ENTRY_COUNT * sizeof(*vqe));
     ai_menu_dcache_clean(vqp, XT4_VIDEO_QUICK_ENTRY_COUNT * sizeof(*vqp));
@@ -466,9 +474,9 @@ void gfx_ai_af_menu_install(void *lut_info) {
     }
     ai_menu_dcache_clean(lqt, sizeof(*lqt));
 
-    /* Extend the stock Q function registry (table 4).  Its props rows are
-     * all zero except the final sentinel row, which is moved to our new
-     * sentinel index. */
+    /* Copy the stock Q function registry (table 4) and append two new grid
+     * IDs.  Q slots store the existing valid stock config bytes 0x10/0x1F;
+     * the untouched stock grid converter maps them to grid IDs 0x84/0x117. */
     AiMenuEntry *qre = (AiMenuEntry *)(uintptr_t)XT4_AI_QREG_ENTRIES_ADDR;
     AiMenuProps *qrp = (AiMenuProps *)(uintptr_t)XT4_AI_QREG_PROPS_ADDR;
     const volatile AiMenuEntry *qrse =

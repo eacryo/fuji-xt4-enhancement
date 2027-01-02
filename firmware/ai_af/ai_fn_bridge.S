@@ -55,18 +55,20 @@ gfx_ai_af_fn_resolve:
     pop {r4, pc}
     .size gfx_ai_af_fn_resolve, .-gfx_ai_af_fn_resolve
 
-/* X-T4's generic value-conversion function at 0x01022F7C is used both by the
- * Q candidate editor (group 0x30A: candidate item_val -> config byte) and by
- * the Q grid assembler (group 9: config byte -> grid function ID).  The hook
- * replaces the inner BL at 0x01022F84, so the stock wrapper still builds and
- * drops its frame.  We only intercept our two private rows; every other call
- * tail-jumps to the real converter at 0x01121F5C.
+/* X-T4's generic value-conversion function at 0x01022F7C is used by the Q
+ * candidate editor (group 0x30A: candidate item_val -> config byte) and by
+ * many other value-conversion paths.  The hook replaces the inner BL at
+ * 0x01022F84, so the stock wrapper still builds and drops its frame.  We only
+ * intercept our two candidate rows; every other call tail-jumps to the real
+ * converter at 0x01121F5C.
  *
  * Table layout and call convention:
  *   r0 group, r1 input value, r2 input column (0 = row index),
  *   r3 output column (0 = row index, 1..4 = columns), result in r0.
  * Candidate table:  row index = item_val, column 1 = config byte.
  * Grid table:       row index = grid function ID, column 1 = config byte.
+ * The two private candidates map to stock config bytes 0x10/0x1F, which the
+ * untouched stock group-9 grid table already maps to grid IDs 0x37/0x36.
  * Stock successful conversions clear the error byte at 0x01786AAC, so our
  * successful rows do the same.
  */
@@ -85,9 +87,6 @@ gfx_q_convert_resolve:
     ldr r12, =0x014CED60
     cmp r4, r12
     beq 4f
-    ldr r12, =0x014C8990
-    cmp r4, r12
-    beq 6f
     b 8f
 4:  /* candidate item_val -> config byte */
     cmp r2, #0
@@ -104,22 +103,12 @@ gfx_q_convert_resolve:
     bne 8f
     cmp r3, #0
     bne 8f
-    cmp r1, #0xFC
+    cmp r1, #0x10
     moveq r0, #0x02
     beq 9f
-    cmp r1, #0xFD
+    cmp r1, #0x1F
     moveq r0, #0x23
     beq 9f
-    b 8f
-6:  /* config byte -> grid function ID */
-    cmp r2, #1
-    bne 8f
-    cmp r3, #0
-    bne 8f
-    cmp r1, #0xFC
-    beq 12f
-    cmp r1, #0xFD
-    beq 13f
     b 8f
 8:
     pop {r2, r3, r4, lr}
@@ -132,16 +121,10 @@ gfx_q_convert_resolve:
     pop {r2, r3, r4, lr}
     bx lr
 10:
-    movw r0, #0xFC
+    movw r0, #0x10
     b 9b
 11:
-    movw r0, #0xFD
-    b 9b
-12:
-    movw r0, #0x1CC
-    b 9b
-13:
-    movw r0, #0x1D0
+    movw r0, #0x1F
     b 9b
 16: /* Fn assignment candidate item_val <-> stored binding ID.  The stock
      * Fn table ends at item 0x68; our two appended candidates use the

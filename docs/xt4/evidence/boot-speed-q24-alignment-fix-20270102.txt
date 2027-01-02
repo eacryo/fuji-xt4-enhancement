@@ -1,0 +1,103 @@
+X-T4 q24 compressed-boot alignment-safe fix — card inspection and build evidence
+===============================================================================
+
+Date: 2027-01-02 evening
+Status: q24 written directly to the mounted SD card and card safely unmounted;
+real-camera reboot verification is pending operator insertion.
+
+1. q22 failure inspection
+--------------------------
+The SD card was mounted at /Volumes/Untitled.  Read-only checks before writing:
+  FFBOOT.BIN size 16,142,907, sha256
+    f3155d5024284a2a0e31418b6760f94ef182241e865ab7af832eff687400d053
+  FFINIT.BIN size 43,112, sha256
+    2961114a7f2de7d33ed44d0e9a6f8727f4433911b4cd4b9620fe3d43f8050781
+Both matched the q22 build exactly; no write corruption.
+The latest card AF log was AF00001F.LOG (mtime 14:37, while q21 was still
+running in RAM after the 14:33 SD_OTA write); there is no AF000020.LOG from a
+q22 application boot.  No separate boot error log exists, so q22 failed before
+the logger/application started.
+
+Root cause identified by disassembly (not directly observable without a
+hardware fault log): the q22 decompression stage was compiled without disabling
+unaligned accesses and contained an unaligned halfword load from the compressed
+LZ4 stream (`ldrh r6,[r1],#2` at runtime 0xFFF13640).  Early boot runs before
+normal virtual-memory/alignment setup; Unicorn does not model that hardware
+alignment fault, so the offline execution test passed while the camera failed.
+Additional hardening: q22 called the ffinit template CRC32 routine even though
+fast-read already validates the complete compressed payload, and left the
+16 MB compressed buffer resident at 0x05000000 after decoding.
+
+2. q24 changes
+--------------
+- tools/build_fastboot_lz4.py now compiles the stage with
+  `-mno-unaligned-access`.
+- firmware/xt4_boot_stage.c no longer calls/recomputes header or per-run CRC32;
+  the unchanged fast-read path validates the complete XT4Z payload before the
+  stage runs.  Stage validates bounds, magic/version, sorted non-overlapping
+  ranges and exact decompressed lengths.
+- LZ4 copy paths remain exact; with -mno-unaligned-access the compiler emits
+  byte-safe loads/stores for arbitrary pointers.
+- After successful decode, stage zeros the compressed buffer region
+  `0x05000000..0x05000000+header+payload`, leaving the same post-image DRAM
+  state as the raw boot path.
+- LUT picker UI (commit 08394e5) is included in the same raw image.
+
+3. q24 offline build
+--------------------
+Raw image input (includes LUT picker UI):
+  /tmp/xt4-lutui-exp5/ffboot.bin
+    70,504,448 B sha256
+    27a79fc45369caf07d091a68b7bf3b2922831f7893b19663ee5f9e6959c73b96
+
+Build:
+  python3 tools/build_fastboot_lz4.py \
+    --ffboot /tmp/xt4-lutui-exp5/ffboot.bin \
+    --ffinit /tmp/xt4-hs-image-ai-q21final/ffinit.bin \
+    --output /tmp/xt4-hs-build-ai-q24
+
+Outputs:
+  on-card hybrid ffboot.bin 70,504,448 B sha256
+    f444da25689edd66485f1068c38251839ca53e6d38b4187f19e09699e5e877dd
+  compact prefix 16,142,962 B sha256
+    feb9b05818f05bf922699775e44f4b3d31294ec1eadd2c32b0c9223ad289d25f
+  patched ffinit.bin 43,112 B sha256
+    7b7ee6b017f0d175c8cd38ef4d640bab0543cd5369bf19517ecf69ef5905d61e
+  stage 1,540 B at runtime 0xFFF13438 (limit 3,016 B)
+  config: payload_addr=0x05000000, payload_size=0x00f65272, CRC=0x85f0581c,
+    workspace=0x04340000
+  file 0x3388 BL target 0xFFF13438; file 0x421c=0xea000001.
+
+Disassembly check with `-mno-unaligned-access`: no LDRH in stage; remaining LDR
+instructions are only aligned header/record/descriptor accesses.  Byte loops
+are used for arbitrary LZ4 pointers.
+
+Offline tests:
+  /tmp/xt4-venv/bin/python tools/test_xt4_boot_stage.py \
+    --raw-ffboot /tmp/xt4-lutui-exp5/ffboot.bin \
+    --ffinit /tmp/xt4-hs-image-ai-q24/ffinit.bin \
+    --boot-ffboot /tmp/xt4-hs-image-ai-q24/ffboot.bin
+  -> ffinit_load accepts 70.5 MB card file but requests 16.14 MB payload OK
+  -> ffinit LZ4 stage OK: 16,142,962 compressed bytes -> 70,504,448 raw bytes
+  -> corrupt header fails closed (PC 0xfff13498) OK
+
+4. Direct SD-card write
+-----------------------
+The mounted card was written directly (no camera/WiFi required):
+  /Volumes/Untitled/FFBOOT.BIN <- q24 compact prefix (16,142,962 B)
+  /Volumes/Untitled/FFINIT.BIN <- q24 patched ffinit (43,112 B)
+Post-write hashes on card:
+  FFBOOT.BIN  feb9b05818f05bf922699775e44f4b3d31294ec1eadd2c32b0c9223ad289d25f
+  FFINIT.BIN  7b7ee6b017f0d175c8cd38ef4d640bab0543cd5369bf19517ecf69ef5905d61e
+The card was synced and `diskutil unmount /Volumes/Untitled` succeeded; safe
+to remove and insert into camera.  This is an SD-only change; no internal
+flash/NOR write was performed.
+
+5. Pending hardware verification
+--------------------------------
+Cold-boot with Fn1 + rear dial:
+- if q24 boots, check LUT FILE picker UI and boot time;
+- if it still fails, the remaining suspects are boot-time scratch address
+  0x05000000 / fast-read behavior on compact file, not alignment or file
+  corruption.  A raw q21 image with only the LUT picker UI remains available
+  as a guaranteed fallback; q21 raw pair is /tmp/xt4-hs-image-ai-q21final.

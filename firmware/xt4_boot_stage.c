@@ -7,10 +7,12 @@
  * verifies its file CRC32.  This stage validates the XT4Z header, zero-fills
  * skipped image regions, and decompresses each raw LZ4 block directly to its
  * final RAM address before returning to the hook (which then disables I-cache
- * and enters address 0).  The per-run CRC32 fields remain in the format for
- * offline validation but are not recomputed here: the unchanged fast-read
+ * and enters address 0).  The per-run/header CRC32 fields remain in the format
+ * for offline validation but are not recomputed here: the unchanged fast-read
  * path has already authenticated the complete compressed payload, and every
- * decode is bounds-checked to its exact output length.
+ * decode is bounds-checked to its exact output length.  After a successful
+ * decode the temporary compressed buffer is cleared so the application sees
+ * the same post-image DRAM state as with the raw boot path.
  *
  * Addresses are X-T4 2.12 boot facts, not relocatable runtime allocations.
  */
@@ -22,11 +24,6 @@
 #define PAGE_SIZE       0x1000u
 #define MAX_RUNS        64u
 #define EXPECTED_MAGIC  0x5A345458u /* "XT4Z" little-endian */
-
-/* The ffinit template's table-driven CRC32 routine at 0xFFF14160. */
-typedef uint32_t (*Crc32Fn)(const void *, uint32_t);
-static const Crc32Fn crc32_bytes =
-    (Crc32Fn)(uintptr_t)0xFFF14160u;
 
 static inline uint32_t load32(uint32_t address) {
     return *(const volatile uint32_t *)(uintptr_t)address;
@@ -163,17 +160,6 @@ void xt4_boot_decompress_stage(void) {
         run_count == 0u || run_count > MAX_RUNS)
         halt_boot();
 
-    volatile uint32_t *header = (volatile uint32_t *)(uintptr_t)COMPRESSED_BASE;
-    uint32_t stored_header_crc = header[10];
-    header[10] = 0u;
-    __asm__ volatile("dsb sy" ::: "memory");
-    uint32_t header_crc = crc32_bytes((const void *)(uintptr_t)COMPRESSED_BASE,
-                                     HEADER_BYTES);
-    header[10] = stored_header_crc;
-    __asm__ volatile("dsb sy" ::: "memory");
-    if (header_crc != stored_header_crc)
-        halt_boot();
-
     uint32_t table_bytes = run_count * 20u;
     if (table_bytes > HEADER_BYTES - 44u)
         halt_boot();
@@ -203,5 +189,6 @@ void xt4_boot_decompress_stage(void) {
         cursor_page = dst_page + pages;
     }
     zero_words(cursor_page * PAGE_SIZE, image_bytes);
+    zero_words(COMPRESSED_BASE, COMPRESSED_BASE + file_bytes);
     __asm__ volatile("dsb sy" ::: "memory");
 }

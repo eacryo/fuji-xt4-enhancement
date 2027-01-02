@@ -91,7 +91,8 @@ def compile_stage(source: Path, obj: Path, binary: Path) -> int:
                 str(clang), "--target=armv7-none-eabi", "-mcpu=cortex-a7",
                 "-marm", "-mfloat-abi=soft", "-O2", "-ffreestanding",
                 "-fno-builtin", "-fno-stack-protector", "-fno-pic",
-                "-fno-pie", "-nostdlib", "-c", str(source), "-o", str(obj),
+                "-fno-pie", "-mno-unaligned-access", "-nostdlib",
+                "-c", str(source), "-o", str(obj),
             ],
             check=True,
         )

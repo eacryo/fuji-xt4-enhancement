@@ -1,11 +1,13 @@
 X-T4 Fn/Q shortcut entries + Q quick-menu integration + deferred LUT startup
-(tr11, 2027-01-01, offline only)
+(tr11, 2027-01-01; q21 2027-01-02)
 =================================================================================
 
 Status
 ------
-Built and validated offline.  Per user instruction this image is NOT written to
-the camera yet.  The camera remains on the previously deployed tr10 image.
+Built and validated offline.  q20 was written to the camera's SD card via the
+matched q14->q20 page delta and real-camera tested; q20 exposed the Q title and
+rear-dial problems documented below.  q21 is the fix candidate and has only
+offline/emulator validation so far.  No internal-flash write is used.
 
 1. Shortcut entries in the Fn and Quick Menu candidate lists
 -------------------------------------------------------------
@@ -89,15 +91,27 @@ Q grid function registry and subtables
 Q UI verification (FujiMod X-T4 2.12 application-start emulator)
   - Assign AI AF MODE to Q slot 1 via the real EDIT/SAVE QUICK MENU; slot 1
     configuration saved as 0x10.  Close and reopen Q: the AI tile is shown in
-    slot 1 with the AF icon and stock title `AF MODE`.  One rear-dial detent
-    changes g_ai_af_mode 0 -> 1 and changes the tile icon from HUMAN to CAT & DOG.
+    slot 1 with the AF icon and exact title `AI AF MODE`.  One rear-dial
+    detent changes g_ai_af_mode 0 -> 1.  A repeated sequence changes the mode
+    continuously (two full quadrature pulse cycles end at mode 2).
   - Assign LUT SELECT to Q slot 1; slot 1 configuration saved as 0x1F.  Close
-    and reopen Q: the LUT tile is shown with the custom LUT icon and stock
-    title `FILM SIMULATION`.  One ADC phase switches LUT_SHARED.file 0 -> 1,
-    generation 2 -> 3, file_name `PORTRA.CUB`.  Four ADC phases with two files
-    produce four commits and return file 0 / generation 6.  With three files
-    (BW.CUB, CHROME.CUB, PORTRA.CUB) the same four phases end at file 1,
-    generation 6, file_name `CHROME.CUB`, proving cycling rather than a no-op.
+    and reopen Q: the LUT tile is shown with the custom LUT icon and exact
+    title `LUT SELECT`.  One ADC phase switches LUT_SHARED.file 0 -> 1,
+    generation 2 -> 3, file_name `PORTRA.CUB`.  With three files
+    (BW.CUB, CHROME.CUB, PORTRA.CUB), four full quadrature pulse cycles end at
+    file 1, generation 18, file_name `CHROME.CUB`, proving repeated adjustment
+    and cycling rather than a no-op; scan_request and menu_lock remain 0.
+  - Instruction-level tests call pred(9,0x84) and pred(9,0x117) directly and
+    require handled/out=0, while pred(9,0x43/0x22/0x37/0x36) still returns
+    unhandled so the stock predicate remains authoritative.  q20 delegated
+    these two grid IDs to unrelated stock groups 0x3CF/0x3D6, whose state-based
+    rejection is the real-camera rear-dial root cause identified in the Codex
+    follow-up review; q21 claims only the two custom IDs before that dispatch.
+  - The LUT Q proxy now keeps a fixed 64 valid rows + sentinel from install,
+    never shrinks its entry count with file_count, clears disabled-row labels
+    to a safe fallback, and refreshes labels from pred before item checks.  The
+    instruction-level test verifies the 64-row shape, pred-triggered sync,
+    after-scan labels, shrink behaviour and disabled-row predicate (out=3).
   - Pressing OK on either custom Q tile exits to live view (the stock Q grid
     semantics; value changes are made with the rear dial while the tile is
     highlighted).
@@ -105,21 +119,15 @@ Q UI verification (FujiMod X-T4 2.12 application-start emulator)
     the exact labels `AI AF MODE` and `LUT SELECT` (their custom text-pointer
     rows do not get a dedicated list-row icon; the Q grid tiles do show icons).
 
-Known display limitation
-  The stock message table has no unused valid message IDs.  Its valid simple
-  range ends at 0xE44; 0xE45..0xE47 are special fixed records used by the
-  stock message lookup (0xE46 = `?MSG_ITEM_COPYRIGHT`, 0xE47 =
-  `?MSG_TITLE_ADDRESS_SET`).  Writing descriptors beyond the table therefore
-  has no effect, and overwriting a valid stock message would corrupt other
-  menus.  The Q grid title therefore keeps the closest stock messages 0x83B
-  (`AF MODE`) and 0x833 (`FILM SIMULATION`), while the assignment lists show
-  the exact names; because a stock message ID is required for the list-row
-  icon path, the two custom Q-list rows are text-only.  The LUT Q tile uses one
-  generic LUT icon for all files and does not show the current filename; the
-  filename remains visible in the normal IMAGE QUALITY -> LUT FILE menu.  Creating new message/GVFF text
-  resources was evaluated and intentionally deferred (the current offline
-  image has only about 0x96C bytes free in the GVFF tail and no general text
-  outline generator).
+Known display limitations
+  The Q grid titles now use the stock string-drawing path directly with the
+  existing `AI AF MODE` / `LUT SELECT` string pointers; no synthetic message
+  resource is required.  The two custom rows in the EDIT/SAVE QUICK MENU
+  candidate lists still have no dedicated list-row icon because that path
+  requires a stock message ID; they display the exact names as text-only rows.
+  The LUT Q tile uses one generic LUT icon for all files and does not show the
+  current filename; the filename remains visible in the normal IMAGE QUALITY
+  -> LUT FILE menu.
 
 Hot-swap compatibility (added after final Codex review)
 ---------------------------------------------------------
@@ -174,7 +182,7 @@ Evidence:
 
 3. Validation
 -------------
-Passed on the final offline q20 build (TRACE_DIV=8, AI menu enabled):
+Passed on the final offline q21 build (TRACE_DIV=8, AI menu enabled):
   - tools/test_ai_af_menu_hooks.py
       Fn/Q candidate lists, Q registry/table4 + AI Q subtable + LUT Q proxy,
       LUT Q props sync, resolver stock-mapper call, 0x69/0x6A Fn actions,
@@ -233,27 +241,30 @@ Passed on the final offline q20 build (TRACE_DIV=8, AI menu enabled):
     seconds; directory scan task count 0, ATTEMPTS=0, BYTES=0, READY=0,
     HITS_CUSTOM=0, guard ready=0; shared scan_pending=scan_request=menu_lock=0
     and file_count=0/file_name empty across multiple poll periods
-  - emulator LUT menu mode_to_custom and stock_sepia (final q20 image)
-    stock_sepia additionally asserts ATTEMPTS=0, BYTES=0, READY=0 on AI builds;
-    all menu scenarios assert final scan_request=menu_lock=0
-  - emulator film_custom PASS on final q20 image
+  - emulator LUT menu mode_to_custom (final q20 image) and q21 rerun of the
+    extra FILM SIMULATION slots test: CUSTOM LUT, REALA ACE, NOSTALGIC Neg.
+    and stock SEPIA PASS.  stock_sepia asserts ATTEMPTS=0, BYTES=0, READY=0
+    on AI builds; all menu scenarios assert final scan_request=menu_lock=0.
   - emulator AI AF/MF menu navigation -> OFF (final q20 image)
-  - emulator Q assignment/reopen on the final q20 image, AI dial -> mode 1, LUT one-phase switch
-    (file 0 -> 1, `PORTRA.CUB`, generation 2 -> 3, slot config 0x1F), and
-    3-file four-phase cycling (file 1, `CHROME.CUB`, generation 6); final
-    scan_request=0 and menu_lock=0
+  - emulator Q assignment/reopen on the final q21 image: exact titles
+    `AI AF MODE` / `LUT SELECT`; AI dial -> mode 1 (two full pulse cycles ->
+    mode 2); LUT one-phase switch (file 0 -> 1, `PORTRA.CUB`, generation 2 ->
+    3, slot config 0x1F), and 3-file four-cycle adjustment ending at file 1,
+    `CHROME.CUB`, generation 18; final scan_request=0 and menu_lock=0
   - full from-source rebuild of default FULL+HOTSWAP non-AI modules
     (GFX_HOTSWAP=1 GFX_AF3_FULL=1 HS_BUILD_MARKER=0x00111602u) then image
     builder is still byte-identical to v47:
       649b89448e30835b6a2491576a1c70ab125cb2356771231a9dd3dca9f8b2a830
 
-Offline tr11 image (TRACE_DIV=8, AI menu, ABI 3, NOT deployed):
-  ffboot.bin   3b75029d397dc9643e16991e8264e0f76fbdd324e337b66f9a63222df77e547b
-  ffinit.bin   3b330addd9d7f0614d84af1435007e8e2f471ec01972484c1b38aaabd52bbfbe
-  HOTSWAP.BIN  c1995cc3fff0d647c228c985ff99654b8944a63b059719fcde0f8669cb2e5000
+Offline tr11 q21 image (TRACE_DIV=8, AI menu, ABI 3, fix candidate):
+  ffboot.bin   1750eb02c1025be7e4a6809df852e17f2683b31cddd36b40480e47896e743dc4
+  ffinit.bin   2d795ba78ba1b564321c5ed9839ee2649a6d7e71a88e7d0ef1e86eefc82644d9
+  HOTSWAP.BIN  533307362b345b942dc2ceadd4419b99e640087c78dcb484ac12d40726fcccc7
 
 Offline q14 AI no-menu compatibility fixture (TRACE_DIV=8, ABI 4, not for camera):
   ffboot.bin   f09d12eca1caef8844f7a9ac0a020ad29143e2794ba0f2301efba56f7fc7ade9
   HOTSWAP.BIN  66d73a7db048825e3d3cefd78782946f2689f4a72c5f74ff4b1e94bb48a03923
 
-No SD delta was generated or sent to the camera for this offline build.
+q20 was sent to the camera SD card as a 10-page q14->q20 delta (41,192 bytes,
+status=0) and real-camera tested.  q21 is the follow-up fix; its delta/deploy
+status is recorded by the operator after offline validation.

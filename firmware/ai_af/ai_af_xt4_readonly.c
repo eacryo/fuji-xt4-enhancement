@@ -165,10 +165,10 @@ static void ai_menu_build_table(AiMenuTable *t, u16 root, u32 parent, u16 group,
 }
 
 /* Dedicated Q-grid subtable for AI AF MODE.  The stock Q subtables use
- * root_tbl_id=3, menu_type=1 and items_per_page=5; the active Q renderer
- * reads the title message from w[0] and the current-value 80x48 icon from
- * w[4], and obtains the current item through the normal group-0x7DE
- * commit/get hooks. */
+ * root_tbl_id=3, menu_type=1 and items_per_page=5.  The Q title renderer
+ * accepts a plain string pointer in w[0] (its generic string drawing path),
+ * and reads the current-value 80x48 icon from w[4].  The current item is
+ * obtained through the normal group-0x7DE commit/get hooks. */
 static void ai_menu_build_qtable(AiMenuTable *t, AiMenuEntry *e, AiMenuProps *p) {
     static const char *const labels[3] = {
         k_ai_menu_human, k_ai_menu_cat, k_ai_menu_off,
@@ -190,7 +190,7 @@ static void ai_menu_build_qtable(AiMenuTable *t, AiMenuEntry *e, AiMenuProps *p)
         e[i].item_val = i;
         e[i].sub_tbl = 0u;
         ai_menu_zero(&p[i], sizeof(p[i]));
-        p[i].w[0] = XT4_AI_QMENU_TITLE_MSG;
+        p[i].w[0] = (u32)(uintptr_t)k_ai_shortcut_ai;
         p[i].w[1] = (u32)(uintptr_t)labels[i];
         p[i].w[2] = (u32)(uintptr_t)labels[i];
         p[i].w[4] = icons[i];
@@ -218,11 +218,19 @@ static void ai_menu_dcache_clean_inv(void *addr, u32 len) {
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
+static void ai_lut_qprops_fallback(AiMenuProps *q) {
+    ai_menu_zero(q, sizeof(*q));
+    q->w[0] = (u32)(uintptr_t)k_ai_shortcut_lut;
+    q->w[1] = (u32)(uintptr_t)k_ai_shortcut_lut;
+    q->w[2] = (u32)(uintptr_t)k_ai_shortcut_lut;
+    q->w[4] = XT4_LUT_QMENU_ICON;
+}
+
 static void ai_lut_qprops_set_row(AiMenuProps *q,
                                   const volatile AiMenuProps *file_props,
                                   u32 row) {
     ai_menu_zero(q, sizeof(*q));
-    q->w[0] = XT4_LUT_QMENU_TITLE_MSG;
+    q->w[0] = (u32)(uintptr_t)k_ai_shortcut_lut;
     q->w[1] = file_props[row].w[1];
     q->w[2] = file_props[row].w[2];
     q->w[4] = XT4_LUT_QMENU_ICON;
@@ -277,17 +285,9 @@ static void ai_lut_qprops_sync(void) {
     if (rows > 64u) rows = 64u;
     for (u32 i = 0u; i < rows; ++i)
         ai_lut_qprops_set_row(&qprops[i], fprops, i);
-    for (u32 w = 0u; w < 12u; ++w) qprops[rows].w[w] = 0xFFFFFFFFu;
-    ai_menu_dcache_clean(qprops, (rows + 1u) * sizeof(qprops[0]));
-    AiMenuEntry *qentries =
-        (AiMenuEntry *)(uintptr_t)XT4_LUT_QMENU_ENTRIES_ADDR;
-    for (u32 i = 0u; i < rows; ++i) {
-        qentries[i].item_val = i;
-        qentries[i].sub_tbl = 0u;
-    }
-    qentries[rows].item_val = 0x7FFFFFFEu;
-    qentries[rows].sub_tbl = 0u;
-    ai_menu_dcache_clean(qentries, (rows + 1u) * sizeof(qentries[0]));
+    for (u32 i = rows; i < XT4_LUT_MAX_FILES; ++i)
+        ai_lut_qprops_fallback(&qprops[i]);
+    ai_menu_dcache_clean(qprops, XT4_LUT_MAX_FILES * sizeof(qprops[0]));
     sc->reserved[1] = generation;
     sc->reserved[2] = count;
     ai_shared_unlock(flags);
@@ -440,7 +440,12 @@ void gfx_ai_af_menu_install(void *lut_info) {
     /* Q proxy table for the LUT file list.  The LUT controller remains
      * unchanged: its static info block supplies the live file table pointer,
      * and we copy the stock root/group/entries/props behind a Q-compatible
-     * static header.  The Q grid opens the normal LUT file list. */
+     * static header.  The Q grid opens the normal LUT file list.
+     *
+     * Keep the proxy's entry count fixed at the maximum so the stock menu
+     * row-count pass never caches a one-row table before the first scan
+     * publishes the real files.  The live file count is enforced by the
+     * 0x7DB predicate/gate hooks, and the labels are refreshed in sync. */
     AiMenuTable *lqt = (AiMenuTable *)(uintptr_t)XT4_LUT_QMENU_TABLE_ADDR;
     ai_menu_zero(lqt, sizeof(*lqt));
     if (lut_file_table) {
@@ -460,16 +465,23 @@ void gfx_ai_af_menu_install(void *lut_info) {
                 (const volatile AiMenuProps *)(uintptr_t)ft->props48;
             AiMenuProps *qprops =
                 (AiMenuProps *)(uintptr_t)XT4_LUT_QMENU_PROPS_ADDR;
+            for (u32 i = 0u; i < XT4_LUT_MAX_FILES; ++i)
+                ai_lut_qprops_fallback(&qprops[i]);
             ai_lut_qprops_set_row(&qprops[0], fprops, 0u);
-            for (u32 w = 0u; w < 12u; ++w) qprops[1].w[w] = 0xFFFFFFFFu;
-            ai_menu_dcache_clean(qprops, 2u * sizeof(qprops[0]));
+            for (u32 w = 0u; w < 12u; ++w)
+                qprops[XT4_LUT_MAX_FILES].w[w] = 0xFFFFFFFFu;
+            ai_menu_dcache_clean(qprops,
+                                 (XT4_LUT_MAX_FILES + 1u) * sizeof(qprops[0]));
             AiMenuEntry *qentries =
                 (AiMenuEntry *)(uintptr_t)XT4_LUT_QMENU_ENTRIES_ADDR;
-            qentries[0].item_val = 0u;
-            qentries[0].sub_tbl = 0u;
-            qentries[1].item_val = 0x7FFFFFFEu;
-            qentries[1].sub_tbl = 0u;
-            ai_menu_dcache_clean(qentries, 2u * sizeof(qentries[0]));
+            for (u32 i = 0u; i < XT4_LUT_MAX_FILES; ++i) {
+                qentries[i].item_val = i;
+                qentries[i].sub_tbl = 0u;
+            }
+            qentries[XT4_LUT_MAX_FILES].item_val = 0x7FFFFFFEu;
+            qentries[XT4_LUT_MAX_FILES].sub_tbl = 0u;
+            ai_menu_dcache_clean(
+                qentries, (XT4_LUT_MAX_FILES + 1u) * sizeof(qentries[0]));
         }
     }
     ai_menu_dcache_clean(lqt, sizeof(*lqt));

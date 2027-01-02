@@ -68,7 +68,7 @@ gfx_ai_af_fn_resolve:
  * Candidate table:  row index = item_val, column 1 = config byte.
  * Grid table:       row index = grid function ID, column 1 = config byte.
  * The two private candidates map to stock config bytes 0x10/0x1F, which the
- * untouched stock group-9 grid table already maps to grid IDs 0x37/0x36.
+ * untouched stock group-9 grid table already maps to grid IDs 0x84/0x117.
  * Stock successful conversions clear the error byte at 0x01786AAC, so our
  * successful rows do the same.
  */

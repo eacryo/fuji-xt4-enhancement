@@ -386,8 +386,8 @@ def main() -> int:
         w0 = u32(p)
         w1, w2 = u32(p + 4), u32(p + 8)
         w4 = u32(p + 16)
-        if w0 != AI_Q_TITLE_MSG or w4 != icon:
-            raise SystemExit(f"AI Q props {i} display resources wrong: {w0:#x}/{w4:#x}")
+        if read_cstr(uc, w0) != "AI AF MODE" or w4 != icon:
+            raise SystemExit(f"AI Q props {i} title/icon wrong: {w0:#x}/{w4:#x}")
         if w1 != w2 or read_cstr(uc, w2) != want:
             raise SystemExit(f"AI Q props {i} label wrong")
     if bytes(uc.mem_read(AI_QMENU_BLOCK + 64 + 3 * 48, 48)) != b"\xff" * 48:
@@ -419,12 +419,25 @@ def main() -> int:
                 uc.mem_write(fps + i * 48 + 4, struct.pack("<II", ptr, ptr))
             uc.mem_write(LUT_SHARED, struct.pack("<8I",
                                                 0x314D554C, 1, 0, 0, 2, 7, 0, 0))
+            # The proxy table keeps a fixed 64-row shape before and after the
+            # first scan; the live file count is enforced by pred/gate.
+            for i in range(64):
+                if struct.unpack("<II", uc.mem_read(
+                        XT4_LUT_QMENU_ENTRIES + i * 8, 8)) != (i, 0):
+                    raise SystemExit(f"LUT Q fixed entry {i} wrong")
+            if struct.unpack("<II", uc.mem_read(
+                    XT4_LUT_QMENU_ENTRIES + 64 * 8, 8)) != (0x7FFFFFFE, 0):
+                raise SystemExit("LUT Q fixed entries sentinel row wrong")
+            # The predicate path refreshes labels before the item pred/gate.
+            if call(hot["gfx_lut_menu_pred_hook"], FILE_GRP, 0, scratch) != 1 \
+                    or u32(scratch) != 0:
+                raise SystemExit("AI pred did not trigger LUT Q proxy sync")
             if call(hot["gfx_lut_menu_get_hook"], FILE_GRP, scratch) != 1:
                 raise SystemExit("AI get hook swallowed stock LUT group 0x7DB")
             for i, want_name, want_ptr in (
                     (0, "A.CUB", labels), (1, "B.CUB", labels + 48)):
                 row = XT4_LUT_QMENU_PROPS + i * 48
-                if u32(row) != LUT_Q_TITLE_MSG or \
+                if read_cstr(uc, u32(row)) != "LUT SELECT" or \
                         u32(row + 16) != LUT_Q_ICON:
                     raise SystemExit(
                         f"LUT Q props row {i} title/icon not synced: "
@@ -432,24 +445,24 @@ def main() -> int:
                 if u32(row + 4) != want_ptr or u32(row + 8) != want_ptr or \
                         read_cstr(uc, u32(row + 8)) != want_name:
                     raise SystemExit(f"LUT Q props row {i} label not synced")
-            if bytes(uc.mem_read(XT4_LUT_QMENU_PROPS + 2 * 48, 48)) != b"\xff" * 48:
-                raise SystemExit("LUT Q props sentinel row wrong")
-            for i in range(2):
-                if struct.unpack("<II", uc.mem_read(
-                        XT4_LUT_QMENU_ENTRIES + i * 8, 8)) != (i, 0):
-                    raise SystemExit(f"LUT Q entry {i} not synced")
-            if struct.unpack("<II", uc.mem_read(
-                    XT4_LUT_QMENU_ENTRIES + 2 * 8, 8)) != (0x7FFFFFFE, 0):
-                raise SystemExit("LUT Q entries sentinel row wrong")
-            # Shrinking the list moves the sentinel to the new tail.
+            if bytes(uc.mem_read(
+                    XT4_LUT_QMENU_PROPS + 64 * 48, 48)) != b"\xff" * 48:
+                raise SystemExit("LUT Q props fixed sentinel row wrong")
+            # Shrinking the list keeps the fixed entry count, clears stale
+            # labels back to a safe fallback, and enforces count via pred.
             uc.mem_write(LUT_SHARED + 16, struct.pack("<II", 1, 8))
             if call(hot["gfx_lut_menu_get_hook"], FILE_GRP, scratch) != 1:
                 raise SystemExit("AI get hook swallowed stock LUT group 0x7DB (shrink)")
-            if bytes(uc.mem_read(XT4_LUT_QMENU_PROPS + 1 * 48, 48)) != b"\xff" * 48:
-                raise SystemExit("LUT Q props sentinel did not follow file_count")
+            if read_cstr(uc, u32(XT4_LUT_QMENU_PROPS + 48)) != "LUT SELECT":
+                raise SystemExit("LUT Q disabled-row label was not reset")
             if struct.unpack("<II", uc.mem_read(
-                    XT4_LUT_QMENU_ENTRIES + 1 * 8, 8)) != (0x7FFFFFFE, 0):
-                raise SystemExit("LUT Q entries sentinel did not follow file_count")
+                    XT4_LUT_QMENU_ENTRIES + 1 * 8, 8)) != (1, 0) or \
+                    struct.unpack("<II", uc.mem_read(
+                        XT4_LUT_QMENU_ENTRIES + 64 * 8, 8)) != (0x7FFFFFFE, 0):
+                raise SystemExit("LUT Q fixed entries changed after shrink")
+            if call(hot["gfx_lut_menu_pred_hook"], FILE_GRP, 1, scratch) != 1 \
+                    or u32(scratch) != 3:
+                raise SystemExit("LUT Q pred accepted disabled row after shrink")
             uc.mem_write(LUT_SHARED, struct.pack("<8I",
                                                 0x314D554C, 1, 0, 0, 0, 0, 0, 0))
     print("Q registry, AI Q subtable, LUT Q proxy OK")
@@ -520,6 +533,20 @@ def main() -> int:
         if items[4:7] != [0x1E0, 0x1E1, 0x1E2]:
             raise SystemExit(f"{label} IQ LUT rows changed: {items[4:7]}")
     print("still/movie IQ no longer contain AI row OK")
+
+    # Parent Q-grid predicates for the two custom grid IDs must be editable
+    # regardless of the unrelated stock 0x3CF/0x3D6 state, while all other
+    # stock grid IDs continue through the original predicate.
+    for grid in (AI_QGRID, LUT_QGRID):
+        uc.mem_write(scratch, b"\xff" * 4)
+        if call(hot["gfx_lut_menu_pred_hook"], IQ_GRP, grid, scratch) != 1 \
+                or u32(scratch) != 0:
+            raise SystemExit(f"custom Q grid predicate rejected {grid:#x}")
+    for grid in (0x43, 0x22, 0x37, 0x36):
+        uc.mem_write(scratch, b"\xff" * 4)
+        if call(hot["gfx_lut_menu_pred_hook"], IQ_GRP, grid, scratch) != 0:
+            raise SystemExit(f"stock Q grid predicate intercepted {grid:#x}")
+    print("custom Q grid parent predicates handled; stock grid untouched")
 
     # Predicate/gate for the AI child group and AF/MF parent row.
     for item in range(3):

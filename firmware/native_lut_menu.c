@@ -730,6 +730,23 @@ static LM void sync_shared(void) {
 
 uint32_t gfx_lut_menu_pred_hook(uint32_t group, uint32_t item, uint32_t *out) {
     g_lut_menu_dbg[1]++;
+#ifdef GFX_AI_AF_MENU
+    /* The stock Q-grid predicate maps grid IDs 0x84/0x117 to unrelated
+     * shooting-mode settings (0x3CF/0x3D6).  Those checks can disable our
+     * tiles in real camera states even though their own subtables are
+     * editable.  Claim only these two exact grid IDs; all other stock Q
+     * grid items continue through the original predicate. */
+    if (group == 9u && (item == XT4_AI_QGRID_AI || item == XT4_AI_QGRID_LUT)) {
+        if (out) *out = 0u;
+        return 1u;
+    }
+    /* Refresh the fixed-count Q proxy before its item predicates run. */
+    if (group == XT4_FILE_GRP) {
+        uint32_t ignored = 0u;
+        (void)((uint32_t (*)(uint32_t, uint32_t *))(uintptr_t)
+               GFX_AI_AF_FIXED_MENU_GET_HOOK)(group, &ignored);
+    }
+#endif
     if (is_film_group(group)) {
         g_lut_menu_dbg[12]++;
         if (is_film_extra(item)) {

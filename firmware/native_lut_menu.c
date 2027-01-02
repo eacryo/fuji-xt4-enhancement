@@ -638,16 +638,25 @@ LM void gfx_lut_menu_init(void) {
 #endif
 
     volatile LutMenuShared *ms = menu_state();
-    g_film_extension = XT4_FILM_EXT_STOCK;
+    /* Default the still side's CUSTOM 3D LUT to STILLS + DISPLAY.  The LUT
+     * task auto-scans LT1 and loads file 0 when mode != OFF, so the default
+     * is actually applied to live view and still capture rather than merely
+     * shown in the menu.  The movie side keeps its independent OFF default;
+     * the user can still select OFF or DISPLAY ONLY from either menu. */
+    g_film_extension = XT4_FILM_EXT_CUSTOM;
     g_film_extension_movie = XT4_FILM_EXT_STOCK;
-    g_film_mode_still = XT4_LUT_MODE_OFF;
+    g_film_mode_still = XT4_LUT_MODE_STILLS_DISPLAY;
     g_film_mode_movie = XT4_LUT_MODE_OFF;
+    /* Force the first stock film update to pass its cached-equality check so
+     * the default STILLS + DISPLAY selection is actually applied to the
+     * monitor/still LUT lookups at boot (not only shown in the menu). */
+    g_film_force_refresh = 1u;
     g_film_active_movie = 0u;
     for (uint32_t i = 0u; i < XT4_FILM_BKT_SLOTS; ++i)
         g_film_extension_bkt[i] = XT4_FILM_EXT_STOCK;
     g_film_extension_raw = XT4_FILM_EXT_STOCK;
     zero_bytes((void *)ms, sizeof(*ms));
-    ms->mode = XT4_LUT_MODE_OFF;
+    ms->mode = XT4_LUT_MODE_STILLS_DISPLAY;
     ms->folder = 0u;
     ms->file = 0u;
     ms->file_count = 0u;
@@ -1219,9 +1228,21 @@ static LM int scan_folder(uint32_t folder, uint32_t *out_count) {
     return 0;
 }
 
+/* Kept in the film-extra gap so the tightly packed LUT task section does not
+ * grow past its 0xA60-byte linker limit.  When the LUT task finishes loading
+ * it raises monitor_refresh; this asks the stock film-update path for one
+ * forced refresh so a cold-boot STILLS + DISPLAY default is actually applied
+ * without a menu interaction. */
+__attribute__((noinline)) static void request_default_lut_refresh(
+        volatile LutMenuShared *ms) {
+    if (ms->monitor_refresh != 0u)
+        g_film_force_refresh = 1u;
+}
+
 LM_TASK void gfx_lut_menu_task(void) {
     volatile LutMenuShared *ms = menu_state();
     sync_shared();
+    request_default_lut_refresh(ms);
     if (ms->magic != XT4_LUT_MENU_MAGIC || ms->scan_pending == 0u) return;
     uint32_t folder = ms->folder;
     if (folder >= XT4_LUT_MAX_FOLDERS) { ms->scan_pending = 0u; return; }

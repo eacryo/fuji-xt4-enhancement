@@ -212,11 +212,17 @@ def lut_mode_actions(mode_option: int, movie: bool = False) -> list[dict]:
                      "press": {"control": "DOWN", "hold_ms": 100}} for i in range(4)]
         enter = 10300
         choose = 10900
+    # The still side boots with the new default STILLS + DISPLAY (2); the
+    # movie side keeps its independent OFF (0) default.  Count DOWN presses
+    # from the current value so the same helper still reaches the requested
+    # mode after the default-on change.
+    current_mode = 0 if movie else 2
+    steps = (mode_option - current_mode) % 3
     actions.append({"at_ms": enter, "press": {"control": "EXE_M", "hold_ms": 100}})
     actions += [{"at_ms": choose + 400 * i,
                  "press": {"control": "DOWN", "hold_ms": 100}}
-                for i in range(mode_option)]
-    commit = choose + 400 * mode_option + 400
+                for i in range(steps)]
+    commit = choose + 400 * steps + 400
     actions += [
         {"at_ms": commit, "press": {"control": "EXE_M", "hold_ms": 100}},
         {"at_ms": commit + 1200, "press": {"control": "DISP_B", "hold_ms": 100}},
@@ -362,6 +368,9 @@ def main(argv: list[str] | None = None) -> int:
 
     cases = [
         ("idle_boot", [], 20),
+        ("default_lut_capture",
+         [{"at_ms": 8000, "press": {"control": "S1", "hold_ms": 800}},
+          {"at_ms": 10000, "press": {"control": "S2", "hold_ms": 150}}], 20),
         ("film_custom", film_select_actions(14), 28),
         ("film_ra", film_select_actions(12), 28),
         ("film_nn", film_select_actions(13), 28),
@@ -376,7 +385,8 @@ def main(argv: list[str] | None = None) -> int:
         cases = [case for case in cases if case[0] != "idle_boot"]
     if stock_base:
         cases = [case for case in cases
-                 if case[0] in ("idle_boot", "mode_to_custom", "stock_sepia")]
+                 if case[0] in ("idle_boot", "default_lut_capture",
+                                "mode_to_custom", "stock_sepia")]
     if args.only:
         cases = [c for c in cases if c[0] == args.only]
         if not cases:
@@ -451,27 +461,38 @@ def main(argv: list[str] | None = None) -> int:
         if not screenshots:
             failures.append(f"{name}: emulator produced no screenshots")
 
-        if name == "idle_boot":
-            # No menu/shortcut interaction: the deferred scan and LUT I/O
-            # must stay untouched across many polling periods.
+        if name in ("idle_boot", "default_lut_capture"):
+            # No menu/shortcut interaction: the new STILLS + DISPLAY default
+            # must auto-scan LT1 and actually route the first LUT into both
+            # live-view and still capture views.
             if state["magic"] != 0x314D554C:
                 failures.append(f"{name}: bad shared magic {state['magic']:#x}")
             if (state["scan_pending"] or state["scan_request"] or
                     state["menu_lock"]):
                 failures.append(f"{name}: idle shared state not clear: {state}")
-            if state["file_count"] != 0 or state["file_name"]:
-                failures.append(f"{name}: idle LUT selection was populated: {state}")
-            if dbg[10] != 0:
+            if (state["mode"], state["folder"], state["file"],
+                    state["file_count"], state["file_name"]) != (
+                        2, 0, 0, 2, "BW.CUB"):
+                failures.append(f"{name}: default LUT selection wrong: {state}")
+            if dbg[10] < 1:
+                failures.append(f"{name}: default scan task did not run")
+            if lut_dbg["ATTEMPTS"] == 0 or lut_dbg["BYTES"] == 0 or \
+                    lut_dbg["READY"] != 1 or lut_dbg["HITS_CUSTOM"] == 0 or \
+                    guard[0] != 1:
                 failures.append(
-                    f"{name}: directory scan task ran {dbg[10]} times while idle")
-            if (lut_dbg["ATTEMPTS"] != 0 or lut_dbg["BYTES"] != 0 or
-                    lut_dbg["READY"] != 0 or lut_dbg["HITS_CUSTOM"] != 0 or
-                    guard[0] != 0):
-                failures.append(
-                    f"{name}: idle boot performed LUT I/O "
+                    f"{name}: default LUT not loaded/routed "
                     f"(ATTEMPTS={lut_dbg['ATTEMPTS']}, BYTES={lut_dbg['BYTES']}, "
                     f"READY={lut_dbg['READY']}, HITS_CUSTOM={lut_dbg['HITS_CUSTOM']}, "
                     f"guard_ready={guard[0]})")
+            if ext != 1:
+                failures.append(f"{name}: default still film extension {ext}, expected CUSTOM")
+            if ext_movie != 0:
+                failures.append(f"{name}: movie extension changed to {ext_movie}")
+            want_views = [0, 1] if name == "default_lut_capture" else [1]
+            if views != want_views:
+                failures.append(
+                    f"{name}: default LUT routed views {views}, expected {want_views}")
+            failures += [f"{name}: {e}" for e in check_bw_table(table)]
             continue
 
         if state["magic"] != 0x314D554C:
@@ -749,19 +770,15 @@ def main(argv: list[str] | None = None) -> int:
                 failures.append(f"{name}: film extension {ext}, expected stock")
             if state["mode"] != 0:
                 failures.append(f"{name}: custom LUT mode {state['mode']}, expected OFF")
-            # The table may be speculatively preloaded while mode=OFF so that
-            # selecting CUSTOM is instantaneous.  It must never be routed in
-            # that mode: the stock views above must stay untouched and no
-            # custom lookup may occur.
-            if lut_dbg["HITS_CUSTOM"] != 0:
-                failures.append(f"{name}: preloaded LUT was routed while OFF")
-            if ai_lut and (lut_dbg["ATTEMPTS"] != 0 or
-                           lut_dbg["BYTES"] != 0 or
-                           lut_dbg["READY"] != 0):
+            # The default STILLS + DISPLAY LUT may have been loaded at boot and
+            # counted in cumulative HITS_CUSTOM before the operator selected
+            # this stock film.  After selecting it, mode must be OFF and the
+            # custom table must not be routed; the stock-view equality below is
+            # the authoritative check.
+            if ai_lut and lut_dbg["READY"] != 0:
                 failures.append(
-                    f"{name}: AI OFF mode performed LUT I/O "
-                    f"(ATTEMPTS={lut_dbg['ATTEMPTS']}, "
-                    f"BYTES={lut_dbg['BYTES']}, READY={lut_dbg['READY']})")
+                    f"{name}: AI OFF mode still has LUT ready="
+                    f"{lut_dbg['READY']} after selecting stock film")
             # The stock black-and-white/SEPIA path must not silently use the
             # donor NN/RA LUT data now that those simulations have their own
             # extra menu entries.

@@ -113,8 +113,11 @@ def main() -> int:
                         "press": {"control": "DOWN", "hold_ms": 100}})
     actions += [
         {"at_ms": 10300, "press": {"control": "EXE_M", "hold_ms": 100}},
-        {"at_ms": 11300, "press": {"control": "DOWN", "hold_ms": 100}},
-        {"at_ms": 11700, "press": {"control": "EXE_M", "hold_ms": 100}},
+        # Still CUSTOM 3D LUT now boots at STILLS + DISPLAY (2); two DOWNs
+        # from the current value reach DISPLAY ONLY (1).
+        {"at_ms": 11200, "press": {"control": "DOWN", "hold_ms": 100}},
+        {"at_ms": 11600, "press": {"control": "DOWN", "hold_ms": 100}},
+        {"at_ms": 12100, "press": {"control": "EXE_M", "hold_ms": 100}},
         {"at_ms": 12700, "press": {"control": "DISP_B", "hold_ms": 100}},
         {"at_ms": 17000, "press": {"control": "EXE_M", "hold_ms": 100}},
         # Reopen lands on CUSTOM 3D LUT; two DOWN reach LUT FILE (row 6).

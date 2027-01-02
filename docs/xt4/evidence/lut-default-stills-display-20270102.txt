@@ -1,0 +1,98 @@
+CUSTOM 3D LUT default STILLS + DISPLAY boot behavior (2027-01-02)
+================================================================
+
+Request
+-------
+Make CUSTOM 3D LUT default ON and applied to live view + still capture
+(STILLS + DISPLAY), not merely displayed in the menu.
+
+Implementation (firmware/native_lut_menu.c)
+-------------------------------------------
+In gfx_lut_menu_init():
+  g_film_extension       = XT4_FILM_EXT_CUSTOM;
+  g_film_extension_movie = XT4_FILM_EXT_STOCK;  (movie remains independent)
+  g_film_mode_still      = XT4_LUT_MODE_STILLS_DISPLAY;  (2)
+  g_film_mode_movie      = XT4_LUT_MODE_OFF;
+  g_film_force_refresh   = 1;
+  ms->mode               = XT4_LUT_MODE_STILLS_DISPLAY;
+  ms->folder=0, ms->file=0, ms->scan_pending=0 (AI lazy build)
+  g_lut_menu_touched=0
+
+Because mode != OFF, the LUT task's existing lazy auto-scan condition scans
+LT1 and loads file 0 (BW.CUB in the emulator card) at boot.  The stock
+film-update path is nudged in two places so the loaded table is actually
+routed without a menu interaction:
+  - g_film_force_refresh is set at init;
+  - a small noinline helper request_default_lut_refresh() is placed in the
+    controller's main .text (not the tightly packed LUT-gap sections) and is
+    called by gfx_lut_menu_task; when the LUT task raises monitor_refresh it
+    sets g_film_force_refresh again, so the first stock film update after the
+    file is ready applies the default custom LUT.  Link limits remain:
+    .text.lutmenu_task 0xA5C <= 0xA60, .text.lutmenu <= 0xB80,
+    .text.film_extra <= 0xA00, main .text has ample room.
+
+LUT loading now happens at boot for the default-on still side (LT1 scan +
+file 0 parse), which is the intended tradeoff for applying it to the first
+live view/stills.  Selecting OFF still stops routing; DISPLAY ONLY still only
+affects the monitor view.  The movie side keeps its independent OFF default;
+selecting STILLS + DISPLAY in movie IQ still works as before.
+
+Emulator verification (ai-menu-face build, new default-on code)
+---------------------------------------------------------------
+Image/build:
+  /tmp/xt4-lutdefault7-raw/ffboot.bin
+  /tmp/xt4-lutdefault7-build/hotswap.elf, lut.elf
+
+1. idle_boot (no menu actions):
+   shared: mode=2, folder=0, file=0, file_count=2, file_name=BW.CUB,
+           generation=2, scan_pending=0
+   guard ready=1, lut_dbg READY=1, ATTEMPTS=1, BYTES=970388,
+           HITS_CUSTOM=1
+   views matching custom table = [1] (monitor/live view)
+   film_extension=1 (CUSTOM), film_extension_movie=0
+   => PASS: default auto-scan/load and live-view LUT routing.
+
+2. default_lut_capture (S1 at 8000 ms, S2 at 10000 ms, no menu):
+   same shared default state; HITS_CUSTOM=11; views matching = [0, 1]
+   => PASS: still capture and live view both use the default custom LUT.
+
+3. stock_mono (select stock MONOCHROME after default-on boot):
+   shared mode=0, file=0, file_count=2, file_name=BW.CUB
+   guard ready=0, lut_dbg READY=0, film_extension=0
+   views matching custom table = []
+   => PASS: choosing a stock film turns the default LUT off correctly.
+
+4. mode_to_custom and display_only scenarios PASS:
+   mode_to_custom: mode=2, ext=1, views [0,1]
+   display_only:   mode=1, ext=0, views [1]
+   (lut_mode_actions was updated to count DOWN presses from the new still
+   default index 2; movie side still starts at OFF 0.)
+
+5. tools/test_lut_picker_emulator.py updated for the default-on mode menu
+   (two DOWNs from STILLS + DISPLAY reach DISPLAY ONLY) and PASS:
+   shared=(1,0,2,3), PORTRA.CUB, lut ready=1, HITS_CUSTOM=12.
+
+6. tools/test_ai_af_menu_hooks.py, tools/verify_hotswap.py and the full
+   tools/test_xt4_sparse_stage.py (container round-trip, fail-closed,
+   ffinit_load flow) PASS for the new build.
+
+Built sparse image with this default (face-only stability profile)
+-----------------------------------------------------------------
+  /tmp/xt4-lutdefault7-sparse/ffboot.bin 35,217,408 B
+    sha256 f5246bd1a3905f28f6d112fb7054701ca7f3187c5c42a9aafdc8faa93b14a71d
+  /tmp/xt4-lutdefault7-sparse/ffinit.bin 43,112 B
+    sha256 e633237310977afc7233ce3ee442d3a354068dae8e60b681f902194a66934afb
+  HOTSWAP.BIN 43,963 B
+    sha256 b73820f5d1f1a6505a541694ebde3a60f39d51fa4f29891b431fed917e39cda9
+  stage 652 B; container 35,217,408 B; read reduction 50.05%.
+
+Remote delta from the image currently on the card
+(/tmp/xt4-face-sparse/ffboot.bin sha bd85fa1e..., ffinit 4af42a2a...):
+  /tmp/xt4-lutdefault-from-face-sparse.delta
+  90,584 bytes, 22 pages (ffboot 21, ffinit 1)
+  target ffboot f5246bd1..., target ffinit e6332373...
+  sha256 f4cc0aa1db61cdc4576d44138c380c927413b12cbd368331e286a38ac5db3578
+The delta has NOT been sent yet; it can be applied remotely while the camera
+runs the current face-only image, followed by a cold boot.  The current card
+must not be updated without the operator's go-ahead if a long stability test
+is still in progress.

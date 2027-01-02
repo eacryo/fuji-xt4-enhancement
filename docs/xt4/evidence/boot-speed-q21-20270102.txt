@@ -1,0 +1,169 @@
+X-T4 SD boot speed reduction — q21 offline measurements and format prototype evidence
+====================================================================================
+
+Date: 2027-01-02
+Status: OFFLINE ONLY. No boot-loader change was deployed and no container was
+written to the camera. The prototype containers are not bootable by q21 ffinit.
+
+1. Images measured
+------------------
+q21 final:
+  /tmp/xt4-hs-image-ai-q21final/ffboot.bin
+    70,504,448 B
+    sha256 1750eb02c1025be7e4a6809df852e17f2683b31cddd36b40480e47896e743dc4
+  /tmp/xt4-hs-image-ai-q21final/ffinit.bin
+    43,112 B
+    sha256 2d795ba78ba1b564321c5ed9839ee2649a6d7e71a88e7d0ef1e86eefc82644d9
+  /tmp/xt4-hs-image-ai-q21final/HOTSWAP.BIN
+    44,219 B
+    sha256 533307362b345b942dc2ceadd4419b99e640087c78dcb484ac12d40726fcccc7
+
+Official stock comparison:
+  /tmp/xt4-openfugaku-base/ffboot.bin
+    70,504,448 B
+    sha256 938c8a213673ec8a54856a0d0cea4201248ee05a96d72f9bc569d8bcf256267a
+
+ffinit:
+  size 43,112 B; fast-read region file offsets 0x2000..0x3400 contains
+  4,492 non-zero bytes; final code ends at 0x3438 (the generated program is
+  5,176 B from 0x2000).
+  Header +0x4784 length=0x433d000 (70,504,448), +0x4788 CRC32=0x11fe8fb6,
+  +0x478c span=0x4340000. CRC matches q21 ffboot.
+  q21 ffinit differs from openfugaku base ffinit only at 0x4788..0x478b (CRC).
+  Free zero gap: 3,016 B from 0x3438 to template 0x4000; 2,760 B if the optional
+  104 B zero-ranges stage at 0x3f00 is reserved. Current q21 has no zero-ranges
+  stage bound.
+
+2. Reproducible measurement command and output
+----------------------------------------------
+python3 tools/measure_boot_image.py \
+  --ffboot /tmp/xt4-hs-image-ai-q21final/ffboot.bin \
+  --ffinit /tmp/xt4-hs-image-ai-q21final/ffinit.bin \
+  --stock-ffboot /tmp/xt4-openfugaku-base/ffboot.bin
+
+ffboot: 70,504,448 bytes (70.50 MB)
+  pages=17213 zero=8616 (50.06%) zero_runs=26 max_zero_run=4714 pages
+  sparse payload=35,213,312 bytes (35.21 MB, reduction=50.1%)
+  sparse bitmap container=35,219,560 bytes; run-list container=35,217,408 bytes
+  LZ4-1 whole raw block=16,274,517 bytes (16.27 MB, reduction=76.9%)
+  LZ4-1 non-zero runs=16,139,307 bytes (16.14 MB); 64KiB blocks=16,445,987;
+    1MiB blocks=16,301,208
+  LZ4-1 non-zero-run container with 4KiB header=16,142,907 bytes (16.14 MB)
+ffinit: 43,112 bytes fast_read=True (4,492 non-zero bytes); CRC match=True
+  zero-ranges stage=False; free after fast-read: 2,760 bytes before the optional
+  zero-stage slot, 3,016 bytes to the template
+overlay vs stock: 349 changed pages (2.03%), 609,310 changed bytes
+  full-page raw=1,430,206 bytes; XOR raw=1,430,206 bytes
+  LZ4 full-page=698,017 bytes; LZ4 XOR=450,554 bytes
+
+Additional LZ4 fixed-block measurements used liblz4_compress_default on the
+whole image:
+  4 KiB blocks: 19,192,744 B including 4 B size per block
+  16 KiB:       17,414,056 B
+  32 KiB:       16,857,752 B
+  64 KiB:       16,445,987 B
+  128 KiB:      16,451,877 B
+  256 KiB:      16,355,135 B
+  1 MiB:        16,301,208 B
+  4 MiB:        16,277,401 B
+  16 MiB:       16,275,079 B
+  one raw block:16,274,517 B
+
+The existing q21 LZ4 file produced by the lz4 frame CLI was 16,275,800 B;
+the tiny difference from the raw block is frame/header/checksum and block
+laying.  The table's 16.28 MB is therefore consistent.
+
+3. Overlay details vs official stock
+------------------------------------
+Pages differing: 349 of 17,213 (2.03%); differing bytes: 609,310.
+Contiguous page-difference runs: 111.
+Changed 4 KiB page payloads: 349 * 4096 = 1,429,504 B, plus metadata/header
+(1,430,206 B total raw).
+LZ4 compressed full-page overlay including map: 698,017 B.
+LZ4 compressed XOR-page overlay including map: 450,554 B.
+Changed-word count: 177,070 of 17,626,112 words.
+This captures q21 versus official openfugaku stock 2.12, including the
+xt4-212 feature set and all current AI/Fn/Q/hot-swap/LUT modules.  It is proof
+of payload size, not proof that an X-T4 NOR-boot overlay loader exists.
+
+4. Container prototype
+----------------------
+Tools added:
+  tools/measure_boot_image.py
+  tools/build_boot_container.py
+
+Formats:
+  XTS1: 4 KiB header page (magic, version, image bytes, page size/count, run
+        count, payload bytes, image CRC32, header CRC32), 16-byte records
+        {dst_page, file_offset, page_count, payload_crc32}, then concatenated
+        non-zero page runs.
+  XT4Z: same 4 KiB header concept, 20-byte records
+        {dst_page, file_offset, page_count, compressed_size, raw_crc32}, then
+        one raw LZ4 block for each non-zero page run.  Offline compression uses
+        liblz4 LZ4_compress_default; verification uses LZ4_decompress_safe.
+
+Commands:
+python3 tools/build_boot_container.py --ffboot /tmp/xt4-hs-image-ai-q21final/ffboot.bin \
+  --format sparse --output /tmp/xt4-bootstudy/q21.xts1
+python3 tools/build_boot_container.py --ffboot /tmp/xt4-hs-image-ai-q21final/ffboot.bin \
+  --format sparse --output /tmp/xt4-bootstudy/q21.xts1.padded --pad-to-image-size
+python3 tools/build_boot_container.py --ffboot /tmp/xt4-hs-image-ai-q21final/ffboot.bin \
+  --format lz4 --output /tmp/xt4-bootstudy/q21.xt4z
+python3 tools/build_boot_container.py --ffboot /tmp/xt4-hs-image-ai-q21final/ffboot.bin \
+  --format lz4 --output /tmp/xt4-bootstudy/q21.xt4z.padded --pad-to-image-size
+
+Results (round-trip reconstruction -> image CRC32 -> byte compare PASS for all):
+  q21.xts1               35,217,408 B  sha256 ce02d7b8d3230cb062b0f2949779f05c9ab9d0a98f0d4525695bfd998c550092
+  q21.xts1.padded        70,504,448 B  sha256 394df0455d84f87da5b189e70244add0eb45a7776cb8b8b41dc3b41b498e9219
+  q21.xt4z               16,142,907 B  sha256 f3155d5024284a2a0e31418b6760f94ef182241e865ab7af832eff687400d053
+  q21.xt4z.padded        70,504,448 B  sha256 f7d03261bfbe01092b52c5dcb1c1a3ec258f10926ee8637256e8c30b61abdccd
+
+The padded files retain the original on-card length.  This is deliberate:
+the camera-side XTDL v1 delta implementation uses length from the header and
+the offline generator currently requires base and target files to have equal
+length.  Padding permits future updates without changing the delta protocol;
+the new loader must use the container's payload length, not the FAT file size.
+
+5. Upstream implementation boundary
+-----------------------------------
+Full openfugaku source was fetched read-only at commit
+  028b5e303755fb63337f70bd469e0edf1ea8d50f
+Relevant facts:
+  crates/recovery/src/xp4/sd_card_fast_read.rs
+    - XP4 fast-read reads the complete raw RAM image; optional packed stage is
+      post-load copy/zero and is limited to 0x2000 bytes of metadata.
+  crates/recovery/src/xp4/zero_ranges.rs
+    - up to four DRAM ranges are zeroed after the image is read, before RAM
+      entry.  This does not skip SD reads or decompress an image.
+  crates/recovery/src/xp5/speed.rs
+    - XP5 speed loader supports FCZ1 raw-LZ4 blocks per non-zero segment,
+      reads the packed file to scratch DRAM 0x30000000, sets an EL3 identity
+      map/data cache, unpacks to image offsets and checks image CRC.
+    - It is XP5 code and does not supply an X-T4/XP4 fast-read replacement.
+  README: --ram-overlay is available for EXR/EXR Pro/XP5; --ram-patches is
+    XP5-only.  XP4 startup still uses a full RAM image.
+
+6. Not yet verified / required next work
+----------------------------------------
+- No new boot loader has been implemented or tested on hardware.
+- The prototype's PASS is only pack/unpack symmetry, not executable memory or
+  SD-host integration.
+- X-T4 real cold-boot wall time and effective fast-read throughput are not
+  measured in this evidence.
+- A loader must validate magic/version/length, header CRC, each payload CRC,
+  reconstructed image CRC, and fail closed.  It must explicitly zero skipped
+  ranges and preserve the original ffboot length/CRC/entry semantics expected
+  by the rest of ffinit and hot-swap.
+- The 16 KiB fast-read scratch and any proposed large scratch address on X-T4
+  are not yet proven safe; streaming or independent smaller blocks are the
+  fallback if scratch expansion is not approved.
+- All real-camera loader experiments must remain SD-card cold boot only, with
+  no internal-flash/NOR writes and a remove-card recovery path.
+
+7. Final recommendation recorded for the user
+---------------------------------------------
+Keep q21 fast-read raw as the baseline and time it first.  If SD read volume
+still dominates, implement XTS1 sparse first as the low-risk loader framework
+and then XT4Z LZ4 (16.14 MB, -77.1% SD bytes) as the preferred mid-term result.
+Treat stock-NOR + overlay as a separate high-effort project: the measured SD
+payload is only 0.45-1.43 MB, but no X-T4 NOR-overlay loader exists yet.

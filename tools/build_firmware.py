@@ -24,7 +24,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 from build_xt4_image import BuildError as ImageBuildError  # noqa: E402
-from build_xt4_image import elf_sections  # noqa: E402
+from build_xt4_image import (  # noqa: E402
+    FILM_ICON_DONOR_SHA256,
+    elf_sections,
+)
+
+OFFICIAL_STOCK_BASE_SHA256 = (
+    "938c8a213673ec8a54856a0d0cea4201248ee05a96d72f9bc569d8bcf256267a"
+)
 
 
 class BuildError(RuntimeError):
@@ -218,6 +225,23 @@ def build(args: argparse.Namespace) -> dict:
         raise BuildError("AI feature selected without AI runtime")
 
     base_ffboot, base_ffinit, stock_ffboot = base_input(args)
+    base_bytes = base_ffboot.read_bytes()
+    base_sha = hashlib.sha256(base_bytes).hexdigest()
+    if args.stock_base:
+        stock_base = True
+    elif base_sha == FILM_ICON_DONOR_SHA256:
+        stock_base = False
+    elif base_sha == OFFICIAL_STOCK_BASE_SHA256:
+        stock_base = True
+    else:
+        raise BuildError(
+            "unrecognized base ffboot: expected the xt4-212/X-T4-SDboot base "
+            f"({FILM_ICON_DONOR_SHA256}) or the pure official X-T4 2.12 "
+            f"openfugaku base ({OFFICIAL_STOCK_BASE_SHA256}); got {base_sha}. "
+            "Pass --stock-base explicitly for another pure-official layout."
+        )
+    if stock_base:
+        print("[base] pure official X-T4 2.12 mode (xt4-212 film extras disabled)")
     clang = resolve_clang(args.clang)
     env = os.environ.copy()
     env["PATH"] = str(clang.parent) + os.pathsep + env.get("PATH", "")
@@ -559,7 +583,10 @@ def build(args: argparse.Namespace) -> dict:
         "--lut-elf", str(lut_elf), "--output", str(output),
     ]
     if stock_ffboot is not None:
-        image_cmd += ["--stock-ffboot", str(stock_ffboot)]
+        if not stock_base:
+            image_cmd += ["--stock-ffboot", str(stock_ffboot)]
+    if stock_base:
+        image_cmd += ["--stock-base"]
     if hotswap:
         image_cmd += [
             "--hotswap-elf", str(build_dir / "hotswap.elf"),
@@ -591,6 +618,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-ffinit", help="user-supplied base ffinit.bin")
     parser.add_argument("--stock-ffboot",
                         help="optional official 2.12 ffboot for film-resource restoration")
+    parser.add_argument("--stock-base", action="store_true",
+                        help="force pure official X-T4 2.12 base mode "
+                             "(auto-detected for the known openfugaku base)")
     parser.add_argument("--output", default=None,
                         help="output directory (must not exist; default: "
                              "artifacts/xt4-<profile>)")

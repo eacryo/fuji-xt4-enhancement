@@ -1,0 +1,77 @@
+Build modified X-T4 firmware from a pure official 2.12 base (stock-base mode)
+==========================================================================
+
+Status: offline build + FujiMod application-start emulator only.  This image
+was NOT written to the camera.  The camera has a separate xt4-212-based q14
+image installed by the earlier remote update.
+
+Inputs
+------
+Official update file supplied by the user:
+  FWUP0024.DAT 51,278,280 B
+  SHA-256 853d273b5603d3a2b93493f0ebd6a762b0b4b6bdc70317777775ae5f8ed93bc5
+
+Stock X-T4 2.12 fast-SD-read base generated from that DAT by openfugaku's
+xp4_fast_sd_card example (external Rust/Cargo prerequisite):
+  /tmp/xt4-openfugaku-base/ffboot.bin 70,504,448 B
+    SHA-256 938c8a213673ec8a54856a0d0cea4201248ee05a96d72f9bc569d8bcf256267a
+  /tmp/xt4-openfugaku-base/ffinit.bin 43,112 B
+    SHA-256 02893d172e7dfda28989aef97084c58b85b5a8d5e2c38a1cc680163b0428c454
+
+Build
+-----
+The cross-platform command automatically recognizes this pure official base
+(not the xt4-212/X-T4-SDboot base) and enters stock_base mode:
+
+  python3 tools/build_firmware.py \
+    --profile ai-menu \
+    --base-ffboot /tmp/xt4-openfugaku-base/ffboot.bin \
+    --base-ffinit /tmp/xt4-openfugaku-base/ffinit.bin \
+    --output /tmp/xt4-official-q14-auto \
+    --build-dir /tmp/xt4-official-build-q14-auto
+
+Output hashes:
+  ffboot.bin   4e2440ca70fd211f85b4cbe70169f567dbed625b9ccf0eb139802cc420a237bb
+  ffinit.bin   963ce5b99a3700e8418bf75cb97632b78c3a1d628149aa7c920ae4661c7f095a
+  HOTSWAP.BIN  bfb6ec1cd160ad6fac25d5d4cbbba83b7145a14f3317eb2cddd764e12999f806
+
+Stock-base behavior
+-------------------
+- Stock official ffboot has no xt4-212 film-extension branch at 0x01E0F040
+  (bytes there are zero), and no xt4-212 donor E8E..E96 GVFF icon resources.
+- The builder keeps the original film/RAW tables: it omits the xt4-212-only
+  film hooks (film_virtual_branch, film_raw_commit, film_makernote_filmmode,
+  film_makernote_saturation, raw_engine_first/second), omits all film_* table
+  redirection symbol patches, and skips xt4-212 donor film-icon installation.
+- It still builds and hooks AI AF mode, Fn/Q shortcuts (AI AF MODE/LUT SELECT),
+  the LUT IQ/mode/folder/file menu, LUT polling/loading, SD logger, A/B
+  hot-swap controller + Slot B, and the SD_OTA/page-delta receiver paths.
+  The extra xt4-212 film-simulation slots/icons are not available in this mode.
+
+Validation
+----------
+- tools/test_ai_af_menu_hooks.py on the stock-base image PASS:
+  Fn/Q candidate lists, Q registry/subtables, AI AF/MF menu tables, real Fn
+  gate/commit/readback/mapper/dispatcher, LUT Q proxy/selection, Q conversion.
+- FujiMod application-start emulator boot (20 guest seconds) reached the live
+  view screen without failure (screenshot kept at /tmp/official-q14-boot).
+- tools/test_ai_af_menu_emulator.py on the stock-base image PASS: AF/MF first
+  row AI AF MODE navigates and selects OFF.
+- tools/test_lut_menu_emulator.py stock-base-aware assertions:
+    mode_to_custom PASS: READY=1, 970,388 bytes, views [0,1] match table;
+      film table pointers intentionally remain at stock addresses.
+    stock_sepia PASS: stock SEPIA selected, custom LUT OFF, no LUT read.
+- Existing xt4-212 build regression remains byte-identical:
+  ffboot.cc84ec0f... and HOTSWAP.BIN bfb6ec1c... are unchanged when building
+  the normal xt4-212 q14 profile from the current source.
+
+Limits
+------
+- This is still a two-stage route: official FWUP0024.DAT -> external
+  openfugaku xp4_fast_sd_card -> this repository's build_firmware.py.  The
+  repository does not currently parse FWUP0024.DAT directly or contain the
+  official firmware binary.
+- No modified FWUP0024.DAT for internal camera flash update is generated.
+  This repository only builds SD-boot/hot-swap/SD_OTA files.
+- The stock-base image is emulator/instruction-level validated only, not yet
+  cold-boot tested on camera hardware.

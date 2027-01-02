@@ -102,6 +102,19 @@ REQUIRED_FIXED_PATCHES = {"eye_window_count"}
 REQUIRED_ENTRY_HOOKS = set()
 REQUIRED_SYMBOL_PATCHES = set()
 
+# Pure official X-T4 2.12 has no xt4-212 film-simulation extension at
+# 0x01E0F040 and no donor E8E..E96 icon resources.  The stock-base mode keeps
+# the original film/RAW menus and still installs the AI, Fn/Q, LUT, logging and
+# hot-swap hooks.
+STOCK_BASE_SKIP_HOOKS = {
+    "film_virtual_branch",
+    "film_raw_commit",
+    "film_makernote_filmmode",
+    "film_makernote_saturation",
+    "raw_engine_first",
+    "raw_engine_second",
+}
+
 FILM_OVERLAY_BASE = 0x00808000
 FILM_OVERLAY_LANGUAGE_STRIDE = 0xC0
 FILM_OVERLAY_LANGUAGES = 35
@@ -1794,6 +1807,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-experimental-fourth", action="store_true",
                         help="explicitly allow an experimental GFX_AF3_FOURTH AF ELF; "
                              "refused by default so a safe image cannot silently carry it")
+    parser.add_argument("--stock-base", action="store_true",
+                        help="pure official X-T4 2.12 base: keep stock film/RAW menus "
+                             "and omit xt4-212-only film hooks/icons")
     args = parser.parse_args(argv)
 
     input_paths = [args.ffboot, args.ffinit, args.elf, args.eye_flow_elf,
@@ -1843,6 +1859,17 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest_bytes = args.hooks.read_bytes()
     manifest = json.loads(manifest_bytes.decode("utf-8"))
+    if args.stock_base:
+        manifest = dict(manifest)
+        for key in ("direct_bl_hooks", "entry_hooks"):
+            manifest[key] = [
+                hook for hook in manifest[key]
+                if hook.get("name") not in STOCK_BASE_SKIP_HOOKS
+            ]
+        manifest["symbol_patches"] = [
+            patch for patch in manifest["symbol_patches"]
+            if not patch.get("name", "").startswith("film_")
+        ]
     validate_manifest(manifest)
     hotswap_cfg = None
     if args.hotswap_elf is not None:
@@ -1971,13 +1998,20 @@ def main(argv: list[str] | None = None) -> int:
 
     image = bytearray(base_boot)
     film_resource_report = None
-    if args.stock_ffboot is not None:
+    if args.stock_base:
+        film_resource_report = {
+            "mode": "stock_base",
+            "stock_ffboot_used": False,
+            "extra_film_icons": {"skipped": "pure official X-T4 2.12 base"},
+        }
+    elif args.stock_ffboot is not None:
         film_resource_report = restore_stock_film_resources(
             image, args.stock_ffboot.read_bytes())
-    extra_film_icons = install_extra_film_icons(image, base_boot)
-    if film_resource_report is None:
-        film_resource_report = {}
-    film_resource_report["extra_film_icons"] = extra_film_icons
+    if not args.stock_base:
+        extra_film_icons = install_extra_film_icons(image, base_boot)
+        if film_resource_report is None:
+            film_resource_report = {}
+        film_resource_report["extra_film_icons"] = extra_film_icons
     if args.xm5_exif:
         if bytes(image[0xDA015C:0xDA0160]) != b"X-T4":
             raise BuildError("base EXIF model at 0xDA015C is not 'X-T4'")

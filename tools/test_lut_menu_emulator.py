@@ -263,6 +263,9 @@ def main(argv: list[str] | None = None) -> int:
     verify_elf_matches(args.ffboot, args.hotswap_elf, "hotswap")
     verify_elf_matches(args.ffboot, args.lut_elf, "lut")
     image = args.ffboot.read_bytes()
+    stock_base = (
+        struct.unpack_from("<I", image, 0x01515934)[0] != hot["g_film_entries"]
+    )
     table_pointer_patches = {
         0x01516FB4: "g_iq_entries", 0x01516FB8: "g_iq_props",
         0x014F3C84: "g_iq_movie_entries", 0x014F3C88: "g_iq_movie_props",
@@ -371,6 +374,9 @@ def main(argv: list[str] | None = None) -> int:
     ]
     if not ai_lut:
         cases = [case for case in cases if case[0] != "idle_boot"]
+    if stock_base:
+        cases = [case for case in cases
+                 if case[0] in ("idle_boot", "mode_to_custom", "stock_sepia")]
     if args.only:
         cases = [c for c in cases if c[0] == args.only]
         if not cases:
@@ -470,7 +476,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if state["magic"] != 0x314D554C:
             failures.append(f"{name}: bad shared magic {state['magic']:#x}")
-        if name in ("film_custom", "mode_to_custom"):
+        if name in ("film_custom", "mode_to_custom") and not stock_base:
             for site, symbol in table_pointer_patches.items():
                 got = struct.unpack_from("<I", image, site)[0]
                 if got != hot[symbol]:

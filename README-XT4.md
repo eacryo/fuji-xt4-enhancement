@@ -274,6 +274,9 @@ Windows 使用 `py tools\build_firmware.py --base-dir C:\path\to\base`。`base` 
 
 `--stock-ffboot` 可选：不提供时保留 base 自身的胶片资源；要复现当前 AI 菜单实验包的资源恢复结果，请同时传入官方 2.12 `ffboot.bin`。以下 `sh build_arm.sh` 步骤保留给 POSIX 高级/实验构建：
 
+构建器也会自动识别纯原厂 X-T4 2.12 fast base（openfugaku 生成的 `938c8a21…6267a`）：此时自动启用 `stock_base` 模式，保留原厂胶片/RAW 菜单并构建 AI AF、Fn/Q、LUT、日志和热更新，不安装 xt4-212 专属的额外胶片槽位/图标。本仓库目前只生成 SD 卡启动/热换/SD_OTA 文件，不生成可直接写机内闪存的 `FWUP0024.DAT`，也不写机内闪存。
+纯原厂 stock 模式离线验证见 [docs/xt4/evidence/official-stock-base-20270102.txt](docs/xt4/evidence/official-stock-base-20270102.txt)。
+
 ```sh
 sh tools/run_checks.sh
 ```

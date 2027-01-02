@@ -201,6 +201,13 @@ py tools\build_firmware.py --base-dir C:\path\to\base
 
 可用 profile：`ai-menu`（默认）、`ai-no-menu`、`full-hotswap`、`full`、`default`；可用 `--stock-ffboot` 指定官方 2.12 `ffboot.bin` 以恢复原厂胶片资源（不提供时保留 base 自身的胶片资源；要复现当前 AI 菜单实验包的资源恢复结果，请同时传入官方 stock ffboot）。构建脚本只要求 Python 3 标准库 + LLVM `clang` 与 `lld`（打包需要 `ld.lld`），不依赖 `sh`、`awk`、Homebrew 固定路径或 `/tmp`；Windows 可安装官方 LLVM 后将 `clang.exe`/`ld.lld.exe` 所在目录加入 `PATH`，或用 `--clang` 指定。macOS Homebrew 和 Linux 发行版自带的 LLVM 包同样适用。
 
+构建器会自动识别两类 base：
+
+- **xt4-212 / X-T4-SDboot base**（`ffboot.bin` SHA-256 `9d1ef1e8…03163`）：完整功能，包含额外胶片模拟槽位/图标。
+- **纯原厂 X-T4 2.12 fast base**（openfugaku 生成，`ffboot.bin` SHA-256 `938c8a21…6267a`）：自动进入 `stock_base` 模式，保留原厂胶片/RAW 菜单，仍提供 AI AF、Fn/Q 快捷键、LUT 菜单、日志、热更新和 SD_OTA；不安装 xt4-212 专属的额外胶片槽位与图标。其他纯原厂衍生 base 可用 `--stock-base` 显式指定。
+
+当前命令只生成 SD 卡启动/热换/SD_OTA 所需的 `ffboot.bin`、`ffinit.bin`、`HOTSWAP.BIN`，不生成可直接刷入机内闪存的 `FWUP0024.DAT`，也不会写机内闪存。类似 [Yiliiiiiiii/fujifilm-xt3-r6-firmware](https://github.com/Yiliiiiiiii/fujifilm-xt3-r6-firmware) 用纯 Python 与小差分补丁从官方 DAT 直接重构 SD 包和机身 DAT；本仓库当前采用“官方 DAT 经 openfugaku 生成 fast base + 源码编译”的路线，尚未集成 X-T4 的 FFLZ/DAT 重打包直写流程。
+
 仓库中的 `build_arm.sh` 仍保留给 POSIX 高级/实验构建（AC48、第四窗等）；普通用户优先使用上面的 Python 一键命令。
 
 ### 1. 从官方原厂固件生成干净的 fast-read base
@@ -216,6 +223,14 @@ cd /Users/ceres/IdeaProjects/fuji-xt4-face
 ```
 
 预期输出：`/tmp/xt4-stock-fast/ffboot.bin` 与 `ffinit.bin`。该 base 是纯原厂内容，**不含** `xt4-212-patcher` 的额外胶片模拟/Nostalgic Neg./REALA ACE 等改动。
+
+随后直接运行一键构建（会自动识别为纯原厂 stock 模式）：
+
+```sh
+python3 tools/build_firmware.py --base-dir /tmp/xt4-stock-fast
+```
+
+输出为 `artifacts/xt4-ai-menu/`；若想使用其它 profile，加 `--profile`。纯原厂 stock 模式的离线验证记录见 [docs/xt4/evidence/official-stock-base-20270102.txt](docs/xt4/evidence/official-stock-base-20270102.txt)。
 
 ### 2. 分步构建本项目的模块（POSIX）
 
